@@ -13,7 +13,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -1042,6 +1042,19 @@ impl App {
         };
         match k {
             Key::Win => toggle(self, What::Start, true),
+            Key::SystemMenu => {
+                let monitor = self.here();
+                let menu = What::Menu(Menu::System);
+                if self.shown.menu.as_ref().is_some_and(|p| p.what == menu && p.monitor == monitor) {
+                    self.close_menu();
+                    return;
+                }
+                self.close(false);
+                if let Some(bar) = self.screen(monitor).and_then(|s| s.surface(Slot::Bar(Island::Apps))) {
+                    let x = bar.page.out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Start))).map_or(0.0, |s| s.r.cx());
+                    self.open_menu(menu, monitor, bar.rect.x + x, bar.rect.cy());
+                }
+            }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
@@ -1108,12 +1121,7 @@ impl App {
             VK_I => "ms-settings:",
             VK_P => "DisplaySwitch.exe",
             VK_E => "explorer.exe",
-            VK_R => {
-                self.close(false);
-                return util::thread("run", || {
-                    taskbar::run_dialog();
-                });
-            }
+            VK_R => return self.run_dialog(),
             VK_D | VK_M => return self.show_desktop(),
             _ => return,
         };
