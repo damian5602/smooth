@@ -41,10 +41,10 @@ fn send(h: HWND, msg: u32, w: usize, l: isize) -> bool {
 /// None means the Windows index should take over. An empty reply is a successful search.
 pub fn search(query: &str, max: usize) -> Option<Vec<Hit>> {
     unsafe {
-        let server = FindWindowW(w!("EVERYTHING_TASKBAR_NOTIFICATION"), None).ok()?;
-        if !send(server, WM_USER, IS_DB_LOADED, 0) {
-            return None;
-        }
+        let server = [w!("EVERYTHING_TASKBAR_NOTIFICATION"), w!("EVERYTHING_TASKBAR_NOTIFICATION_(1.5a)")]
+            .into_iter()
+            .filter_map(|class| FindWindowW(class, None).ok())
+            .find(|&h| send(h, WM_USER, IS_DB_LOADED, 0))?;
         let instance = GetModuleHandleW(None).ok()?.into();
         let class = w!("Smooth.Everything");
         static REGISTER: std::sync::Once = std::sync::Once::new();
@@ -58,8 +58,16 @@ pub fn search(query: &str, max: usize) -> Option<Vec<Hit>> {
     }
 }
 
+fn terms(query: &str) -> String {
+    // Even in quotes, Everything treats separators and wildcards as search syntax.
+    if query.contains(['\\', '/', '?', '*']) {
+        return String::new();
+    }
+    words(query).map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" ")
+}
+
 fn request(server: HWND, h: HWND, query: &str, max: usize) -> Option<Vec<Hit>> {
-    let mut filter = words(query).map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" ");
+    let mut filter = terms(query);
     if filter.is_empty() || max == 0 {
         return Some(vec![]);
     }
@@ -116,7 +124,7 @@ fn parse(data: &[u8], max: usize) -> Option<Vec<Hit>> {
         if units.pop()? != 0 || units.contains(&0) {
             return None;
         }
-        let path = String::from_utf16(&units).ok()?;
+        let Ok(path) = String::from_utf16(&units) else { continue };
         let file = Path::new(&path);
         if !file.is_absolute() || OF_NO_USE.iter().any(|p| path.contains(p)) {
             continue;
@@ -131,6 +139,26 @@ fn parse(data: &[u8], max: usize) -> Option<Vec<Hit>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_separators_and_wildcards_cannot_match_a_filename() {
+        assert_eq!(terms("report 2026"), r#""report" "2026""#);
+        for query in [r"report 2026\", "report/", "report 202?", "report*"] {
+            assert!(terms(query).is_empty(), "{query}");
+        }
+    }
+
+    #[test]
+    fn skips_only_the_entry_with_invalid_utf16() {
+        // Two four-unit names, each with a DWORD length and a trailing NUL.
+        let header = [2, 2, 0, FULL_PATH_AND_NAME, 14, 0, 36, 0, 50];
+        let mut data: Vec<_> = header.into_iter().flat_map(u32::to_le_bytes).collect();
+        for last in [0xd800, u16::from(b'x')] {
+            data.extend(4u32.to_le_bytes());
+            data.extend(r"C:\".encode_utf16().chain([last, 0]).flat_map(u16::to_le_bytes));
+        }
+        assert_eq!(parse(&data, 2), Some(vec![Hit { name: "x".into(), path: r"C:\x".into(), folder: false }]));
+    }
 
     #[test]
     fn empty_is_a_reply_but_missing_data_is_not() {
