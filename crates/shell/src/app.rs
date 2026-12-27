@@ -199,6 +199,7 @@ pub struct App {
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
     reached: Vec<isize>,
+    task_view: Option<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
@@ -309,6 +310,7 @@ impl App {
             tray_menu: None,
             covered: vec![],
             reached: vec![],
+            task_view: None,
             revealed: None,
             game: false,
             visible: true,
@@ -918,6 +920,13 @@ impl App {
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
+            Msg::TaskViewShown(h) => {
+                if wins::foreground() == h {
+                    self.task_view = Some(h);
+                    self.aside();
+                }
+            }
+            Msg::TaskViewUnavailable => self.say(tr("Task view"), tr("That did not work")),
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
@@ -982,8 +991,9 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
-            Msg::Windows(wins::Change::Foreground) => {
+            Msg::Windows(wins::Change::Foreground(h)) => {
                 self.tray_foreground(false);
+                self.task_view_changed(h);
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -1443,9 +1453,31 @@ impl App {
         }
     }
 
+    /// Both the Task View button and Win+Tab give the same Explorer window the foreground.
+    fn task_view_changed(&mut self, h: isize) {
+        if self.task_view == Some(h) {
+            return;
+        }
+        if self.task_view.take().is_some() {
+            self.aside();
+        }
+        if self.game || self.run.trial || !self.st.cfg.general.replace_taskbar || !wins::explorer_island(h) {
+            return;
+        }
+        let top = self.st.cfg.bar.edge == Edge::Top;
+        let screens: Vec<_> = self.screens.iter().map(|s| (s.m.clone(), (crate::layout::STRIP * s.scale).round() as i32)).collect();
+        let link = self.link.clone();
+        util::thread("task-view-layout", move || {
+            if taskbar::fit_task_view(h, &screens, top).unwrap_or(false) {
+                link.send(Msg::TaskViewShown(h));
+            }
+        });
+    }
+
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
+        self.task_view = self.task_view.filter(|h| *h == foreground);
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
@@ -1502,10 +1534,10 @@ impl App {
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
-            let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
+            let full = self.task_view.is_none() && (self.covered.contains(&id) || self.game && self.covered.is_empty());
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let away = self.task_view.is_none() && (full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id));
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);

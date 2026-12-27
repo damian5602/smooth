@@ -75,6 +75,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 |---|---|
 | <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
+| <kbd>Win</kbd>+<kbd>Tab</kbd> or click Task view beside Start | Windows Task View for switching windows and virtual desktops |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | volume of each app, and where the sound goes |
@@ -186,7 +187,7 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 
 ## Known limits
 
-- Virtual desktops and Win+Tab stay with Windows.
+- The button next to Start uses UI Automation to toggle Windows Task View. Keep Task view enabled in Windows taskbar settings. Smooth leaves room for the bar while Task View is open. To hide the button in Smooth, go to *Settings → Bar → Apps*.
 - Night light and casting have no public interface, so those tiles open the page Windows has for them.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
   Alt+Tab behave as usual there.

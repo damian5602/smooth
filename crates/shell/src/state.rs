@@ -171,6 +171,7 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    TaskView,
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),

@@ -197,6 +197,7 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    pub task_view: bool,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -349,6 +350,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            task_view: true,
             labels: true,
             disk: DiskShows::Free,
             pins: None,
@@ -480,6 +482,13 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn task_view_is_visible_until_disabled() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.task_view);
+        c.bar.task_view = false;
+        assert!(!Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.task_view);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

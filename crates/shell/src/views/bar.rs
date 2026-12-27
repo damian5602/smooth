@@ -16,6 +16,7 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
+const TASK_VIEW: &str = "task-view:";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -467,6 +468,15 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
+    if st.cfg.bar.task_view {
+        f.add(SLOT, |ui, r| {
+            let button = r.center(36.0, 32.0);
+            ui.out.sprites.push(Sprite { key: TASK_VIEW.into(), r: button.center(icon, icon), draw: Drawn::TaskView(c.text), magnify: true });
+            let s = ui.spot(button, tr("Task view"), 11.0, Act::TaskView);
+            s.pic = Some(TASK_VIEW.into());
+            s.tip = Some(s.label.clone());
+        });
+    }
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {

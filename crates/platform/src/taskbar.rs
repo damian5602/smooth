@@ -12,6 +12,7 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Accessibility::{IUIAutomationElement, IUIAutomationTogglePattern, UIA_TogglePatternId};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -49,6 +50,69 @@ fn command(bar: HWND, id: usize) -> bool {
 /// Hide all windows, or bring back those that were hidden. Explorer keeps track of them.
 pub fn toggle_desktop() -> bool {
     explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))
+}
+fn task_view_button() -> Result<IUIAutomationElement> {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::*;
+
+    let bar = explorer_bars().into_iter().next().ok_or_else(|| Error::from(E_FAIL))?;
+    unsafe {
+        // The hidden taskbar's UI Automation tree starts at its XAML bridge.
+        let bridge = FindWindowExW(Some(bar), None, w!("Windows.UI.Composition.DesktopWindowContentBridge"), None)?;
+        let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let root = ui.ElementFromHandle(bridge)?;
+        let condition = ui.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from("TaskViewButton"))?;
+        root.FindFirst(TreeScope_Descendants, &condition)
+    }
+}
+/// Toggle Explorer's own Task View button on a COM worker, even while the taskbar is hidden.
+pub fn task_view() -> Result<()> {
+    unsafe { task_view_button()?.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)?.Toggle() }
+}
+
+fn task_view_rect(r: RECT, m: &crate::util::Monitor, top: bool, height: i32) -> Option<RECT> {
+    if height <= 0 || height >= m.h || r != (RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h }) {
+        return None;
+    }
+    let strip = strip_rect(m, top, height);
+    Some(if top { RECT { top: strip.bottom, ..r } } else { RECT { bottom: strip.top, ..r } })
+}
+
+/// Task View sits above even topmost windows. Leave room for Smooth on each screen it covers.
+/// Explorer destroys these windows when Task View closes.
+pub fn fit_task_view(front: isize, screens: &[(crate::util::Monitor, i32)], top: bool) -> Result<bool> {
+    use crate::{util, wins};
+    unsafe {
+        // Win+Tab can activate the window before it is shown. The button can report it before activation.
+        let until = Instant::now() + Duration::from_millis(250);
+        while wins::foreground() != front || !IsWindowVisible(util::hwnd(front)).as_bool() {
+            if Instant::now() >= until || !wins::exists(front) {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Match Explorer's localised button name so Alt+Tab and other shell surfaces stay untouched.
+        let name = task_view_button()?.CurrentName()?.to_string();
+        if name.is_empty() || wins::foreground() != front || !wins::explorer_island(front) || wins::title(front) != name {
+            return Ok(false);
+        }
+        let owner = wins::pid(util::hwnd(front));
+        let title = HSTRING::from(name);
+        let mut after = None;
+        let mut fitted = false;
+        while let Ok(h) = FindWindowExW(None, after, w!("XamlExplorerHostIslandWindow"), &title) {
+            after = Some(h);
+            let mut r = RECT::default();
+            if wins::pid(h) != owner || !IsWindowVisible(h).as_bool() || GetWindowRect(h, &mut r).is_err() {
+                continue;
+            }
+            if let Some(q) = screens.iter().find_map(|(m, height)| task_view_rect(r, m, top, *height)) {
+                fitted |= SetWindowPos(h, None, q.left, q.top, q.right - q.left, q.bottom - q.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok();
+            }
+        }
+        Ok(fitted)
+    }
 }
 /// Open the window that runs a command, and bring it to the front. Waits for it, so not for the interface.
 pub fn run_dialog() -> bool {
@@ -329,6 +393,81 @@ mod tests {
         assert!(!strip_uncovered((-1920, 180, 0, 1320), &m, true, 60));
         assert!(!strip_uncovered((-1920, 220, 0, 1320), &m, true, 60));
         assert!(!strip_uncovered((-1920, 120, 0, 1320), &m, false, 0));
+    }
+    #[test]
+    fn task_view_leaves_room_once_on_the_right_monitor() {
+        let m = crate::util::Monitor { id: 2, name: String::new(), x: -1920, y: 120, w: 1920, h: 1200, scale: 1.5, primary: false };
+        let full = RECT { left: -1920, top: 120, right: 0, bottom: 1320 };
+        let bottom = task_view_rect(full, &m, false, 87).unwrap();
+        assert_eq!(bottom, RECT { bottom: 1233, ..full });
+        assert_eq!(task_view_rect(full, &m, true, 87), Some(RECT { top: 207, ..full }));
+        assert_eq!(task_view_rect(bottom, &m, false, 87), None);
+        assert_eq!(task_view_rect(RECT { left: 0, right: 1920, ..full }, &m, false, 87), None);
+        assert_eq!(task_view_rect(full, &m, false, m.h), None);
+    }
+    #[test]
+    #[ignore = "opens and dismisses Windows Task View, run with Smooth replacing the taskbar"]
+    fn task_view_opens_over_smooth() {
+        check_task_view(false);
+    }
+    #[test]
+    #[ignore = "press Win+Tab when prompted with --nocapture, run with Smooth replacing the taskbar"]
+    fn win_tab_leaves_room_for_smooth() {
+        check_task_view(true);
+    }
+    fn check_task_view(keyboard: bool) {
+        let toggle = || {
+            let (tx, rx) = channel();
+            crate::util::thread("task-view", move || tx.send(task_view()).unwrap());
+            rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        };
+        let active = || crate::wins::explorer_island(crate::wins::foreground());
+        let (events, rx) = channel();
+        crate::wins::watch(std::sync::Arc::new(move |event| {
+            if let crate::wins::Change::Foreground(h) = event {
+                if crate::wins::explorer_island(h) {
+                    let _ = events.send(h);
+                }
+            }
+        }));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!active());
+        if keyboard {
+            eprintln!("Press Win+Tab now");
+        } else {
+            toggle();
+        }
+        let front = rx.recv_timeout(Duration::from_secs(if keyboard { 10 } else { 2 })).unwrap_or_else(|_| {
+            if active() {
+                toggle();
+            }
+            panic!("Task View did not send a foreground event");
+        });
+        let screens: Vec<_> = crate::util::monitors().into_iter().map(|m| (m, 60)).collect();
+        let (tx, rx) = channel();
+        crate::util::thread("task-view-layout", move || tx.send(fit_task_view(front, &screens, false)).unwrap());
+        let fitted = rx.recv_timeout(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(500));
+        let mut r = RECT::default();
+        let measured = unsafe { GetWindowRect(crate::util::hwnd(front), &mut r) };
+        let still_open = crate::wins::foreground() == front;
+        if still_open {
+            toggle();
+        }
+        for _ in 0..50 {
+            if !active() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        assert!(!active());
+        assert!(still_open);
+        fitted.unwrap().unwrap();
+        measured.unwrap();
+        // An installed Smooth may have reserved its own scaled strip before this test did.
+        let m = crate::util::monitors().into_iter().find(|m| m.x == r.left && m.y == r.top).unwrap();
+        let bottom = m.y + m.h;
+        assert!(r.bottom < bottom && (r.bottom == bottom - 60 || work_area(m.id).is_some_and(|area| r.bottom == area.3)), "{r:?}");
     }
     #[test]
     #[ignore = "opens a window of Windows for a moment"]

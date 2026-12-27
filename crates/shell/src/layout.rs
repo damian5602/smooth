@@ -25,7 +25,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        let (least, room) = (10.0 + bar::SLOT * if st.cfg.bar.task_view { 2.0 } else { 1.0 }, ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -222,6 +222,14 @@ mod tests {
         let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
+    }
+    #[test]
+    fn task_view_takes_one_slot() {
+        let sh = shared();
+        let (ctx, mut st) = screen(800.0, 600.0);
+        let width = bar::size(&st, &sh, ctx, Island::Apps).0;
+        st.cfg.bar.task_view = false;
+        assert_eq!(width - bar::size(&st, &sh, ctx, Island::Apps).0, bar::SLOT);
     }
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {

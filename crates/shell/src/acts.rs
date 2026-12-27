@@ -128,6 +128,15 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::TaskView => {
+                self.close(false);
+                let link = self.link.clone();
+                util::thread("task-view", move || {
+                    if taskbar::task_view().is_err() {
+                        link.send(jobs::Msg::TaskViewUnavailable);
+                    }
+                });
+            }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
                 wins::close(h);
