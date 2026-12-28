@@ -7,23 +7,23 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/damian5602/smooth/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="https://discord.gg/CBC4t98Etr">Join the Smooth Discord</a></p>
 
-## [What's new in 0.6.23](docs/releases/0.6.23.md)
+## [What's new in 0.6.24](docs/releases/0.6.24.md)
 
-Place islands by hand, lock their positions and recover missing tray icons when Explorer takes over. The pill shows the download client icon and remaining time. Steam progress refreshes every two seconds. The first-run installer opens its configuration window after confirmation.
-
-Scroll over the pill to switch activities. Hover for details, check running downloads and monitor connected devices.
+- The [compact file index](#file-indexing) uses less memory. See [RAM measurements with and without the index](#what-it-costs).
+- [Accessory batteries](#accessory-batteries) now include the Logitech PRO X3 SUPERSTRIKE over USB. Red device icons appear at 15% or below.
+- The [update prompt](#getting-it) waits for you to approve the download or skip the version.
 
 <p align="center">
+  <img src="docs/releases/0.6.24/preview.png" width="32%" alt="Battery levels for five accessories">
   <img src="docs/releases/0.6.23/preview.png" width="36%" alt="Steam and Edge downloads in the home panel">
-  <img src="docs/releases/0.6.22/quick.png" width="32%" alt="Quick settings with persistent navigation">
   <img src="docs/releases/0.6.22/widget-printers.png" width="30%" alt="Temperatures and progress for a print">
 </p>
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
-written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
+written in Rust, drawn by the compositor that Windows itself uses. A small guard helps restore the taskbar. Optional hardware readers run separately.
 
 > **State: 0.6, early.** It runs, and it is careful with your taskbar, but it is young, so expect
-> rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
+> rough edges. `smooth --try` runs beside the Windows taskbar and leaves keyboard shortcuts with Windows. It shares your Smooth settings.
 
 ## Requests and bug reports
 
@@ -39,12 +39,13 @@ For code changes, see [Contributing](CONTRIBUTING.md).
 | Bar | [Island positions](#island-positions), [Pill controls](#pill-controls), [battery levels](#accessory-batteries), [appearance and settings search](#appearance-and-settings) |
 | Activity | [Game downloads](#game-downloads), [browser downloads and qBittorrent](#optional-integrations), [3D printing](#3d-printers) |
 | Hardware | [Network usage by app](#status-and-network), [CPU and GPU readings](#cpu-temperature) |
-| Installation | [Setup and automatic updates](#getting-it) |
+| Installation | [Setup and update checks](#getting-it) |
+| Performance | [RAM, CPU, indexing and local diagnostics](#what-it-costs) |
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
 activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
-screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
+screen, at the bottom or at the top. Centre the islands or position them manually. The bar can hide automatically, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
 
@@ -68,15 +69,16 @@ Enable **Lock island positions** in Settings or right-click the bar to lock or u
 
 ### Pill controls
 
+<img src="docs/images/pill-switching.gif" width="600" alt="The pill cycles through a focus timer, Steam download, 3D print and music. The blue dot marks the selected activity.">
+
 Use the mouse wheel over the pill to switch between a timer, downloads, a 3D print and music. Dots show how many activities
 are available. Under *Settings → Home panel*, choose their priority and whether the panel opens after a 550 ms hover.
 
-**The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
-notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
+**The pill** can show a sound wave, a timer, an event, a notification, a volume change, microphone or camera activity,
+or a login code. Click a download or the idle pill to open Home. Click an update title to open its release notes.
 
-- player with seeking, timer and focus mode;
-- stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
-- to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
+Home includes a player, timer, focus mode, notifications, to-do list and calendar. Type “Dentist at 3 pm tomorrow”
+to add an event. Drop files on the pill to keep them in the stash and drag them out to another app later.
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
@@ -98,6 +100,10 @@ Smooth saves a compressed snapshot of local file and folder names after a comple
 current user. At startup Smooth searches the saved names while checking the drives in the background. New or renamed
 files become searchable as their directories are checked. While running, Smooth tracks additions, moves, renames and
 deletions in memory. *Refresh* bypasses the snapshot and detects newly mounted drives.
+
+Smooth stores each folder name in its parent and reconstructs full paths for search results.
+A temporary search buffer handles case and accents. See [measurements](#what-it-costs) for a large index.
+
 It skips reparse points, AppData, Start Menu, the Recycle Bin and System Volume Information. File contents are never read by the index.
 Indexing progress appears in Start and search settings. Later scans use the last completed count to estimate the percentage. Turning off *Find files* or *Built-in file index* removes the snapshot and the saved count.
 
@@ -148,7 +154,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
-Each of these can be handed back to Windows in the settings.
+Choose which system shortcuts Smooth handles in *Settings → Shortcuts*.
 
 Settings open in a separate window. Drag the header to move it, minimize it or leave it open while using Start and other apps.
 Close it with the × button or Alt+F4.
@@ -167,19 +173,17 @@ To keep a notification-area icon on the bar, open quick settings and choose *Pin
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
 Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
 
-## Your taskbar always comes back
+## Taskbar recovery
 
-Replacing a part of the system is only acceptable if it can never leave you without one.
-
-- What the taskbar was like is written down **before** it is hidden.
-- A second, tiny process waits for the first. When Smooth quits, crashes or is killed, even together with its process tree, that one
-  puts the taskbar back. After a crash it also starts Smooth again, unless it had been running for less than a minute.
-- The bar runs without administrator rights and does not inject code into other programs. The optional PawnIO temperature reader requires administrator approval.
-- If all else fails: `smooth --restore`.
+Smooth saves the taskbar state before hiding it. A guard process restores the Windows taskbar when Smooth exits.
+After a crash it can restart Smooth if the bar had been running for over a minute.
+To restore the taskbar manually, run `smooth.exe --restore`.
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/damian5602/smooth/releases/latest). It is one file:
+Download the **Setup.exe** installer from the [latest release](https://github.com/damian5602/smooth/releases/latest)
+for a per-user installation. For a portable copy, download `smooth.exe` and run it directly.
+Close a running copy before switching builds.
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -193,20 +197,27 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so.
 
-Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
+Smooth targets Windows 11 on x64.
 
 **Updates** come from [damian5602/smooth releases](https://github.com/damian5602/smooth/releases). Install this fork once
-with the setup program or run the install command above. Installed copies check for new versions
-and update automatically by default. Change either setting in **Settings → About**. The pill opens release notes and shows download
-progress. After a 30-second delay Smooth can download the executable, verify its size, GitHub SHA-256 digest and version and restart
-in your user account. An open panel, game or quiet mode delays automatic installation. Use **Not now** to skip this check.
-Smooth can restore its previous executable if startup fails. Portable copies require manual updates.
+with the setup program or run the install command above. Background checks normally run every six hours.
+Turn them on or off in **Settings → About**.
 
-![The release notes window](docs/releases/0.6.23/news.png)
+- **Version 0.6.23** can install updates automatically. Clear **Install updates automatically** to stop automatic installation.
+- **Version 0.6.24** checks release metadata and waits for your choice in the pill.
+
+<img src="docs/releases/0.6.24/pill-update-offer.png" width="357" alt="Example update prompt with Update now and Dismiss buttons">
+
+The version shown above is an example. Click the version to read the release notes.
+**Update now** downloads the executable, verifies its size, GitHub SHA-256 digest and version, and restarts Smooth.
+**Dismiss** skips that version across restarts. You can still install it from **Settings → About**.
+Smooth can restore its previous executable if startup fails.
+
+![The release notes window](docs/releases/0.6.24/news.png)
 
 ## Optional integrations
 
-On first installation choose automatic updates and optional AMD temperature and live network readings.
+On first installation choose your update preference and optional AMD temperature and live network readings.
 Ready readers keep their existing settings. Both missing tasks can be approved in one Windows prompt.
 The optional PawnIO driver has its own confirmation and may require separate elevation.
 Updating the user copy leaves these privileged components in place.
@@ -231,29 +242,57 @@ Updating the user copy leaves these privileged components in place.
 
 ## What it costs
 
-Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
+Smooth averaged **89 MiB of RAM** in a test profile using Windows Search and **324 MiB** in a daily-use
+profile with **4.8 million files and folders** in the [built-in index](#file-indexing).
+Windows Search is the default. We measured the x64 build during development of 0.6.24.
 
-| | |
-|---|---|
-| Program file | 4.2 MB, nothing beside it |
-| From starting it to seeing the bar | 120–150 ms |
-| Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
-| Private memory, three screens | 37 MB |
-| Processor while nothing is touched | 0.4–0.9 % of one core (of sixteen), with the memory, processor and disk islands on |
-| The guard process | under 1 MB |
+| Main process | Windows Search | Built-in index |
+|---|---:|---:|
+| Average working set (RAM) | 89.1 MiB | 324.0 MiB |
+| Working set range | 88.9–89.3 MiB | 323.9–324.1 MiB |
+| Average private commit | 36.1 MiB | 266.4 MiB |
+| Index buffers inside Smooth | 0 MiB | 167.6 MiB |
 
-The interface sleeps between events, and the compositor moves things at the refresh rate of each screen without it. Processor
-time at rest comes from reading the load for the islands every two seconds, and from the sound wave while music plays.
+The test profile used about **235 MiB less RAM (72%)**. It ran in `--try` mode with the same island layout,
+without personal integrations, clipboard history or notifications. Those differences also affect memory use.
+The table covers only the Smooth process. It excludes Windows Search, the guard and optional helpers.
+
+Both profiles ran side by side for 30 seconds. We took 15 readings at two-second intervals after the scan finished.
+The test PC ran Windows 11 build 26300 on a Ryzen 9 9950X3D and Radeon RX 9070 XT with one 2560 × 1440 display.
+
+### Other measurements
+
+In two earlier sessions with the built-in index, the main process averaged **286 MiB** and **311 MiB** after
+a restart and scan. The CPU, memory and network islands were active. The second session included opening Settings.
+
+| Measurement | Observed range |
+|---|---:|
+| x64 executable | 8.38–8.40 MiB |
+| Compressed index on disk | 54.7–54.8 MiB |
+| Guard working set | 4.6–4.7 MiB |
+| Main process CPU usage across 32 logical processors | 0.015–0.031% |
+
+The first run with an older index peaked at **450 MiB** while converting it. In a separate test loading the same
+snapshot, the compact index reduced additional private commit from 347 to 192 MiB. Loading took 3.69 seconds
+instead of 3.22 seconds. The median time for a `smooth` query rose from 47 to 53 ms across five runs.
+
+### Check your own memory use
+
+While Smooth 0.6.24 or later is running, run `smooth.exe --diagnostics`. Smooth writes a local snapshot to
+`%LOCALAPPDATA%\Smooth\memory.json`. If `index_scanning` is `true`, request a fresh snapshot after the scan finishes.
+The report breaks down the index, icons, previews and other buffers. Their sizes only account for part of the working set.
 
 ## Privacy
 
-There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
-day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
-else talks to the network only once you switch it on:
+Smooth has no telemetry and requires no account. Background update checks contact GitHub by default.
+GitHub receives the client’s IP address and user agent. You can disable these checks in *Settings → About*.
 
-| | |
+| Feature | Data and destination |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/damian5602/smooth/releases) |
+| New versions | Release metadata, optional preview and executable from [GitHub](https://github.com/damian5602/smooth/releases) |
+| Accessory batteries | Smooth saves names, device types and reading methods locally in `%LOCALAPPDATA%\Smooth\accessories.json`. It keeps no charge history. |
+| 3D printers | Status, camera and supported controls go to the printer or server you configure |
+| Browser downloads and qBittorrent | The extension uses local native messaging. qBittorrent uses the local Web UI. |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add, or your CalDAV user name, app password and requested date range sent to your calendar server over HTTPS |
@@ -276,23 +315,38 @@ For one active Steam download, Smooth uses the network rate Steam writes to its 
 
 Active Steam transfers refresh every two seconds. Other active downloads refresh every 750 ms. When idle, Smooth checks for new transfers every five seconds.
 
-Settings → Notifications → Game downloads controls the download monitor. The pill shows the game, launcher, progress and an estimated time remaining when available. Click the pill to open Home. Click a download notification to return to the launcher window when available. The pill can notify you with a chime on completion or failure, subject to notification and focus settings.
+Turn the download monitor on or off under **Settings → Notifications → Downloads**. The pill shows the game, launcher, progress and an estimated time remaining when available. Click the pill to open Home. Click a download notification to return to the launcher window when available. The pill can notify you with a chime on completion or failure, subject to notification and focus settings.
 
 Smooth skips Steamworks Common Redistributables. For a single active Steam game, ≈ before the percentage marks an estimate from Steam process writes since the latest checkpoint. Each new checkpoint replaces the estimate. Smooth reads local Steam manifests, chunk progress journals and content logs, Epic Games Launcher logs and pending installation metadata, and Heroic installation logs. For a fresh Epic installation, the sizes of staged files can provide an approximate percentage. ETA depends on observed changes or a value supplied by the launcher. GOG Galaxy, Battle.net, Ubisoft Connect, EA app, Riot Client and Xbox support is limited to percentages exposed in window titles. For those clients only an observed transition to 100% triggers a completion alert. Closing a window or pausing a transfer does not count as completion.
 
 ## Accessory batteries
 
-Enable *Settings → Bar → Batteries* to see supported Bluetooth, USB/HID and Xbox accessories.
-The bar shows the lowest reported charge. Open the island to see device icons and individual levels.
-XInput devices can report coarse levels instead of a percentage. Low battery alerts are optional and use a 15% threshold.
+Open *Settings → Bar → Islands → Batteries* for supported Bluetooth, USB/HID and Xbox accessories.
+Turn on **Show on the bar** to keep the lowest charge visible. Click the island for individual readings.
+XInput controllers may report a level in steps.
 
-<img src="docs/images/accessories.png" width="420" alt="Mouse, keyboard, headphones and controller battery readings">
+Smooth also reads the battery directly from compatible Logitech HID++ 2.0 receivers.
+The **PRO X3 SUPERSTRIKE** was tested with its original LIGHTSPEED USB receiver (`046D:C54F`).
+Smooth checks supported LIGHTSPEED, Bolt and Unifying receivers for devices that report a percentage
+through Unified Battery or Battery Status. Other proprietary dongles need a Windows battery reading or
+a compatible reader. A sleeping device can disappear until it responds again.
+
+**Low battery** shows red device icons at **15% or below** beside Sound when the separate
+Batteries island is hidden. With the island enabled, the icons appear there alongside the lowest reading.
+Up to four icons appear before an overflow count. Hover for names and levels or click to open the full list.
+Smooth checks once a minute and every ten seconds with the battery panel open. Only devices with a current reading
+appear on the list. Smooth remembers the type and last successful method by device name across restarts.
+
+<img src="docs/releases/0.6.24/status-low.png" width="475" alt="Status island with low mouse, keyboard and headphone batteries">
+<img src="docs/releases/0.6.24/bar-batteries.png" width="194" alt="Batteries island showing the lowest charge and three low devices">
+
+<img src="docs/releases/0.6.24/preview.png" width="436" alt="Individual mouse, keyboard, headphone and controller readings">
 
 ## Status and network
 
 The status island keeps its controls visible when expanded. Switch between weather, quick settings, sound, power and the calendar without closing the panel. Floating panels keep the original controls on the bar.
 
-The network widget lists up to five apps by downloaded bytes over the past minute. For current download and upload speeds, select **Live app speeds** and **Set up**. Approve once with your own Windows administrator account. The dedicated reader uses in-memory Windows ETW counters only while the live view is open. It reports process IDs and byte counts to Smooth. It does not record traffic to disk. Disable it in Settings → Bar → Network to remove its scheduled task and protected executable. Uninstalling Smooth removes these too.
+The network widget lists up to five apps by downloaded bytes over the past minute. For current download and upload speeds, enable **Live app speeds** in *Settings → Bar → Network*. Approve once with your own Windows administrator account. The dedicated reader uses in-memory Windows ETW counters only while the live view is open. It reports process IDs and byte counts to Smooth. It does not record traffic to disk. Disable it in Settings → Bar → Network to remove its scheduled task and protected executable. Uninstalling Smooth removes these too.
 
 ## CPU temperature
 
@@ -310,6 +364,8 @@ Approve setup once with your own Windows administrator account. Task Scheduler s
 Open *Settings → 3D printers* to choose a connection and enter a name and address.
 Moonraker and OctoPrint support monitoring and confirmed axis homing. The five
 [Plyline integrations](vendor/plyline/README.md) provide monitoring only.
+Smooth checks every 30 seconds with monitoring enabled, refreshes when the widget opens and checks every five seconds while it is open.
+When available, the widget shows nozzle and bed temperatures, progress, time left and a camera preview.
 
 | Connection | Address and credentials |
 | --- | --- |
@@ -367,9 +423,8 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 - Night light and casting have no public interface, so those tiles open the page Windows has for them.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
   Alt+Tab behave as usual there.
-- Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
-  battery, laptop brightness, joining a Wi-Fi network.
-- Not tried at all: touch screens, input method editors, games in exclusive full screen, ARM64.
+- Laptop battery and brightness controls and joining Wi-Fi networks have only been tested with simulated data.
+- Touch screens, input method editors, games in exclusive full screen and ARM64 remain untested.
 
 ## The code
 
@@ -378,12 +433,12 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 | [`crates/motion`](crates/motion) | springs that can be interrupted at any moment |
 | [`crates/shapes`](crates/shapes) | colours, palettes from a wallpaper, rectangles |
 | [`crates/compose`](crates/compose) | glass, shadows, text and springs on the Windows compositor |
-| [`crates/core`](crates/core) | everything decided without asking Windows; fully unit-tested |
-| [`crates/platform`](crates/platform) | windows, sound, media, notifications, network, taskbar |
+| [`crates/core`](crates/core) | file index, configuration, search ranking, calendars and other platform-independent logic |
+| [`crates/platform`](crates/platform) | windows, sound, media, notifications, network, accessory batteries, taskbar |
 | [`crates/shell`](crates/shell) | the program |
 
 [docs/DESIGN.md](docs/DESIGN.md) explains how it works and why. [CONTRIBUTING.md](CONTRIBUTING.md) says how to change it.
-The film and the banner above are code too: see [`film`](film).
+The original animated presentation is in [`film`](film).
 
 ## Licence
 

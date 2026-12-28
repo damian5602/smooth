@@ -64,9 +64,9 @@ fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
 
 pub fn draw(ui: &mut Ui, w: &What) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut a = super::panel_area(ui, w).inset(PAD, PAD);
     let i = match w {
-        What::Weather => return weather(ui, super::panel_area(ui, w).inset(PAD, PAD)),
+        What::Weather => return weather(ui, a),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {

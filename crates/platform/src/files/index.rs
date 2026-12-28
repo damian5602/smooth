@@ -37,6 +37,7 @@ impl Progress {
 
 enum Work {
     Query(String, usize, Box<dyn FnOnce(Vec<Hit>) + Send>),
+    Memory(Post<serde_json::Value>),
     Changed(Vec<PathBuf>),
     Rescan(PathBuf),
     Unwatched,
@@ -92,6 +93,12 @@ impl Index {
 
     pub fn forget(self) {
         let _ = self.tx.send(Work::Forget);
+    }
+
+    pub fn memory(&self, reply: Post<serde_json::Value>) {
+        if self.tx.send(Work::Memory(reply.clone())).is_err() {
+            reply(serde_json::Value::Null);
+        }
     }
 
     pub fn progress(&self) -> Progress {
@@ -175,6 +182,8 @@ fn run(roots: Vec<PathBuf>, rx: Receiver<Work>, mut incomplete: bool, history: &
                     })
                     .is_err();
                 }
+                // Release temporary directory paths and compression buffers after the initial walk.
+                crate::util::give_back();
             }
             post(Progress { count, scanning: building, previous, incomplete, save_failed });
             last = Instant::now();
@@ -200,6 +209,7 @@ fn run(roots: Vec<PathBuf>, rx: Receiver<Work>, mut incomplete: bool, history: &
                     }
                     reply(hits);
                 }
+                Work::Memory(reply) => reply(catalog.memory()),
                 Work::Changed(paths) => changed.extend(paths.into_iter().filter(|dir| catalog.contains(dir))),
                 Work::Rescan(root) => {
                     full.insert(priority(root));

@@ -10,17 +10,17 @@ use windows::Win32::UI::Controls::{CheckDlgButton, IsDlgButtonChecked, BST_CHECK
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 
 const DIALOG: PCWSTR = PCWSTR(201 as _);
-const AUTO: i32 = 11;
+const UPDATES: i32 = 11;
 const CPU: i32 = 13;
 const NET: i32 = 14;
-const AUTO_BIT: isize = 1;
+const UPDATES_BIT: isize = 1;
 const CPU_BIT: isize = 2;
 const NET_BIT: isize = 4;
 const ACCEPTED: isize = 8;
-const CHECKS: [(i32, isize); 3] = [(AUTO, AUTO_BIT), (CPU, CPU_BIT), (NET, NET_BIT)];
+const CHECKS: [(i32, isize); 3] = [(UPDATES, UPDATES_BIT), (CPU, CPU_BIT), (NET, NET_BIT)];
 
 pub struct Choice {
-    auto: bool,
+    updates: bool,
     cpu: bool,
     net: bool,
 }
@@ -33,8 +33,8 @@ unsafe extern "system" fn dialog(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isi
                     let _ = SetDlgItemTextW(h, id, &HSTRING::from(s));
                 };
                 text(10, &format!("Smooth {}    ·    {}", env!("CARGO_PKG_VERSION"), tr("Settings")));
-                text(AUTO, tr("Install updates automatically"));
-                text(12, &format!("GitHub · damian5602/smooth · {}", tr("Smooth will restart")));
+                text(UPDATES, tr("Look for new versions"));
+                text(12, "GitHub · damian5602/smooth");
                 text(CPU, "CPU · AMD Tctl (PawnIO)");
                 text(NET, &format!("{} · {}", tr("Network"), tr("Live app speeds")));
                 text(15, tr("Task Scheduler requires one-time administrator approval"));
@@ -80,7 +80,7 @@ pub fn choose() -> windows::core::Result<Option<Choice>> {
     smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, util::system_look().language));
     let cpu = cfg.bar.pawnio && pawnio::installed() && reader::ready(Kind::PawnIo);
     let net = cfg.bar.network_reader && reader::ready(Kind::Network);
-    let mut flags = isize::from(cfg.general.auto_update && cfg.general.updates);
+    let mut flags = isize::from(cfg.general.updates);
     if cpu {
         flags |= CPU_BIT;
     }
@@ -94,7 +94,7 @@ pub fn choose() -> windows::core::Result<Option<Choice>> {
     if result < 0 {
         return Err(Error::from_thread());
     }
-    Ok((result & ACCEPTED != 0).then_some(Choice { auto: result & AUTO_BIT != 0, cpu: !cpu && result & CPU_BIT != 0, net: !net && result & NET_BIT != 0 }))
+    Ok((result & ACCEPTED != 0).then_some(Choice { updates: result & UPDATES_BIT != 0, cpu: !cpu && result & CPU_BIT != 0, net: !net && result & NET_BIT != 0 }))
 }
 
 impl Choice {
@@ -118,8 +118,7 @@ impl Choice {
         let result = reader::prepare(cpu, self.net);
         cfg.bar.pawnio |= cpu && reader::ready(Kind::PawnIo);
         cfg.bar.network_reader |= self.net && reader::ready(Kind::Network);
-        cfg.general.auto_update = self.auto;
-        cfg.general.updates |= self.auto;
+        cfg.general.updates = self.updates;
         if cfg != before {
             cfg.save(&path).map_err(wrong)?;
         }
@@ -131,7 +130,7 @@ impl Choice {
 fn setup_dialog_reflects_existing_readers_without_installing() -> Done {
     unsafe {
         let h = CreateDialogParamW(Some(GetModuleHandleW(None)?.into()), DIALOG, None, Some(dialog), LPARAM(1 | 18))?;
-        assert_eq!(IsDlgButtonChecked(h, AUTO), 1);
+        assert_eq!(IsDlgButtonChecked(h, UPDATES), 1);
         assert_eq!(IsDlgButtonChecked(h, CPU), 1);
         assert_eq!(IsDlgButtonChecked(h, NET), 0);
         assert!(!windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(GetDlgItem(Some(h), CPU)?).as_bool());

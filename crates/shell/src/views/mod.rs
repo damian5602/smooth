@@ -76,7 +76,7 @@ pub fn title(st: &State, w: &What) -> String {
 }
 
 pub fn navigation(st: &State, w: &What) -> bool {
-    !st.cfg.bar.floating_panels && matches!(w.bar_target(), What::Weather | What::Quick(_) | What::Calendar)
+    crate::overlay::grows_from(st, w) == Some(smooth_core::config::Island::Status)
 }
 
 pub fn panel_area(ui: &Ui, w: &What) -> smooth_core::Rect {
@@ -98,7 +98,8 @@ pub fn topics(w: &What) -> u32 {
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | PRINTERS | UPDATE,
         What::Island(I::Status) => status,
-        What::Island(I::Batteries) | What::Widget(I::Batteries) => NET | VIEW,
+        What::Island(I::Batteries) => NET | VIEW,
+        What::Widget(I::Batteries) => status | VIEW,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
@@ -299,6 +300,10 @@ mod tests {
         }
         assert!(pages.iter().all(|w| navigation(&st, w)));
         assert!(!navigation(&st, &What::Events(DayView::Home)));
+        let batteries = What::Widget(smooth_core::config::Island::Batteries);
+        assert!(navigation(&st, &batteries));
+        st.cfg.bar.order.push(smooth_core::config::Island::Batteries);
+        assert!(!navigation(&st, &batteries));
         st.cfg.bar.floating_panels = true;
         assert!(pages.iter().all(|w| !navigation(&st, w)));
     }

@@ -72,6 +72,7 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     IndexChanged,
+    IndexMemory(serde_json::Value),
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),

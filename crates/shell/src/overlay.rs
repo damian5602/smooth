@@ -48,6 +48,8 @@ pub struct Cargo {
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     if st.cfg.bar.floating_panels {
         None
+    } else if *w == What::Widget(Island::Batteries) && !st.cfg.bar.order.contains(&Island::Batteries) {
+        Some(Island::Status)
     } else {
         panel_owner(w)
     }

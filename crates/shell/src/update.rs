@@ -79,18 +79,19 @@ pub fn look(link: &Link) {
             Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
             Err(_) => Answer::Silence,
         };
-        let preview = match &answer {
-            Answer::Newest(r) if r.version > release::Version::own() => r.preview.clone().map(|sum| (r.version, sum)),
-            _ => None,
-        };
         link.send(Msg::Release(answer));
-        if let Some((version, sum)) = preview {
-            let url = format!("https://github.com/{REPO}/releases/download/v{version}/preview.png");
-            if let Ok(b) = web::fetch(&url, 2_000_000, |_| {}) {
-                if sha256(&b) == sum && b.starts_with(b"\x89PNG\r\n\x1a\n") {
-                    if let Ok(p) = smooth_platform::image::decode(&b, 1200) {
-                        link.send(Msg::Preview(version, p));
-                    }
+    });
+}
+
+/// Only opening the release notes requests an image. Background checks read metadata alone.
+pub fn preview(link: &Link, version: release::Version, sum: String) {
+    let link = link.clone();
+    thread("update preview", move || {
+        let url = format!("https://github.com/{REPO}/releases/download/v{version}/preview.png");
+        if let Ok(b) = web::fetch(&url, 2_000_000, |_| {}) {
+            if sha256(&b) == sum && b.starts_with(b"\x89PNG\r\n\x1a\n") {
+                if let Ok(p) = smooth_platform::image::decode(&b, 1200) {
+                    link.send(Msg::Preview(version, p));
                 }
             }
         }

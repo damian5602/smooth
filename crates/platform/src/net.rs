@@ -1,4 +1,6 @@
 //! Connection, Wi-Fi networks, Bluetooth.
+mod hidpp;
+
 use crate::Post;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -286,7 +288,7 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
     Some(format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{s}</name><SSIDConfig><SSID><name>{s}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>{mode}</connectionMode><MSM><security><authEncryption><authentication>{auth_name}</authentication><encryption>{enc_name}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DeviceKind {
     Mouse,
     Keys,
@@ -328,10 +330,45 @@ fn category(name: &str) -> DeviceKind {
     }
 }
 
-fn accessories(bt: &[Bluetooth]) -> Vec<Accessory> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum Method {
+    Bluetooth,
+    WindowsHid,
+    XInput,
+    HidppUnified,
+    HidppStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Profile {
+    kind: DeviceKind,
+    method: Method,
+}
+
+type Profiles = std::collections::BTreeMap<String, Profile>;
+
+fn remember(known: &mut Profiles, mut device: Accessory, method: Method) -> Accessory {
+    if device.kind == DeviceKind::Other {
+        if let Some(profile) = known.get(&device.name) {
+            device.kind = profile.kind;
+        }
+    }
+    let profile = Profile { kind: device.kind, method };
+    if known.get(&device.name) != Some(&profile) {
+        known.insert(device.name.clone(), profile);
+    }
+    device
+}
+
+fn accessories(bt: &[Bluetooth], known: &mut Profiles) -> Vec<Accessory> {
     use windows::Win32::UI::Input::XboxController::*;
-    let mut list: Vec<_> = bt.iter().filter(|d| d.connected).filter_map(|d| Some(Accessory { name: d.name.clone(), kind: category(&d.name), level: d.battery?, coarse: false })).collect();
-    // Only drivers exposing a battery value can supply a percentage over USB.
+    let mut list = Vec::new();
+    for d in bt.iter().filter(|d| d.connected) {
+        if let Some(level) = d.battery {
+            list.push(remember(known, Accessory { name: d.name.clone(), kind: category(&d.name), level, coarse: false }, Method::Bluetooth));
+        }
+    }
+    // Most USB drivers do not expose the Windows battery property.
     let props: windows_collections::IIterable<HSTRING> = vec![h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2").clone(), h!("System.Devices.ClassGuid").clone()].into();
     let filter = h!("(System.Devices.DeviceInstanceId:~<\"USB\" OR System.Devices.DeviceInstanceId:~<\"HID\") AND System.Devices.Present:=System.StructuredQueryType.Boolean#True");
     if let Ok(devices) = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(filter, &props, DeviceInformationKind::Device).and_then(|q| q.join()) {
@@ -349,9 +386,10 @@ fn accessories(bt: &[Bluetooth]) -> Vec<Accessory> {
                 0x4d36e96c => DeviceKind::Audio,
                 _ => category(&name),
             };
-            list.push(Accessory { name, kind, level, coarse: false });
+            list.push(remember(known, Accessory { name, kind, level, coarse: false }, Method::WindowsHid));
         }
     }
+    hidpp::discover(&mut list, known);
     let mut controllers = list.iter().filter(|b| b.kind == DeviceKind::Controller && b.name.to_lowercase().contains("xbox")).count();
     for i in 0..4 {
         let mut info = XINPUT_BATTERY_INFORMATION::default();
@@ -369,7 +407,7 @@ fn accessories(bt: &[Bluetooth]) -> Vec<Accessory> {
             BATTERY_LEVEL_FULL => 100,
             _ => continue,
         };
-        list.push(Accessory { name: format!("XInput {}", i + 1), kind: DeviceKind::Controller, level, coarse: true });
+        list.push(remember(known, Accessory { name: format!("XInput {}", i + 1), kind: DeviceKind::Controller, level, coarse: true }, Method::XInput));
     }
     list.sort_by_key(|d| d.level);
     list
@@ -448,6 +486,8 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 std::mem::forget(r);
             }
         }
+        let profile_path = crate::util::data_dir().join("accessories.json");
+        let mut profiles: Profiles = smooth_core::store::load(&profile_path);
         let mut net = Net::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
@@ -514,7 +554,11 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             if devices || batteries {
                 net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
                 if !devices {
-                    net.batteries = accessories(&net.devices);
+                    let mut updated = profiles.clone();
+                    net.batteries = accessories(&net.devices, &mut updated);
+                    if updated != profiles && smooth_core::store::save(&profile_path, &updated).is_ok() {
+                        profiles = updated;
+                    }
                 }
             }
             if last.as_ref() != Some(&net) {

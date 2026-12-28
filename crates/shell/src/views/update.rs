@@ -110,8 +110,8 @@ pub fn draw(ui: &mut Ui) {
         foot.cut_right(6.0);
     };
     if newer {
-        last(if matches!(u.stage, Stage::Failed(_)) { tr("Try again") } else { tr("Update now") }, Kind::Primary, Act::Update);
-        last(tr("Not now"), Kind::Quiet, Act::DeferUpdate);
+        last(if matches!(u.stage, Stage::Failed(_)) { tr("Try again") } else { tr("Update now") }, Kind::Primary, Act::Update(shown));
+        last(tr("Dismiss"), Kind::Quiet, Act::DismissUpdate(shown));
     } else {
         last(tr("Close"), Kind::Normal, Act::Close);
     }

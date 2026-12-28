@@ -6,17 +6,23 @@ Wariant [damian5602/smooth](https://github.com/damian5602/smooth) bazuje na [Smo
 
 - Katalog `docs/releases/` zawiera osobny opis każdej wersji i zrzuty widoków po angielsku. Z tego opisu korzystają GitHub i okno nowości. README pokazuje aktualny wygląd aplikacji.
 
-- Skrypt `scripts/package.ps1` tworzy instalator IExpress z tego samego pliku co aktualizacja. Przy pierwszej konfiguracji instalator wyświetla okno wyboru aktualizacji i opcjonalnych czytników temperatury AMD oraz sieci. Zadania czytników wymagają zgody administratora. Aktualizator paska nie zmienia tych zadań.
+- Skrypt `scripts/package.ps1` tworzy instalator IExpress z tego samego pliku co aktualizacja. Przy pierwszej konfiguracji instalator wyświetla okno wyboru sprawdzania aktualizacji i opcjonalnych czytników temperatury AMD oraz sieci. Zadania czytników wymagają zgody administratora. Aktualizator paska nie zmienia tych zadań.
 
 - Wyspy można rozmieścić ręcznie, zablokować lub przywrócić ich domyślne odstępy. Pasek uwzględnia szerokość monitora, przycisk Widoku zadań i ukryte drukarki.
 - Okno wyświetlające pasek pozostawia piksel marginesu dla programów z animowanym tłem. Osobne okno odbiera kliknięcia do samej krawędzi. Po odzyskaniu zasobnika od Eksploratora Smooth prosi aplikacje o brakujące ikony.
 - Pill łączy pobieranie, muzykę, druk 3D i minutnik. Obsługuje zmianę kolejności, przełączanie kółkiem i otwieranie po najechaniu.
 - Widok pobierania zbiera postępy Steam i Epic, opcjonalnie lokalnego Web UI qBittorrent i rozszerzenia Chrome lub Edge przez Native Messaging. Pill pokazuje ikonę klienta i pozostały czas w godzinach. Dla pojedynczego pobierania Steam pierwszeństwo ma prędkość sieci z dziennika klienta.
-- Wyspa baterii pokazuje stan akcesoriów i ostrzega o niskim poziomie. Wyspę drukarek można automatycznie ukryć przy braku połączenia.
+- Wyspa baterii pokazuje najniższy poziom oraz ikony akcesoriów z poziomem do 15%. Przy ukrytej wyspie i włączonej opcji „Niski poziom baterii” ikony są widoczne w sekcji statusu. Kliknięcie otwiera listę urządzeń.
+- Odczyty akcesoriów pochodzą z Bluetooth, Windows HID, XInput i zgodnych odbiorników Logitech HID++ 2.0. Plik `accessories.json` przechowuje nazwę, rodzaj i metodę odczytu. Lista pokazuje tylko urządzenia z aktualnym odczytem.
+- Wyspę drukarek można automatycznie ukryć przy braku połączenia.
 - Ustawienia mają wyszukiwarkę i podgląd wyglądu paska. Szybkie ustawienia zasilania odczytują aktywny plan Windows i dostępne tryby. Próbnik pokazuje kolor obok kursora.
-- Zainstalowana kopia pobiera aktualizacje z wydań forka. Sprawdza rozmiar, SHA-256 i wersję pliku. Pokazuje postęp w pill, uruchamia nową wersję i udostępnia okno zmian z ilustracją.
+- Pasek sprawdza metadane wydań forka. Pill czeka na wybór „Zaktualizuj” lub „Odrzuć”. Kliknięcie wersji otwiera opis zmian z ilustracją. Odrzucenie dotyczy jednej wersji i nie blokuje ręcznej aktualizacji w ustawieniach. Po potwierdzeniu Smooth pobiera plik, sprawdza rozmiar, SHA-256 i wersję, pokazuje postęp i uruchamia nową kopię.
 
 Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przełączanie okien i panel główny.
+
+## Diagnostyka
+
+- Polecenie `smooth.exe --diagnostics` wysyła żądanie do działającego paska. Plik `%LOCALAPPDATA%\Smooth\memory.json` zawiera liczniki procesu, rozmiary buforów indeksu i wybranych elementów interfejsu w bajtach. Pomiar odbywa się na żądanie, bez zapisu nazw plików lub treści powiadomień.
 
 ## Moduły
 
@@ -51,7 +57,7 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 
 - Wyspa drukarek 3D obsługuje Moonraker i OctoPrint oraz monitoring przez moduł Plyline dla PrusaLink, Bambu Lab LAN, Creality OS, Duet i Repetier-Server. Na pasku pierwszeństwo ma drukująca drukarka, następnie wstrzymana i zgłaszająca błąd. Otwarty widżet zachowuje ręczny wybór. Kafelki pokazują stan urządzeń, a szczegóły obejmują postęp, czas, temperatury dyszy, stołu i komory, błędy i klatki z kamery JPEG lub MJPEG. Po potwierdzonym zakończeniu lub błędzie obserwowanego wydruku Smooth wyświetla jedno powiadomienie z nazwą urządzenia i nazwą pliku lub opisem awarii. Kliknięcie otwiera tę drukarkę. Dźwięk jest wyciszany w trybie skupienia i „Nie przeszkadzać”. Bazowanie XYZ w Moonraker i OctoPrint wymaga potwierdzenia i ponownego sprawdzenia gotowości drukarki. Odczyt stanu odbywa się co 30 s, przy pokazaniu paska i otwarciu widżetu, a w otwartym widżecie co 5 s. Klucze, hasła i kody LAN chroni Windows DPAPI.
 - Domyślnie opcja „Szukaj plików” w menu Start korzysta z Windows Search. Smooth najpierw szuka w profilu użytkownika, a pozostałe miejsca na liście wyników uzupełnia z innych indeksowanych lokalizacji na dyskach stałych.
-- Opcjonalny wbudowany indeks wyszukuje nazwy lokalnych plików i folderów. Po pełnym skanowaniu Smooth zapisuje skompresowany katalog w pliku `file-index.bin` chronionym przez Windows DPAPI. Przy starcie ładuje go do pamięci, sprawdza dyski w tle i śledzi zmiany przez powiadomienia Windows. Ręczne odświeżenie pomija zapisaną kopię. Wyłączenie indeksu lub wyszukiwania plików usuwa kopię.
+- Opcjonalny wbudowany indeks wyszukuje nazwy lokalnych plików i folderów. Po pełnym skanowaniu Smooth zapisuje skompresowany katalog w pliku `file-index.bin` chronionym przez Windows DPAPI. Katalogi odwołują się do rodziców przez numery wpisów. Wyszukiwanie używa jednego tymczasowego bufora do porównywania nazw bez rozróżniania wielkości liter i akcentów. Przy starcie Smooth sprawdza dyski w tle, zachowuje niezmienione wpisy z zapisanej kopii i śledzi zmiany przez powiadomienia Windows. Ręczne odświeżenie pomija zapisaną kopię. Wyłączenie indeksu lub wyszukiwania plików usuwa kopię.
 - Słowa zapytania dotyczą nazw plików i folderów. Wykluczenia katalogów dotyczą pełnej ścieżki. Smooth pomija pojedyncze nazwy z błędnym UTF-16.
 - Kalendarz łączy wydarzenia lokalne, pliki ICS i kalendarze CalDAV. Ustawienia obejmują wykrywanie kalendarzy na koncie, stan połączenia, widoczność, kolor i czas odświeżania. Można otworzyć szczegóły wydarzenia. Windows szyfruje hasła CalDAV dla użytkownika.
 - Konfiguracja trafia do profilu użytkownika. Smooth korzysta też z danych pogodowych, GitHuba i lokalnych danych narzędzi AI.

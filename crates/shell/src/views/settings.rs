@@ -669,9 +669,6 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
             l.toggle(tr("Look for new versions"), "GitHub · damian5602/smooth", cfg.general.updates, |c| c.general.updates ^= true);
-            if cfg.general.updates {
-                l.toggle(tr("Install updates automatically"), tr("Smooth will restart"), cfg.general.auto_update, |c| c.general.auto_update ^= true);
-            }
             l.button(tr("See what is new"), "damian5602/smooth", tr("Open"), Act::Open(What::Update));
             l.button(
                 tr("Original project"),

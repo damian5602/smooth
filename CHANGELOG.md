@@ -2,6 +2,10 @@
 
 Each fork release has its own English notes and screenshots. The same notes appear in Smooth and on GitHub.
 
+## 0.6.24
+
+[Memory, diagnostics, accessory warnings and update approval](docs/releases/0.6.24.md)
+
 ## 0.6.23
 
 [Manual island positions, tray recovery, live wallpapers, Steam and the installer](docs/releases/0.6.23.md)

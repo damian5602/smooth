@@ -7,7 +7,7 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
-use smooth_core::release::{Release, Version};
+use smooth_core::release::{Memory, Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -364,8 +364,8 @@ pub enum Act {
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
-    DeferUpdate,
-    Update,
+    DismissUpdate(Version),
+    Update(Version),
     ColorPicker,
     Quit,
     RestartExplorer,
@@ -431,6 +431,7 @@ pub enum To {
 /// What is known about new versions.
 #[derive(Clone, Debug, Default)]
 pub struct Update {
+    pub memory: Memory,
     /// The newest one, which may be the one that is running.
     pub release: Option<Release>,
     pub stage: Stage,
@@ -477,6 +478,7 @@ pub struct Shot {
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
+    UpdateOffer(Version),
     Update,
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
@@ -780,6 +782,29 @@ impl State {
         let kept = |id: &u64| self.stash.get(*id).is_some_and(|i| i.pinned);
         self.clips.iter().position(|id| !kept(id)).filter(|_| self.draft(Field::Clips).trim().is_empty()).unwrap_or(0)
     }
+    /// The bar uses neither file previews nor the wallpaper chooser's thumbnails.
+    pub fn trim_previews(&mut self) {
+        self.icons.get_mut().retain(|k, _| !k.starts_with("preview:") && !k.starts_with("wall:"));
+        self.wallpapers.clear();
+    }
+
+    pub fn update_tray(&mut self, next: Vec<os::tray::Icon>) {
+        let icons = self.icons.get_mut();
+        for i in next.len()..self.tray.len() {
+            icons.remove(&format!("tray:{i}"));
+        }
+        for (i, t) in next.iter().enumerate() {
+            let key = format!("tray:{i}");
+            if let Some((old, new)) = self.tray.get(i).and_then(|icon| icon.image.as_ref()).zip(t.image.as_ref()) {
+                if Arc::ptr_eq(old, new) && icons.get(&key).is_some_and(Option::is_some) {
+                    continue;
+                }
+            }
+            icons.insert(key, t.image.as_ref().map(|p| Bitmap::new(p.w, p.h, p.bgra.clone())));
+        }
+        self.tray = next;
+    }
+
     /// The picture for an app or file, or nothing yet; a missing one is asked for.
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
         let icons = self.icons.borrow();
@@ -903,6 +928,18 @@ impl State {
             }
         }
     }
+    pub fn quiet(&self) -> bool {
+        self.cfg.alerts.do_not_disturb || self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+    }
+
+    pub fn update_offer(&self) -> Option<Version> {
+        if !self.cfg.general.updates || self.update.busy() || self.quiet() {
+            return None;
+        }
+        let version = self.update.newer()?.version;
+        self.update.memory.offers(version).then_some(version)
+    }
+
     pub fn pill(&self) -> Pill {
         if self.update.busy() {
             return Pill::Update;
@@ -919,6 +956,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if let Some(version) = self.update_offer() {
+            Pill::UpdateOffer(version)
         } else if let Some(active) = self.active_pill() {
             match active {
                 Activity::Timer => Pill::Timer,
@@ -986,6 +1025,21 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_trim_keeps_bar_icons_and_tray_updates_reuse_pixels() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let mut icon = os::tray::Icon::default();
+        icon.image = Some(Arc::new(Pixels { w: 1, h: 1, bgra: vec![0; 4] }));
+        st.update_tray(vec![icon.clone(), icon.clone()]);
+        let bitmap = st.icon("tray:0").unwrap();
+        st.icons.get_mut().insert("wall:demo".into(), Some(bitmap.clone()));
+        st.icons.get_mut().insert("preview:demo".into(), Some(bitmap.clone()));
+        st.trim_previews();
+        st.update_tray(vec![icon]);
+        assert_eq!(st.icons.borrow().len(), 1);
+        assert!(Rc::ptr_eq(&bitmap, &st.icon("tray:0").unwrap()));
+    }
+
     #[test]
     fn rustcord_balloon_and_notification_use_the_installed_app() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

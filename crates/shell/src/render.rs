@@ -109,17 +109,26 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.local_preview();
             What::Update
         }
+        "pill-update-offer" => {
+            st.code = None;
+            st.update = new_version(true);
+            What::Island(Island::Pill)
+        }
         "pill-updating" => {
             st.update.stage = Stage::Fetching(0.46);
             What::Island(Island::Pill)
         }
-        "widget-batteries" | "bar-batteries" => {
+        "widget-batteries" | "bar-batteries" | "status-low" => {
             use os::net::{Accessory, DeviceKind::*};
-            st.net.batteries = [("MX Master 3S", Mouse, 14), ("MX Keys", Keys, 45), ("WH-1000XM5", Audio, 72), ("Xbox", Controller, 100)]
+            st.net.batteries = [("MX Master 3S", Mouse, 7), ("MX Keys", Keys, 12), ("WH-1000XM5", Audio, 15), ("PRO X3 SUPERSTRIKE", Mouse, 72), ("Xbox", Controller, 100)]
                 .into_iter()
                 .map(|(name, kind, level)| Accessory { name: name.into(), kind, level, coarse: kind == Controller })
                 .collect();
-            if name == "widget-batteries" {
+            if name == "status-low" {
+                st.cfg.bar.order.retain(|i| *i != Island::Batteries);
+                What::Island(Island::Status)
+            } else if name == "widget-batteries" {
+                st.cfg.bar.order.push(Island::Batteries);
                 What::Widget(Island::Batteries)
             } else {
                 What::Island(Island::Batteries)
@@ -128,6 +137,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "settings-find" => {
             st.drafts.insert(Field::SettingsSearch, TextBox::new(tr("Blur")));
             What::Settings(Page::General)
+        }
+        name if name.starts_with("pill-cycle-") => {
+            let steps = name.strip_prefix("pill-cycle-")?.parse::<u8>().ok()?;
+            let track = st.track.take();
+            pick(st, "pill-timer")?;
+            pick(st, "pill-download")?;
+            pick(st, "widget-printers")?;
+            st.track = track;
+            st.cycle_pill(-i32::from(steps));
+            What::Island(Island::Pill)
         }
         "home-downloads" | "pill-multi" => {
             pick(st, "pill-download")?;
@@ -630,7 +649,7 @@ fn new_version(newer: bool) -> Update {
     ];
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
     let release = Release { preview: None, version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
-    Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
+    Update { release: Some(release), looked: Some(Date::new(2026, 5, 14).at(16 * 60)), ..Default::default() }
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {

@@ -14,7 +14,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
-use smooth_core::release::{Memory, News, Version};
+use smooth_core::release::{News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
@@ -93,7 +93,6 @@ pub enum Tick {
     Clean,
     Save,
     Restyle,
-    AutoUpdate,
     WallBlur,
     DownloadFrame,
     Display,
@@ -253,8 +252,6 @@ pub struct App {
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
-    /// About updates, from one run to the next.
-    memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
@@ -279,6 +276,7 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        st.update.memory = store::load(&crate::update::memory_file());
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -354,7 +352,6 @@ impl App {
             reveal: false,
             apps_at: None,
             apps_again: vec![],
-            memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
         };
@@ -389,6 +386,40 @@ impl App {
             a.open(What::Welcome(0), None, None);
         }
         Ok(a)
+    }
+
+    /// Only aggregate sizes leave the process. Report CPU-side buffers separately from Windows process counters.
+    fn memory_report(&mut self, index: serde_json::Value) {
+        use windows::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+        let st = &self.st;
+        let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+        if let Err(e) = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut m as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32) } {
+            self.say(tr("That did not work"), &e.to_string());
+            return;
+        }
+        let pixels = |b: &Rc<Bitmap>| b.bgra.capacity();
+        let icons = st.icons.borrow().values().flatten().map(pixels).sum::<usize>();
+        let wallpaper = self.walls.values().map(pixels).sum::<usize>() + st.wallpaper.as_ref().map_or(0, pixels);
+        let cover = st.cover.as_ref().map_or(0, |(source, bitmap, _)| source.bgra.capacity() + pixels(bitmap));
+        let apps = st.apps.capacity() * size_of::<os::apps::App>() + st.apps.iter().map(|a| a.id.capacity() + a.name.capacity() + a.target.capacity() + a.place.capacity()).sum::<usize>();
+        let windows = st.wins.capacity() * size_of::<os::wins::Win>() + st.wins.iter().map(|w| w.title.capacity() + w.exe.capacity() + w.aumid.capacity()).sum::<usize>();
+        let events = std::iter::once(&st.events)
+            .chain(st.calendars.iter().map(|c| &c.data.events))
+            .map(|events| events.capacity() * size_of::<smooth_core::ics::Event>() + events.iter().map(|e| e.title.capacity() + e.place.capacity()).sum::<usize>())
+            .sum::<usize>();
+        let notes = st.notes.capacity() * size_of::<os::notify::Note>() + st.notes.iter().map(|n| n.title.capacity() + n.body.capacity() + n.app.capacity() + n.aumid.capacity()).sum::<usize>();
+        let history = st.history.capacity() * size_of::<os::stats::Stats>() + st.history.iter().map(|h| h.disks.capacity() * size_of::<os::stats::Disk>()).sum::<usize>();
+        let report = serde_json::json!({
+            "pid": std::process::id(), "time_unix": util::now(),
+            "process_bytes":{"working_set":m.WorkingSetSize,"private":m.PrivateUsage,"peak_working_set":m.PeakWorkingSetSize},
+            "index_scanning":st.index.scanning, "index":index,
+            "buffer_bytes":{"icons":icons,"wallpaper":wallpaper,"album_cover":cover,
+                "camera":st.printers.image.as_ref().map_or(0,pixels),"release_image":st.preview.as_ref().map_or(0,pixels),
+                "apps":apps,"windows":windows,"calendar_events":events,"notifications":notes,"stats_history":history}
+        });
+        if let Err(e) = store::save(&file("memory.json"), &report) {
+            self.say(tr("That did not work"), &e.to_string());
+        }
     }
 
     // Time.
@@ -583,7 +614,7 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
-                if self.st.cfg.bar.order.contains(&Island::Batteries) {
+                if (self.st.cfg.bar.low_battery || self.st.cfg.bar.order.contains(&Island::Batteries)) && self.panel() != Some(&What::Widget(Island::Batteries)) {
                     let _ = self.to.net.send(net::Cmd::Batteries);
                 }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -753,23 +784,6 @@ impl App {
                 (self.agents_at, self.st.agents) = (None, None);
                 self.dirty |= topic::APPS | topic::PILL;
             }
-            Tick::AutoUpdate => {
-                let c = &self.st.cfg.general;
-                if c.updates
-                    && c.auto_update
-                    && !self.run.trial
-                    && !self.run.hands_off
-                    && crate::install::installed()
-                    && self.st.update.stage == Stage::Rest
-                    && self.st.update.newer().is_some_and(|r| self.memory.blocked != r.version.to_string())
-                {
-                    if self.game || self.quiet() || self.shown.settings.is_some() || self.shown.panel.is_some() || self.shown.picker.is_some() {
-                        self.after(Tick::AutoUpdate, 60_000);
-                    } else {
-                        self.begin_update();
-                    }
-                }
-            }
             Tick::Update => {
                 if self.st.cfg.general.updates && !self.st.update.busy() {
                     crate::update::look(&self.link);
@@ -793,6 +807,7 @@ impl App {
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
+                    self.st.trim_previews();
                     self.gfx.trim();
                     util::give_back();
                 }
@@ -928,6 +943,10 @@ impl App {
                 self.save();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::Call(Call::Diagnostics) => match &self.to.index {
+                Some(index) => index.memory(self.link.post(Msg::IndexMemory)),
+                None => self.memory_report(serde_json::Value::Null),
+            },
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
@@ -1280,9 +1299,11 @@ impl App {
             Msg::Icon(k, p) => {
                 // Whatever is still in use will be asked for again.
                 if st.icons.borrow().len() > 500 {
-                    st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+                    st.icons.borrow_mut().retain(|key, _| key == &k || key.starts_with("tray:"));
                 }
-                st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                if let Some(slot) = st.icons.borrow_mut().get_mut(&k) {
+                    *slot = p.map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                }
                 self.dirty |= topic::ICONS;
             }
             Msg::Apps(v) => {
@@ -1341,6 +1362,7 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
+            Msg::IndexMemory(index) => self.memory_report(index),
             Msg::IndexChanged => {
                 if let Some(index) = &self.to.index {
                     let progress = index.progress();
@@ -1887,7 +1909,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code || st.update_offer().is_some() || st.update.busy())
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2105,7 +2127,7 @@ impl App {
                 if self.st.update.release.is_none() {
                     self.st.update.release = Some(crate::update::bundled());
                 }
-                self.st.local_preview();
+                self.update_preview();
             }
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
@@ -2176,6 +2198,10 @@ impl App {
         }
         self.st.drafts.remove(&Field::SettingsSearch);
         self.shown.settings = None;
+        if self.st.update.newer().is_none() {
+            self.st.preview = None;
+        }
+        self.later(Tick::Trim, 5000);
         self.edit_printer(None);
         self.forget_calendar_password();
         self.dirty |= topic::VIEW;
@@ -2245,7 +2271,7 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+        self.st.quiet()
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
@@ -2379,14 +2405,7 @@ impl App {
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(v) => {
-                let mut icons = self.st.icons.borrow_mut();
-                icons.retain(|k, _| !k.starts_with("tray:"));
-                for (i, t) in v.iter().enumerate() {
-                    let b = t.image.as_ref().map(|p| Bitmap::new(p.w, p.h, p.bgra.clone()));
-                    icons.insert(format!("tray:{i}"), b);
-                }
-                drop(icons);
-                self.st.tray = v;
+                self.st.update_tray(v);
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Balloon { hwnd, title, body } => {
@@ -2461,12 +2480,13 @@ impl App {
                 self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
             }
         }
-        let was = self.memory.clone();
+        let memory = &mut self.st.update.memory;
+        let was = memory.clone();
         let own = Version::own();
-        let news = self.memory.begin(own);
-        if self.memory != was {
+        let news = memory.begin(own);
+        if *memory != was {
             crate::install::refresh();
-            let _ = store::save(&crate::update::memory_file(), &self.memory);
+            let _ = store::save(&crate::update::memory_file(), memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
@@ -2487,14 +2507,29 @@ impl App {
             t.until += Duration::from_secs(6);
         }
     }
-    pub fn begin_update(&mut self) {
-        if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
-            self.cancel(Tick::AutoUpdate);
-            self.st.update.stage = Stage::Fetching(0.);
-            self.dirty |= topic::UPDATE;
-            crate::update::fetch(&self.link, r, self.run.trial);
+    pub fn begin_update(&mut self, version: Version) {
+        let u = &mut self.st.update;
+        if u.busy() {
+            return;
         }
+        let Some(r) = u.newer().filter(|r| r.version == version).cloned() else { return };
+        u.stage = Stage::Fetching(0.);
+        self.dirty |= topic::UPDATE;
+        crate::update::fetch(&self.link, r, self.run.trial);
     }
+
+    pub fn dismiss_update(&mut self, version: Version) {
+        let u = &mut self.st.update;
+        if u.busy() || u.newer().is_none_or(|r| r.version != version) {
+            return;
+        }
+        u.memory.dismissed = version.to_string();
+        if let Err(e) = store::save(&crate::update::memory_file(), &u.memory) {
+            self.say(tr("That did not work"), &e.to_string());
+        }
+        self.dirty |= topic::UPDATE;
+    }
+
     pub fn look_for_update(&mut self) {
         if !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
@@ -2508,7 +2543,6 @@ impl App {
             return;
         }
         let asked = u.stage == Stage::Looking;
-        let fresh = matches!(&a,Answer::Newest(r) if r.version>Version::own());
         u.stage = Stage::Rest;
         match a {
             Answer::Newest(r) => {
@@ -2530,20 +2564,24 @@ impl App {
             }
         }
         self.dirty |= topic::UPDATE;
-        // Told once for each version, and not while somebody wants quiet. A later look tells it then.
-        let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
-        let looking = asked || self.shown.settings.as_ref().is_some_and(|p| p.what == What::Update);
-        if fresh && !self.game && !self.quiet() && self.st.cfg.general.auto_update {
-            self.later(Tick::AutoUpdate, 30_000);
-        }
-        if (looking || !self.quiet() && !self.game) && self.memory.tell(v) {
-            let _ = store::save(&crate::update::memory_file(), &self.memory);
-            if looking {
-                return;
-            }
-            self.say_update(&format!("Smooth {v} is available"), "Click to see what's new");
+        if self.shown.settings.as_ref().is_some_and(|p| p.what == What::Update) {
+            self.update_preview();
         }
     }
+
+    fn update_preview(&mut self) {
+        if self.st.preview.is_some() {
+            return;
+        }
+        if let Some(r) = self.st.update.newer() {
+            if let Some(sum) = &r.preview {
+                crate::update::preview(&self.link, r.version, sum.clone());
+            }
+        } else {
+            self.st.local_preview();
+        }
+    }
+
     /// A timer goes on in the next copy.
     fn keep_timer(&self) {
         if let Some(t) = &self.st.timer {
@@ -2628,7 +2666,7 @@ impl App {
         if (was.search.files, was.search.builtin_index) != (now.search.files, now.search.builtin_index) {
             self.rebuild_index(false);
         }
-        if !was.bar.order.contains(&Island::Batteries) && now.bar.order.contains(&Island::Batteries) {
+        if !(was.bar.low_battery || was.bar.order.contains(&Island::Batteries)) && (now.bar.low_battery || now.bar.order.contains(&Island::Batteries)) {
             let _ = self.to.net.send(net::Cmd::Batteries);
         }
         if was.weather.town != now.weather.town {

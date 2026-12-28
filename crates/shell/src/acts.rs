@@ -601,10 +601,12 @@ impl App {
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
             Act::LookForUpdate => self.look_for_update(),
-            Act::Update => self.begin_update(),
-            Act::DeferUpdate => {
-                self.cancel(Tick::AutoUpdate);
-                self.close_settings();
+            Act::Update(version) => self.begin_update(version),
+            Act::DismissUpdate(version) => {
+                self.dismiss_update(version);
+                if at.slot == Slot::Settings {
+                    self.close_settings();
+                }
             }
             Act::ColorPicker => {
                 self.close(false);

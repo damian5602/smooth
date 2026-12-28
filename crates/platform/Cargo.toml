@@ -12,6 +12,7 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 printer-link = { path = "../../vendor/plyline/printer-link" }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 smooth-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 windows.workspace = true
 windows-core.workspace = true

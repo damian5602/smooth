@@ -29,7 +29,10 @@ pub fn load(path: &Path, roots: &[PathBuf]) -> Option<Catalog> {
         f.read_exact(&mut bytes).ok()?;
         let data = scoped_crypt(&scope(block), &bytes, false).ok()?;
         if data == b"end" {
-            return (f.read(&mut size).ok()? == 0 && roots.iter().all(|r| catalog.contains(r))).then_some(catalog);
+            if f.read(&mut size).ok()? != 0 {
+                return None;
+            }
+            return catalog.finish_restore(roots);
         }
         let mut batch = Vec::new();
         ZlibDecoder::new(data.as_slice()).take(LIMIT as u64 + 1).read_to_end(&mut batch).ok()?;

@@ -130,8 +130,8 @@ fn plain(s: &str) -> String {
 pub struct Memory {
     /// The version that ran last.
     pub ran: String,
-    /// The newest one the user was told about.
-    pub told: String,
+    /// A notification in older releases was not a decision. Only an explicit dismissal counts.
+    pub dismissed: String,
     /// One that did not start and was taken back.
     pub failed: String,
     pub blocked: String,
@@ -150,13 +150,8 @@ impl Memory {
             _ => was.filter(|w| *w < own).map(|_| News::Updated),
         }
     }
-    /// Whether this version is still news. It is only once.
-    pub fn tell(&mut self, v: Version) -> bool {
-        let new = Version::parse(&self.told).is_none_or(|t| t < v);
-        if new {
-            self.told = v.to_string();
-        }
-        new
+    pub fn offers(&self, version: Version) -> bool {
+        Version::parse(&self.dismissed) != Some(version) && Version::parse(&self.blocked) != Some(version)
     }
 }
 
@@ -211,9 +206,16 @@ mod tests {
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]
-    fn told_once() {
-        let mut m = Memory::default();
-        assert!(m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 2, 9)) && m.tell(Version(0, 3, 1)));
+    fn only_dismissed_or_rolled_back_versions_are_skipped() {
+        let mut m: Memory = serde_json::from_str(r#"{"told":"0.3.0"}"#).unwrap();
+        let version = Version(0, 3, 0);
+        assert!(m.offers(version));
+        m.dismissed = version.to_string();
+        m.blocked = "0.3.1".into();
+        let m: Memory = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert!(!m.offers(version));
+        assert!(!m.offers(Version(0, 3, 1)));
+        assert!(m.offers(Version(0, 3, 2)));
     }
     #[test]
     fn after_an_update() {

@@ -94,6 +94,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Batteries => Some(s.detail.clone()),
             _ => None,
         };
     }
@@ -116,7 +117,7 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
-        Island::Batteries => st.net.batteries.first().map_or_else(|| tr("No numbers yet").into(), |d| format!("{} · {}", d.name, device_level(d))),
+        Island::Batteries => battery_detail(st),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
@@ -203,6 +204,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
+            Pill::UpdateOffer(version) => (format!("Smooth {version} · {}", tr("See what is new")), Act::Open(What::Update)),
             Pill::Update => (tr("Fetching the new version").into(), Act::Open(What::Update)),
             Pill::Toast => {
                 let t = st.toast.as_ref()?;
@@ -335,6 +337,34 @@ pub fn volume_glyph(st: &State) -> char {
         _ => g::VOLUME[3],
     }
 }
+// The platform orders devices by charge, lowest first.
+fn low_devices(st: &State) -> &[smooth_platform::net::Accessory] {
+    let devices = &st.net.batteries;
+    &devices[..devices.partition_point(|d| d.low())]
+}
+
+fn battery_detail(st: &State) -> String {
+    let low = low_devices(st);
+    if low.is_empty() {
+        return st.net.batteries.first().map_or_else(|| tr("No numbers yet").into(), |d| format!("{} · {}", d.name, device_level(d)));
+    }
+    low.iter().map(|d| format!("{} · {}", d.name, device_level(d))).collect::<Vec<_>>().join(", ")
+}
+
+fn battery_icons(f: &mut Flow, low: &[smooth_platform::net::Accessory]) {
+    const MAX: usize = 4;
+    for (i, d) in low.iter().take(MAX).enumerate() {
+        if i > 0 {
+            f.gap(5.);
+        }
+        f.icon(device_icon(d), 16., f.c.bad);
+    }
+    if low.len() > MAX {
+        f.gap(4.);
+        f.text(&format!("+{}", low.len() - MAX), 12., 600, f.c.bad);
+    }
+}
+
 pub fn device_icon(d: &smooth_platform::net::Accessory) -> char {
     use smooth_platform::net::DeviceKind::*;
     match d.kind {
@@ -416,6 +446,7 @@ fn status(f: &mut Flow, st: &State, active: Option<&What>) {
         f.gap(9.0);
         let r = rect(from, f.y + 4.0, f.x - from, f.h - 8.0);
         if let Some(ui) = &mut f.ui {
+            let batteries = target == What::Widget(Island::Batteries);
             let selected = active == Some(&target);
             if selected {
                 ui.out.ring = Some((r, 16.));
@@ -428,6 +459,9 @@ fn status(f: &mut Flow, st: &State, active: Option<&What>) {
                 Act::Open(target)
             };
             let s = ui.spot(r, label, 16.0, act);
+            if batteries {
+                s.tip = Some(detail.clone());
+            }
             if active.is_some() {
                 s.role = Role::Radio(selected);
             }
@@ -457,6 +491,17 @@ fn status(f: &mut Flow, st: &State, active: Option<&What>) {
     chunk(f, tr("Sound"), percent(st.sound.volume), What::Quick(Quick::Sound), &mut |f| {
         f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
     });
+    let low = low_devices(st);
+    let batteries = What::Widget(Island::Batteries);
+    if !st.cfg.bar.order.contains(&Island::Batteries) && (st.cfg.bar.low_battery && !low.is_empty() || active == Some(&batteries)) {
+        chunk(f, tr("Batteries"), battery_detail(st), batteries, &mut |f| {
+            if low.is_empty() {
+                f.icon(g::BATTERY[10], 16., c.dim);
+            } else {
+                battery_icons(f, low);
+            }
+        });
+    }
     if let Some(b) = &st.battery {
         chunk(f, tr("Power"), smooth_core::i18n::percent(b.percent), What::Quick(Quick::Power), &mut |f| {
             f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
@@ -579,7 +624,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Batteries => {
             if let Some(d) = st.net.batteries.first() {
-                f.icon(device_icon(d), 16., if d.low() { c.bad } else { c.dim });
+                if d.low() {
+                    battery_icons(f, low_devices(st));
+                } else {
+                    f.icon(device_icon(d), 16., c.dim);
+                }
                 f.gap(7.);
                 f.text(&device_level(d), 13., 600, if d.low() { c.bad } else { c.text });
             } else {
@@ -794,6 +843,29 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.sized(&job.progress.map(percent).unwrap_or_else(|| st.printers.label(i).to_owned()), "100%", 13.5, 600, c.accent);
             f.gap(12.);
+        }
+        Pill::UpdateOffer(version) => {
+            let title = format!("Smooth {version}");
+            let sub = tr("See what is new");
+            let w = f.sh.measure(&title, 13., 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.;
+            f.gap(16.);
+            f.add(w, |ui, r| {
+                ui.text(&title, rect(r.x, 5., r.w, 19.), 13., 600, c.text);
+                ui.text(sub, rect(r.x, 23., r.w, 17.), 11.5, 400, c.dim);
+            });
+            f.gap(8.);
+            for (label, kind, act) in [(tr("Update now"), Kind::Primary, Act::Update(version)), (tr("Dismiss"), Kind::Normal, Act::DismissUpdate(version))] {
+                let w = f.sh.measure(label, 13., 600, None).0.ceil() + 20.;
+                f.add(w, |ui, r| {
+                    let button = ui.button(r.center(w, 32.), None, label, kind, act);
+                    button.label = format!("{label} · Smooth {version}");
+                    if matches!(button.act, Act::Update(_)) {
+                        button.tip = Some(tr("Smooth will restart").into());
+                    }
+                });
+                f.gap(6.);
+            }
+            f.gap(1.);
         }
         Pill::Update => {
             let value = if let Stage::Fetching(n) = st.update.stage { n.clamp(0., 1.) } else { 1. };
@@ -1116,6 +1188,48 @@ mod tests {
         st.update.stage = Stage::Fetching(0.5);
         assert_eq!(st.pill(), Pill::Update);
         assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Open(What::Update)))));
+    }
+
+    #[test]
+    fn update_offer_survives_interruptions_and_dismissal_keeps_manual_access() {
+        use super::*;
+        use smooth_core::release::Version;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let mut release = crate::update::bundled();
+        let Version(major, minor, patch) = release.version;
+        let version = Version(major, minor, patch + 1);
+        release.version = version;
+        st.update.release = Some(release);
+        assert_eq!(st.pill(), Pill::UpdateOffer(version));
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Open(What::Update)))));
+        st.cfg.alerts.do_not_disturb = true;
+        assert_eq!(st.update_offer(), None);
+        st.cfg.alerts.do_not_disturb = false;
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
+        assert_eq!(st.pill(), Pill::Volume);
+        st.volume_until = None;
+        assert_eq!(st.pill(), Pill::UpdateOffer(version));
+        st.update.memory.dismissed = version.to_string();
+        assert_eq!(st.update_offer(), None);
+        assert_eq!(st.update.newer().unwrap().version, version);
+        assert!(!st.update.busy());
+    }
+
+    #[test]
+    fn battery_alerts_include_each_device_up_to_fifteen_percent() {
+        use super::*;
+        use smooth_platform::net::{Accessory, DeviceKind::*};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.net.batteries = [("Mouse", Mouse, 7), ("Keys", Keys, 15), ("Audio", Audio, 16)].into_iter().map(|(name, kind, level)| Accessory { name: name.into(), kind, level, coarse: false }).collect();
+        let low = low_devices(&st);
+        assert_eq!(low.len(), 2);
+        assert_ne!(device_icon(&low[0]), device_icon(&low[1]));
+        let label = battery_detail(&st);
+        assert!(label.contains("Mouse") && label.contains("Keys") && !label.contains("Audio"));
+        st.net.batteries.drain(..2);
+        assert!(low_devices(&st).is_empty());
     }
 
     #[test]
