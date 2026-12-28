@@ -30,6 +30,7 @@ pub struct Bluetooth {
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
+    pub batteries: Vec<Accessory>,
     pub online: bool,
     /// Name of the connection; the network's name on Wi-Fi.
     pub name: String,
@@ -55,6 +56,7 @@ pub enum Cmd {
     Scanned(Instant),
     /// List paired Bluetooth devices.
     Devices,
+    Batteries,
     WifiPower(bool),
     BluetoothPower(bool),
     Connect(String, Option<String>),
@@ -284,6 +286,103 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
     Some(format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{s}</name><SSIDConfig><SSID><name>{s}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>{mode}</connectionMode><MSM><security><authEncryption><authentication>{auth_name}</authentication><encryption>{enc_name}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceKind {
+    Mouse,
+    Keys,
+    Audio,
+    Controller,
+    Phone,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Accessory {
+    pub name: String,
+    pub kind: DeviceKind,
+    pub level: u8,
+    pub coarse: bool,
+}
+impl Accessory {
+    pub fn low(&self) -> bool {
+        self.level <= 15
+    }
+}
+
+fn category(name: &str) -> DeviceKind {
+    use DeviceKind::*;
+    let n = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    if has(&["mouse", "mysz", "maus", "souris", "ratón", "mx master", "mx anywhere", "deathadder", "g502", "g pro x superlight", "razer viper", "мышь", "マウス", "鼠标"]) {
+        Mouse
+    } else if has(&["keyboard", "klawiatur", "keys", "keychron", "tastatur", "clavier", "teclado", "клавиат", "キーボード", "键盘"]) {
+        Keys
+    } else if has(&["head", "ear", "airpods", "buds", "słuchawk", "audio", "speaker", "sound", "wh-", "wf-", "jbl", "arctis", "наушник", "耳机"]) {
+        Audio
+    } else if has(&["controller", "gamepad", "xbox", "dualsense", "dualshock", "kontroler", "8bitdo"]) {
+        Controller
+    } else if has(&["phone", "galaxy", "pixel", "redmi", "xiaomi"]) {
+        Phone
+    } else {
+        Other
+    }
+}
+
+fn accessories(bt: &[Bluetooth]) -> Vec<Accessory> {
+    use windows::Win32::UI::Input::XboxController::*;
+    let mut list: Vec<_> = bt.iter().filter(|d| d.connected).filter_map(|d| Some(Accessory { name: d.name.clone(), kind: category(&d.name), level: d.battery?, coarse: false })).collect();
+    // Only drivers exposing a battery value can supply a percentage over USB.
+    let props: windows_collections::IIterable<HSTRING> = vec![h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2").clone(), h!("System.Devices.ClassGuid").clone()].into();
+    let filter = h!("(System.Devices.DeviceInstanceId:~<\"USB\" OR System.Devices.DeviceInstanceId:~<\"HID\") AND System.Devices.Present:=System.StructuredQueryType.Boolean#True");
+    if let Ok(devices) = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(filter, &props, DeviceInformationKind::Device).and_then(|q| q.join()) {
+        for d in devices {
+            let Ok(properties) = d.Properties() else { continue };
+            let Ok(level) = properties.Lookup(h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2")).and_then(|p| p.cast::<windows::Foundation::IReference<u8>>()).and_then(|v| v.Value()) else { continue };
+            let name = d.Name().unwrap_or_default().to_string();
+            if level > 100 || name.is_empty() || list.iter().any(|b| b.name.eq_ignore_ascii_case(&name)) {
+                continue;
+            }
+            let class = properties.Lookup(h!("System.Devices.ClassGuid")).and_then(|p| p.cast::<windows::Foundation::IReference<GUID>>()).and_then(|v| v.Value()).unwrap_or_default();
+            let kind = match class.data1 {
+                0x4d36e96f => DeviceKind::Mouse,
+                0x4d36e96b => DeviceKind::Keys,
+                0x4d36e96c => DeviceKind::Audio,
+                _ => category(&name),
+            };
+            list.push(Accessory { name, kind, level, coarse: false });
+        }
+    }
+    let mut controllers = list.iter().filter(|b| b.kind == DeviceKind::Controller && b.name.to_lowercase().contains("xbox")).count();
+    for i in 0..4 {
+        let mut info = XINPUT_BATTERY_INFORMATION::default();
+        if unsafe { XInputGetBatteryInformation(i, BATTERY_DEVTYPE_GAMEPAD, &mut info) } != 0 || !matches!(info.BatteryType, BATTERY_TYPE_NIMH | BATTERY_TYPE_ALKALINE) {
+            continue;
+        }
+        if controllers > 0 {
+            controllers -= 1;
+            continue;
+        }
+        let level = match info.BatteryLevel {
+            BATTERY_LEVEL_EMPTY => 0,
+            BATTERY_LEVEL_LOW => 15,
+            BATTERY_LEVEL_MEDIUM => 50,
+            BATTERY_LEVEL_FULL => 100,
+            _ => continue,
+        };
+        list.push(Accessory { name: format!("XInput {}", i + 1), kind: DeviceKind::Controller, level, coarse: true });
+    }
+    list.sort_by_key(|d| d.level);
+    list
+}
+
+#[test]
+fn separate_peripheral_icons() {
+    use DeviceKind::*;
+    for (name, kind) in [("MX Keys", Keys), ("MX Master 3S", Mouse), ("Galaxy Buds", Audio), ("Xbox Wireless Controller", Controller), ("Pixel 8", Phone)] {
+        assert_eq!(category(name), kind);
+    }
+}
+
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
@@ -320,7 +419,7 @@ fn paired() -> Vec<Bluetooth> {
         };
         for (name, v) in levels().unwrap_or_default() {
             if let Some(d) = out.iter_mut().find(|d| d.connected && name.starts_with(&d.name)) {
-                d.battery = Some(v.min(100));
+                d.battery = (v <= 100).then_some(v);
             }
         }
     }
@@ -356,6 +455,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         loop {
             let scan = matches!(cmd, Cmd::Scan);
             let devices = matches!(cmd, Cmd::Devices);
+            let batteries = matches!(cmd, Cmd::Batteries);
             match cmd {
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
@@ -411,8 +511,11 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
             }
             net.scanning = pending.is_some();
-            if devices {
+            if devices || batteries {
                 net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
+                if !devices {
+                    net.batteries = accessories(&net.devices);
+                }
             }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());

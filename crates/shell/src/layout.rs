@@ -20,19 +20,22 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
+    if st.cfg.bar.hide_offline_printers && !st.printers.connected(st.cfg.bar.printers.len()) && !matches!(grown, Some((Island::Printers, _))) {
+        items.retain(|i| i.kind != Island::Printers);
+    }
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        let (least, room) = (10.0 + bar::SLOT * if st.cfg.bar.task_view { 2.0 } else { 1.0 }, ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
         let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
-        let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
+        let Some(out) = items.iter().filter(|i| !i.kind.fixed() && grown.is_none_or(|(owner, _)| i.kind != owner)).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
         items.retain(|i| i.kind != out);
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
@@ -164,6 +167,27 @@ mod tests {
         }
     }
     #[test]
+    fn widgets_grow_inward_and_survive_a_narrower_screen() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.order = vec![Island::Pill, Island::Apps, Island::Status, Island::Cpu];
+        let cpu = |v: Vec<(Island, Rect)>| v.into_iter().find(|p| p.0 == Island::Cpu).map(|p| p.1);
+        let grown = Some((Island::Cpu, (340.0, 420.0)));
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            let rest = cpu(islands(&st, &sh, &mut ctx, None)).unwrap();
+            let open = cpu(islands(&st, &sh, &mut ctx, grown)).unwrap();
+            assert_eq!((open.w, open.h), (340.0, 420.0));
+            match edge {
+                Edge::Top => assert_eq!(open.y, rest.y),
+                Edge::Bottom => assert_eq!(open.bottom(), rest.bottom()),
+            }
+        }
+        ctx.w = 380.0;
+        assert!(cpu(islands(&st, &sh, &mut ctx, None)).is_none());
+        assert!(cpu(islands(&st, &sh, &mut ctx, grown)).is_some());
+    }
+    #[test]
     fn popovers_clear_the_bar_on_both_edges() {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0), (540.0, 960.0)] {
@@ -183,6 +207,26 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+    #[test]
+    fn start_and_search_replace_the_apps_at_either_edge() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let owner = crate::overlay::grows_from(&st, &crate::state::What::Start).unwrap();
+        assert_eq!(owner, Island::Apps);
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            let rest = islands(&st, &sh, &mut ctx, None);
+            let pill = rest.iter().find(|p| p.0 == Island::Pill).unwrap().1;
+            for size in [(640.0, 615.0), (800.0, 478.0)] {
+                let open = islands(&st, &sh, &mut ctx, Some((owner, size)));
+                let panel = open.iter().find(|p| p.0 == owner).unwrap().1;
+                assert_eq!((panel.w, panel.h), size);
+                let home = open.iter().find(|p| p.0 == Island::Pill).unwrap().1;
+                assert_eq!((home.w, home.h), (pill.w, pill.h));
+                assert!(open.windows(2).all(|pair| pair[0].1.right() <= pair[1].1.x));
             }
         }
     }
@@ -237,6 +281,24 @@ mod tests {
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
+        }
+    }
+    #[test]
+    fn task_view_takes_one_slot_and_system_menu_fits_small_screens() {
+        use crate::state::{Menu, What};
+        let sh = shared();
+        let (mut ctx, mut st) = screen(800.0, 600.0);
+        let width = bar::size(&st, &sh, ctx, Island::Apps).0;
+        st.cfg.bar.task_view = false;
+        assert_eq!(width - bar::size(&st, &sh, ctx, Island::Apps).0, bar::SLOT);
+        st.cfg.bar.task_view = true;
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            let apps = islands(&st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Apps).unwrap().1;
+            let size = crate::views::size(&st, &sh, ctx, &What::Menu(Menu::System));
+            let menu = at(&st, ctx, apps.x + bar::SLOT / 2.0, apps.cy(), size);
+            assert!(menu.x >= MARGIN && menu.right() <= ctx.w - MARGIN && menu.y >= MARGIN && menu.bottom() <= ctx.h - MARGIN);
+            assert!(menu.y >= apps.bottom() || menu.bottom() <= apps.y);
         }
     }
     #[test]

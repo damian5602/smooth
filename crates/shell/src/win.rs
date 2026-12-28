@@ -45,6 +45,9 @@ pub enum Ev {
     Char(char),
     Ime(Ime),
     Active(isize, bool),
+    SettingsMoved(isize, i32, i32),
+    CloseSettings(isize),
+    SensorFailed,
     /// The shell hook: code and window.
     Shell(u32, isize),
     Clipboard,
@@ -81,12 +84,38 @@ thread_local! {
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
+    pub static SENSOR: Cell<usize> = const { Cell::new(0) };
+    pub static SAMPLE_CPU: Cell<bool> = const { Cell::new(false) };
+    pub static TCTL: Cell<Option<(std::time::Instant, f32)>> = const { Cell::new(None) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
 }
+
+pub static SENSOR_READY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub const WAKE: u32 = WM_APP + 1;
 /// Callback of the reserved strips.
 pub const STRIP: u32 = WM_APP + 2;
+const NETWORK: u32 = WM_APP + 4;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+static NETWORK_READY: AtomicBool = AtomicBool::new(false);
+static LIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn network_connected_or_closed() -> bool {
+    !LIVE.load(Relaxed) || NETWORK_READY.load(Relaxed)
+}
+
+thread_local! {
+    static BYTES: RefCell<Vec<(u32, u32, u32)>> = const { RefCell::new(Vec::new()) };
+    pub static SAMPLE_NETWORK: Cell<Option<smooth_platform::stats::traffic::Sample>> = const { Cell::new(None) };
+}
+
+pub fn network(on: bool) {
+    if LIVE.swap(on, Relaxed) != on {
+        NETWORK_READY.store(false, Relaxed);
+        BYTES.with_borrow_mut(Vec::clear);
+        SAMPLE_NETWORK.set(None);
+    }
+}
 
 pub fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
@@ -138,6 +167,44 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         };
         let [shell, explorer, call] = IDS.get();
         match m {
+            NETWORK => {
+                if !LIVE.load(Relaxed) {
+                    return LRESULT(0);
+                }
+                match w.0 {
+                    0 if l.0 == 1 => NETWORK_READY.store(true, Relaxed),
+                    1 if (100..=10000).contains(&l.0) => {
+                        let data = BYTES.with_borrow_mut(std::mem::take);
+                        SAMPLE_NETWORK.set(Some((l.0 as u64, data)));
+                    }
+                    4.. => BYTES.with_borrow_mut(|rows| {
+                        if rows.len() < 1024 {
+                            rows.push((w.0 as u32, l.0 as u32, (l.0 as u64 >> 32) as u32));
+                        }
+                    }),
+                    _ => {}
+                }
+                return LRESULT(1);
+            }
+            smooth_platform::pawnio::SAMPLE => {
+                if w.0 == 0 && l.0 == 0 {
+                    return LRESULT(SENSOR.get() as isize);
+                }
+                if w.0 == 0 || w.0 != SENSOR.get() {
+                    return LRESULT(0);
+                }
+                if l.0 == smooth_platform::pawnio::FAILED {
+                    SENSOR.set(0);
+                    TCTL.set(None);
+                    push(Ev::SensorFailed);
+                    return LRESULT(0);
+                }
+                SENSOR_READY.store(w.0, std::sync::atomic::Ordering::Relaxed);
+                if (1..=12501).contains(&l.0) {
+                    TCTL.set(Some((std::time::Instant::now(), (l.0 - 1) as f32 / 100.)));
+                }
+                return LRESULT(if SAMPLE_CPU.replace(false) { 2 } else { 1 });
+            }
             WM_MOUSEMOVE => {
                 if WATCHED.replace(me) != me {
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
@@ -285,13 +352,79 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 
 pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
+const SETTINGS: PCWSTR = w!("SmoothSettings");
+
+unsafe extern "system" fn settings_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            WM_CLOSE => {
+                push(Ev::CloseSettings(id(h)));
+                LRESULT(0)
+            }
+            WM_MOVE if !IsIconic(h).as_bool() => {
+                let mut origin = POINT::default();
+                if ClientToScreen(h, &mut origin).as_bool() {
+                    push(Ev::SettingsMoved(id(h), origin.x, origin.y));
+                }
+                LRESULT(0)
+            }
+            WM_NCHITTEST => {
+                let mut r = RECT::default();
+                let header = GetWindowLongPtrW(h, GWLP_USERDATA) as i32;
+                let x = l.0 as i16 as i32;
+                let y = (l.0 >> 16) as i16 as i32;
+                if GetWindowRect(h, &mut r).is_ok() && y < r.top + header && x < r.right - 2 * header {
+                    LRESULT(HTCAPTION as isize)
+                } else {
+                    LRESULT(HTCLIENT as isize)
+                }
+            }
+            WM_SYSKEYDOWN if w.0 == VK_F4.0 as usize && l.0 & (1 << 29) != 0 => {
+                push(Ev::CloseSettings(id(h)));
+                LRESULT(0)
+            }
+            WM_MOUSEACTIVATE | WM_SYSCOMMAND => DefWindowProcW(h, m, w, l),
+            _ => proc(h, m, w, l),
+        }
+    }
+}
+
+/// A normal, movable window. The bar's transparent, topmost windows never own it.
+pub fn settings(title: &str, x: i32, y: i32, w: i32, height: i32, scale: f32) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let h =
+            CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP, SETTINGS, &HSTRING::from(title), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, x, y, w, height, None, None, Some(hi.into()), None)?;
+        SetWindowLongPtrW(h, GWLP_USERDATA, (57.0 * scale).round() as isize);
+        let on = BOOL(1);
+        use windows::Win32::Graphics::Dwm::*;
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        Ok(id(h))
+    }
+}
+
+pub fn restore_settings(h: isize) {
+    unsafe {
+        if IsIconic(hwnd(h)).as_bool() {
+            let _ = ShowWindow(hwnd(h), SW_RESTORE);
+        }
+    }
+    focus(h);
+}
 
 pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
-        for name in [CLASS, HOST] {
-            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
+        for name in [CLASS, HOST, SETTINGS] {
+            let wc = WNDCLASSW {
+                style: CS_DBLCLKS,
+                lpfnWndProc: if name == SETTINGS { Some(settings_proc) } else { Some(proc) },
+                hInstance: hi.into(),
+                lpszClassName: name,
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                ..Default::default()
+            };
             if RegisterClassW(&wc) == 0 {
                 return Err(Error::from_thread());
             }
@@ -482,6 +615,58 @@ pub fn cancel_ime(h: isize) {
     }
 }
 
+/// Only numeric PID and byte counts cross the integrity boundary.
+pub fn serve_network() {
+    let Ok(h) = (unsafe { FindWindowW(HOST, &home()) }) else { return };
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+    }
+    let send = |w, l| unsafe {
+        let (mut owner, mut answer) = (0, 0);
+        GetWindowThreadProcessId(h, Some(&mut owner));
+        pid != 0 && pid == owner && SendMessageTimeoutW(h, NETWORK, WPARAM(w), LPARAM(l), SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 1000, Some(&mut answer)).0 != 0 && answer == 1
+    };
+    if !send(0, 0) {
+        return;
+    }
+    let Ok(meter) = smooth_platform::stats::traffic::Meter::open() else { return };
+    let mut last = std::time::Instant::now();
+    while send(0, 1) {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let elapsed = last.elapsed().as_millis();
+        last = std::time::Instant::now();
+        for (pid, (down, up)) in meter.take().into_iter().take(1024) {
+            let cap = |n: u64| n.min(u32::MAX as u64);
+            if !send(pid as usize, (cap(down) | (cap(up) << 32)) as isize) {
+                return;
+            }
+        }
+        if !send(1, elapsed.clamp(100, 10000) as isize) {
+            break;
+        }
+    }
+}
+
+/// At logon the scheduler may start the reader before the normal bar has its host.
+pub fn serve_pawnio() {
+    use smooth_platform::pawnio;
+    let title = home();
+    for _ in 0..90 {
+        unsafe {
+            if let Ok(h) = FindWindowW(HOST, &title) {
+                let mut pid = 0;
+                let mut session = 0;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                if SendMessageTimeoutW(h, pawnio::SAMPLE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 1000, Some(&mut session)).0 != 0 && session != 0 {
+                    return pawnio::serve(h, pid, session);
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
 /// Whether an instance is running and has come far enough to be spoken to.
 pub fn there() -> bool {
     unsafe { FindWindowW(HOST, &home()).is_ok() }
@@ -500,6 +685,18 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_ignore_deactivation_but_close_on_alt_f4() {
+        let h = HWND::default();
+        unsafe {
+            settings_proc(h, WM_ACTIVATE, WPARAM(WA_INACTIVE as usize), LPARAM(0));
+            assert_eq!(next(), Some(Ev::Active(0, false)));
+            assert_eq!(next(), None);
+            settings_proc(h, WM_SYSKEYDOWN, WPARAM(VK_F4.0 as usize), LPARAM(1 << 29));
+            assert_eq!(next(), Some(Ev::CloseSettings(0)));
+        }
+    }
+
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {
         assert_eq!(utf16_to_char_offset("hai'hao", 3), 3);

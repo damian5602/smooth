@@ -1,10 +1,13 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
+mod setup;
+mod startup;
 use crate::win::{call, Call};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
 use smooth_platform::{apps, taskbar, util};
+pub(crate) use startup::reader;
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -31,22 +34,41 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
-pub fn autostart() -> bool {
+fn run_enabled() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
 }
-pub fn set_autostart(on: bool) -> Done {
-    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
-    if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
-    } else {
+pub fn autostart() -> bool {
+    run_enabled() || startup::enabled().unwrap_or(false)
+}
+
+fn enable_startup(path: &Path) -> Done {
+    if startup::register(path).is_ok() {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
-        Ok(())
+    } else {
+        // A managed PC may disallow user-created tasks. Retain the original launch method.
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", path.display()))?;
+    }
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    Ok(())
+}
+
+pub fn set_autostart(on: bool) -> Done {
+    if on {
+        enable_startup(&exe())
+    } else {
+        let removed = startup::remove();
+        util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+        util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+        removed
     }
 }
 
 fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
+}
+pub fn installed() -> bool {
+    exe() == home().join("smooth.exe")
 }
 fn home() -> PathBuf {
     folder("LOCALAPPDATA", r"Programs\Smooth")
@@ -72,6 +94,13 @@ pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let (from, to) = (exe(), home().join("smooth.exe"));
+    let setup = from != to && (!to.is_file() || util::reg_u32(HKEY_CURRENT_USER, REMOVE, "SetupComplete") != Some(1));
+    let choice = if setup {
+        let Some(choice) = setup::choose()? else { return Ok(()) };
+        Some(choice)
+    } else {
+        None
+    };
     if from != to {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
@@ -95,7 +124,16 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
+        if let Some(choice) = choice {
+            if let Err(e) = choice.apply() {
+                failed(&e);
+            } else {
+                util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "SetupComplete", 1)?;
+            }
+        }
+        if run_enabled() || startup::enabled().unwrap_or(false) {
+            enable_startup(&to)?;
+        } else if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
         }
         Command::new(&to).spawn().map_err(wrong)?;
@@ -120,8 +158,12 @@ pub fn uninstall() -> Done {
     if ask(tr("Remove Smooth from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let to = home().join("smooth.exe");
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     call(Call::Quit);
+    let _ = smooth_platform::downloads::browser::configure(false);
+    reader::disable(reader::Kind::Network)?;
+    reader::disable(reader::Kind::PawnIo)?;
+    let to = home().join("smooth.exe");
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
     if claude_undo().is_ok() {

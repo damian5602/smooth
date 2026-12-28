@@ -1,4 +1,6 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
+mod counters;
+pub mod traffic;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -25,6 +27,10 @@ pub struct Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
+    pub temperature: Option<f32>,
+    pub gpu: Option<f32>,
+    pub gpu_temperature: Option<f32>,
+    pub at: i64,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -42,6 +48,7 @@ pub struct Process {
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
+    counters: counters::Counters,
     net: Option<(u64, u64, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
@@ -64,7 +71,7 @@ fn cpu_times() -> (u64, u64) {
 }
 
 impl Sampler {
-    pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
+    pub fn sample(&mut self, disks: bool, disk_activity: bool, cpu: bool, gpu: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -87,7 +94,19 @@ impl Sampler {
         } else {
             self.drives.clear();
         }
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+        let (temperature, gpu, gpu_temperature) = self.counters.sample(cpu, gpu);
+        Stats {
+            at: crate::util::local_now(),
+            temperature,
+            gpu_temperature,
+            gpu,
+            cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 },
+            mem_used: m.ullTotalPhys - m.ullAvailPhys,
+            mem_total: m.ullTotalPhys,
+            disks: list,
+            down,
+            up,
+        }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -170,6 +189,44 @@ fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32
     }
 }
 
+/// Windows batches per-app totals. Ask for the last minute, not a per-second rate.
+pub fn network_apps() -> Result<Vec<(String, u64)>> {
+    use windows::Foundation::DateTime;
+    use windows::Networking::Connectivity::{NetworkInformation, NetworkUsageStates};
+    let now = (crate::util::now() + 11_644_473_600) * 10_000_000;
+    let profile = NetworkInformation::GetInternetConnectionProfile()?;
+    let rows = profile.GetAttributedNetworkUsageAsync(DateTime { UniversalTime: now - 600_000_000 }, DateTime { UniversalTime: now }, NetworkUsageStates::default())?.join()?;
+    Ok(rank_apps(rows.into_iter().filter_map(|row| {
+        let id = row.AttributionId().ok()?.to_string();
+        let name = row.AttributionName().unwrap_or_default().to_string();
+        let label = if name.trim().is_empty() {
+            let file = id.rsplit('\\').next()?;
+            if file.to_ascii_lowercase().ends_with(".exe") {
+                crate::util::file_stem(file)
+            } else {
+                file.to_owned()
+            }
+        } else {
+            name
+        };
+        Some((label, row.BytesReceived().ok()?))
+    })))
+}
+
+fn rank_apps(rows: impl Iterator<Item = (String, u64)>) -> Vec<(String, u64)> {
+    let mut totals = HashMap::<String, u64>::new();
+    for (name, bytes) in rows {
+        if bytes > 0 && !name.trim().is_empty() {
+            let total = totals.entry(name).or_default();
+            *total = total.saturating_add(bytes);
+        }
+    }
+    let mut apps: Vec<_> = totals.into_iter().collect();
+    apps.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    apps.truncate(5);
+    apps
+}
+
 fn traffic() -> (u64, u64) {
     unsafe {
         // Only the interface that leads to the internet; virtual ones would count twice.
@@ -236,6 +293,13 @@ pub fn disks() -> Vec<Disk> {
 mod tests {
     use super::*;
     #[test]
+    fn network_ranking_combines_apps_and_limits_the_list() {
+        let rows = [("a", 1), ("b", 7), ("a", 9), ("f", 3), ("c", 4), ("d", 2), ("e", 2), ("g", 0), ("", 20)];
+        let apps = rank_apps(rows.into_iter().map(|(name, n)| (name.to_owned(), n)));
+        assert_eq!(apps, [("a", 10), ("b", 7), ("c", 4), ("f", 3), ("d", 2)].map(|(name, n)| (name.to_owned(), n)));
+        assert!(rank_apps([("idle".to_owned(), 0)].into_iter()).is_empty());
+    }
+    #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);
         assert_eq!(busy((50, 100), (50, 200)), 1.0);
@@ -261,7 +325,7 @@ mod tests {
     fn sample_skips_disks_and_clears_drive_history_when_unused() {
         let mut s = Sampler::default();
         s.drives.insert(0, (10, 20));
-        let out = s.sample(false, false);
+        let out = s.sample(false, false, false, false);
         assert!(out.disks.is_empty());
         assert!(s.drives.is_empty());
     }

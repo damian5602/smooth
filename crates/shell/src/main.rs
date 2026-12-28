@@ -11,6 +11,7 @@ mod jobs;
 mod layout;
 mod overlay;
 mod pick;
+mod printers;
 mod render;
 mod search;
 mod state;
@@ -43,6 +44,18 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
+    match first {
+        smooth_platform::downloads::browser::ORIGIN => {
+            let _ = smooth_platform::downloads::browser::host();
+            return;
+        }
+        install::reader::READ => return win::serve_pawnio(),
+        install::reader::NET_READ => return win::serve_network(),
+        install::reader::SETUP | install::reader::REMOVE | install::reader::NET_SETUP | install::reader::NET_REMOVE | install::reader::BOTH_SETUP => {
+            std::process::exit(i32::from(install::reader::configure(first, arg(1)).is_err()));
+        }
+        _ => {}
+    }
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };

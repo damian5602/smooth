@@ -2,6 +2,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=res");
     let mut r = winresource::WindowsResource::new();
+    r.append_rc_content(include_str!("res/setup.rc"));
     r.set_icon("res/smooth.ico")
         .set_manifest_file("res/smooth.manifest")
         .set("ProductName", "Smooth")

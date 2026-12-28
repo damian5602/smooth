@@ -104,7 +104,15 @@ pub fn colour(link: &Link) {
                 break;
             }
             // What is under a resting pointer may change as well.
-            let now = (under(x, y), x, y, state == TAKEN);
+            let color = under(x, y);
+            // Screen reads can take a frame. Place the preview at the latest pointer position.
+            let (x, y) = if state == TAKEN {
+                (x, y)
+            } else {
+                let latest = AT.load(SeqCst);
+                ((latest >> 32) as i32, latest as i32)
+            };
+            let now = (color, x, y, state == TAKEN);
             if last != Some(now) {
                 last = Some(now);
                 link.send(Msg::Picked(last));
@@ -112,7 +120,8 @@ pub fn colour(link: &Link) {
             if state == TAKEN {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(12));
+            let delay = if AT.load(SeqCst) == at { 8 } else { 1 };
+            std::thread::sleep(std::time::Duration::from_millis(delay));
         }
         STATE.store(IDLE, SeqCst);
     });

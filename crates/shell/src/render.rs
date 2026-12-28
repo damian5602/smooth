@@ -41,6 +41,12 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
+        if has("top") {
+            st.cfg.bar.edge = smooth_core::config::Edge::Top;
+        }
+        if has("floating") {
+            st.cfg.bar.floating_panels = true;
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -64,6 +70,9 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if name == "widget-printers" {
+            st.printers.image = val("camera").and_then(|path| os::image::load(path, 1024).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -88,6 +97,98 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "news" => {
+            st.update.release = Some(crate::update::bundled());
+            st.local_preview();
+            What::Update
+        }
+        "pill-updating" => {
+            st.update.stage = Stage::Fetching(0.46);
+            What::Island(Island::Pill)
+        }
+        "widget-batteries" | "bar-batteries" => {
+            use os::net::{Accessory, DeviceKind::*};
+            st.net.batteries = [("MX Master 3S", Mouse, 14), ("MX Keys", Keys, 45), ("WH-1000XM5", Audio, 72), ("Xbox", Controller, 100)]
+                .into_iter()
+                .map(|(name, kind, level)| Accessory { name: name.into(), kind, level, coarse: kind == Controller })
+                .collect();
+            if name == "widget-batteries" {
+                What::Widget(Island::Batteries)
+            } else {
+                What::Island(Island::Batteries)
+            }
+        }
+        "settings-find" => {
+            st.drafts.insert(Field::SettingsSearch, TextBox::new(tr("Blur")));
+            What::Settings(Page::General)
+        }
+        "home-downloads" | "pill-multi" => {
+            pick(st, "pill-download")?;
+            st.timer = Some(Timer { total: 60, ends: Instant::now() + Duration::from_secs(60), paused: None, focus: false });
+            st.tab = Tab::Downloads;
+            st.pill_choice = Some(smooth_core::config::Activity::Downloads);
+            st.downloads.push(os::downloads::Download {
+                source: "Edge",
+                name: "Blender.zip".into(),
+                percent: Some(43.),
+                estimated: false,
+                bytes: Some((43 << 20, 100 << 20)),
+                speed: Some(2 << 20),
+                phase: Default::default(),
+                eta: Some(29),
+            });
+            if name == "home-downloads" {
+                What::Home
+            } else {
+                What::Island(Island::Pill)
+            }
+        }
+        "settings-calendars" | "settings-discovery" => {
+            use smooth_core::config::{CalDav, CalendarSettings};
+            let account = |name: &str| CalDav {
+                color: Some(match name {
+                    "Studio" => 0x2dd4bf,
+                    "Travel" => 0xfb923c,
+                    _ => 0xa78bfa,
+                }),
+                name: name.into(),
+                url: format!("https://example.org/dav/{name}/"),
+                user: "ada@example.org".into(),
+                sealed: String::new(),
+            };
+            st.cfg.feeds.calendars.push("https://example.org/home.ics".into());
+            st.cfg.feeds.caldav.push(account("Studio"));
+            st.update_calendars();
+            st.calendars[0].data.name = "Family".into();
+            st.cfg.feeds.calendar_settings.insert(st.calendars[0].key.clone(), CalendarSettings { color: Some(0xf472b6), visible: false, minutes: 60 });
+            for cal in &mut st.calendars {
+                cal.checked = Some(Instant::now());
+                cal.data.synced = Some(st.now - 240);
+            }
+            st.calendars[0].data.error = Some(CalendarError::Network);
+            if name == "settings-discovery" {
+                st.discovery = Discovery::Finished(Ok(vec![account("Studio"), account("Travel"), account("Meetings")]));
+            }
+            What::Settings(Page::Calendars)
+        }
+        "settings-calendar-add" => What::Settings(Page::Calendars),
+        "settings-index" => {
+            st.cfg.search.builtin_index = true;
+            st.index.count = 126408;
+            What::Settings(Page::Search)
+        }
+        "event" => What::Event(Rc::new(st.events[0].clone()), DayView::Calendar, false),
+        "events" | "busy-day" => {
+            for (name, hour) in [("Breakfast", 8), ("Planning", 11), ("Team lunch", 13)] {
+                st.own.push(OwnEvent { title: name.into(), start: st.day.at(hour * 60) });
+            }
+            if name == "events" {
+                What::Events(DayView::Calendar)
+            } else {
+                What::Home
+            }
+        }
+        "calendar" => What::Calendar,
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -150,6 +251,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
+            st.players.clear();
             st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
             st.owner.insert(401, id.into());
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
@@ -203,9 +305,100 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
+        "widget-network-live" | "widget-network-setup" => {
+            st.rate_mode = true;
+            st.cfg.bar.network_reader = name == "widget-network-live";
+            st.rates = Some(
+                [("Steam", 1092918, 44802), ("Firefox", 129413, 19110), ("Spotify", 94631, 1581), ("Discord", 21299, 12348), ("OneDrive", 810, 3288)]
+                    .map(|(name, down, up)| os::stats::traffic::Rate { name: name.into(), down, up })
+                    .into(),
+            );
+            What::Widget(Island::Network)
+        }
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-system" => What::Menu(Menu::System),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
+        "menu-players" => What::Menu(Menu::Players),
+        "menu-printers" => What::Menu(Menu::PrinterProtocol),
+        "settings-bambu" | "bar-printers" | "widget-printers" | "settings-printers" | "printer-error" | "printer-home" | "printer-confirm" => {
+            use os::web::printer::{Heat, Phase, Report};
+            let heat = |actual, target| Heat { actual: Some(actual), target: Some(target) };
+            st.cfg.bar.printers = vec![
+                smooth_core::config::Printer { name: "K1 Max".into(), url: "http://printer.local:7125".into(), ..Default::default() },
+                smooth_core::config::Printer { name: "MK4".into(), url: "http://octopi.local".into(), protocol: smooth_core::config::PrinterProtocol::Octoprint, ..Default::default() },
+                smooth_core::config::Printer { name: "Voron 2.4".into(), url: "http://voron.local".into(), ..Default::default() },
+            ];
+            st.cfg.bar.order.retain(|i| *i != Island::Github);
+            st.cfg.bar.order.insert(1, Island::Printers);
+            st.printers.reports.insert(
+                0,
+                Report {
+                    phase: Phase::Printing,
+                    detail: "spool_holder.gcode".into(),
+                    progress: Some(0.58),
+                    remaining: Some(2250),
+                    heat: [heat(218., 220.), heat(60., 60.), heat(36.4, 0.)],
+                    can_home: false,
+                },
+            );
+            st.printers.reports.insert(
+                1,
+                Report {
+                    phase: Phase::Fault,
+                    detail: "Heater extruder not heating at expected rate".into(),
+                    progress: None,
+                    remaining: None,
+                    heat: [heat(41., 0.), heat(33., 0.), Heat::default()],
+                    can_home: false,
+                },
+            );
+            st.printers.reports.insert(2, Report { phase: Phase::Idle, detail: String::new(), progress: None, remaining: None, heat: [heat(24., 0.), heat(23., 0.), heat(22.8, 0.)], can_home: true });
+            if name == "settings-bambu" {
+                st.printers.protocol = smooth_core::config::PrinterProtocol::Bambu;
+                What::Settings(Page::Printers)
+            } else if name == "settings-printers" {
+                What::Settings(Page::Printers)
+            } else {
+                if name == "bar-printers" {
+                    st.printers.selected = 2;
+                    return Some(vec![]);
+                }
+                st.printers.selected = match name {
+                    "printer-error" => 1,
+                    "printer-home" | "printer-confirm" => 2,
+                    _ => 0,
+                };
+                st.printers.confirm = name == "printer-confirm";
+                What::Widget(Island::Printers)
+            }
+        }
+        "bar-cpu-compact" => {
+            st.cfg.bar.gpu = true;
+            st.cfg.bar.cpu_chart = false;
+            return Some(vec![]);
+        }
+        "settings-cpu" | "settings-pawnio" | "settings-pawnio-ready" => {
+            st.cfg.bar.pawnio = name != "settings-cpu";
+            crate::win::SENSOR.set(usize::from(name == "settings-pawnio-ready"));
+            st.island_options = Some(Island::Cpu);
+            What::Settings(Page::Bar)
+        }
+        "widget-cpu-gpu" | "bar-gpu" | "widget-network-hover" => {
+            st.cfg.bar.gpu = true;
+            if name == "bar-gpu" {
+                return Some(vec![]);
+            }
+            st.history_cursor = Some(21);
+            What::Widget(if name == "widget-network-hover" { Island::Network } else { Island::Cpu })
+        }
+        "widget-cpu-missing" => {
+            st.stats.temperature = None;
+            for s in &mut st.history {
+                s.temperature = None;
+            }
+            What::Widget(Island::Cpu)
+        }
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
@@ -221,10 +414,53 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
+                    "download" | "download-epic" | "download-done" | "download-failed" => {
+                        let epic = mode == "download-epic";
+                        let source = if epic { "Epic Games" } else { "Steam" };
+                        if matches!(mode, "download-done" | "download-failed") {
+                            let failed = mode == "download-failed";
+                            let mut note = st.notes[0].clone();
+                            note.title = if failed { tr("Download failed") } else { tr("Download finished") }.into();
+                            note.body = "Steam · Counter-Strike 2".into();
+                            st.toast = Some(Toast { note, until: soon, to: To::Download { source, failed } });
+                        } else {
+                            st.downloads.push(os::downloads::Download {
+                                source,
+                                name: if epic { "Unreal Engine" } else { "Counter-Strike 2" }.into(),
+                                percent: Some(if epic { 37. } else { 68.32 }),
+                                estimated: !epic,
+                                bytes: Some((48 << 30, 70 << 30)),
+                                speed: Some(12 << 20),
+                                phase: Default::default(),
+                                eta: Some(if epic { 4140 } else { 742 }),
+                            });
+                        }
+                    }
+                    "print" | "print-failed" => {
+                        let failed = mode == "print-failed";
+                        let note = os::notify::Note {
+                            id: 0,
+                            app: smooth_core::APP.into(),
+                            aumid: String::new(),
+                            title: if failed { tr("Print failed") } else { tr("Print finished") }.into(),
+                            body: if failed { "K1 Max · Heater error" } else { "K1 Max · spool_holder.gcode" }.into(),
+                            at: st.now,
+                            face: None,
+                            link: None,
+                        };
+                        st.toast = Some(Toast { note, until: soon, to: To::Printer { index: 0, failed } });
+                    }
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
+                    "index" | "index-first" => {
+                        st.index.scanning = true;
+                        st.index.count = 126408;
+                        if mode == "index" {
+                            st.index.previous = 200000;
+                        }
+                    }
                     "volume" => st.volume_until = Some(soon),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
@@ -386,7 +622,7 @@ fn new_version(newer: bool) -> Update {
         item("Notifications show the picture of whoever wrote."),
     ];
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
-    let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
+    let release = Release { preview: None, version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 
@@ -394,8 +630,10 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
-    for i in (1..=14).rev() {
+fn glass(p: &mut Painter, st: &State, r: Rect, what: &What) {
+    let radius = views::radius(what, r.h);
+    let layers = if matches!(what, What::Settings(_) | What::Update) { 0 } else { 14 };
+    for i in (1..=layers).rev() {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
     }
@@ -433,7 +671,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
-            p.inner(rect(r.x, r.y, r.w, h), |p| {
+            let scroll = if matches!(w, What::Settings(Page::Bar)) && st.island_options.is_some() { 420.0 } else { 0.0 };
+            p.inner(rect(r.x, r.y - scroll, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
@@ -471,13 +710,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    glass(p, st, r, &what);
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, x);
                 view(p, st, ctx, x, r);
             }
         }
@@ -568,8 +807,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let cover = Arc::new(Pixels { w: 96, h: 96, bgra: cover });
     let tint = smooth_core::color::accent(&cover.rgba());
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
+    for (key, app) in [(1, "Spotify.exe"), (2, "vlc.exe"), (3, "MSEdge")] {
+        st.players.push(os::media::Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_next: true, can_prev: true });
+    }
     st.track = Some(os::media::Track {
-        app: "MSEdge".into(),
+        app: "Spotify.exe".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
         cover: Some(cover),
@@ -580,7 +822,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
-        sources: 2,
+        can_play_pause: true,
+        picked: None,
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
@@ -594,6 +837,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
     st.net = os::net::Net {
+        batteries: vec![],
         online: true,
         name: "Lighthouse".into(),
         wireless: true,
@@ -613,9 +857,34 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
-    st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
-    st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
+    st.stats = os::stats::Stats {
+        cpu: 0.41,
+        at: st.now,
+        temperature: Some(62.0),
+        gpu: Some(29.0 / 100.0),
+        gpu_temperature: Some(48.0),
+        mem_used: 27 * GB,
+        mem_total: 32 * GB,
+        disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
+        down: 1.4e6,
+        up: 9.2e4,
+    };
+    st.network_apps = Some([("Firefox", 54125166), ("Steam", 13289918), ("Spotify", 1946316), ("Discord", 212992), ("OneDrive", 12288)].map(|(name, n)| (name.to_owned(), n)).into());
+    st.history = (0..HISTORY)
+        .map(|i| {
+            let t = i as f32;
+            os::stats::Stats {
+                at: st.now - ((HISTORY - 1 - i) as i64) * 2,
+                cpu: 0.25 + 0.2 * (t * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 },
+                gpu_temperature: Some(48.0 + 4.0 * (t * 0.18).cos()),
+                gpu: Some(0.19 + 0.11 * (t * 0.55).sin()),
+                temperature: Some(62.0 + 5.0 * (t * 0.16).sin()),
+                down: 6e5 + 5e5 * (i as f64 * 0.3).sin(),
+                up: 1e5 + 8e4 * (i as f64 * 0.5).cos(),
+                ..Default::default()
+            }
+        })
+        .collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
         .iter()
         .map(|p| os::stats::Process { exe: format!(r"C:\Windows\{}.exe", p.0), cpu: p.1, memory: p.2 << 20 })
@@ -646,7 +915,20 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.stash.items[1].pinned = true;
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
-    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
+    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event {
+        color: Some(match t {
+            "Design review" | "Release day" => 0x2dd4bf,
+            "Dinner with Ola" => 0xf472b6,
+            _ => 0xfb923c,
+        }),
+        calendar: if t == "Design review" { "Studio".into() } else { "Family".into() },
+        description: "Review the new calendar and agree on the final layout.\nBring the latest sketches and notes from the team.".into(),
+        title: t.into(),
+        place: place.into(),
+        start: day.add(d).at(m),
+        end: day.add(d).at(m + len),
+        all_day: false,
+    };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
     st.weather = Some(Weather {

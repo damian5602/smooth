@@ -177,7 +177,7 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
 }
 
 const STEAM: &str = "steam://rungameid/";
-fn steam_libs() -> Vec<PathBuf> {
+pub(crate) fn steam_libs() -> Vec<PathBuf> {
     use smooth_core::feeds::vdf;
     let Some(root) = reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath") else { return vec![] };
     let mut libs = vec![PathBuf::from(&root)];
@@ -510,7 +510,11 @@ impl Drop for Source {
     }
 }
 
-fn known_dir(id: &GUID) -> Option<PathBuf> {
+pub fn program_files() -> Option<PathBuf> {
+    known_dir(&windows::Win32::UI::Shell::FOLDERID_ProgramFiles)
+}
+
+pub(crate) fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
 fn steam_dirs() -> Vec<PathBuf> {

@@ -499,6 +499,10 @@ pub fn listed_game(exe: &str) -> bool {
 
 /// What Explorer puts its own surfaces in: the bubbles for volume and brightness, but also Alt+Tab and Task View.
 const ISLAND: &str = "XamlExplorerHostIslandWindow";
+/// Explorer shares this class between Task View and other overlays. Check the name on a COM worker.
+pub fn explorer_island(h: isize) -> bool {
+    class(hwnd(h)) == ISLAND && is_shell(pid(hwnd(h)))
+}
 /// Small enough for a bubble. The others cover the screen, or most of it.
 fn bubble_size(r: RECT, screen: RECT) -> bool {
     let size = |r: RECT| (r.right - r.left, r.bottom - r.top);
@@ -528,7 +532,7 @@ pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
     /// Another process took the foreground.
-    Foreground,
+    Foreground(isize),
     /// The window in front moved or changed size; only with `FOLLOW`.
     Moved,
     /// A taskbar window of Explorer was shown.
@@ -558,7 +562,7 @@ pub fn watch(post: Post<Change>) {
         let what = match ev {
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
-                Change::Foreground
+                Change::Foreground(id(h))
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,

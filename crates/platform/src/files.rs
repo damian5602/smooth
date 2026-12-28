@@ -1,17 +1,12 @@
-//! Existing file indexes. Everything covers all its drives in one query, Windows in two stages.
-mod everything;
-pub use everything::search as everything;
+//! File names from Smooth's built-in index or Windows Search.
+mod index;
+pub use index::{Index, Progress};
 
 use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Hit {
-    pub name: String,
-    pub path: String,
-    pub folder: bool,
-}
+pub use smooth_core::file_index::Hit;
 
 /// Files and folders under the user's profile whose name contains every word of `query`.
 pub fn search(query: &str, max: usize) -> Result<Vec<Hit>> {

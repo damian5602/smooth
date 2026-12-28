@@ -4,6 +4,9 @@ use windows::core::*;
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Networking::WinHttp::*;
 
+pub mod caldav;
+pub mod printer;
+
 struct Handle(*mut c_void);
 impl Handle {
     fn new(p: *mut c_void) -> Result<Handle> {
@@ -31,12 +34,45 @@ pub fn get(url: &str) -> Result<String> {
 pub fn missing(e: &Error) -> bool {
     e.code() == status(404)
 }
+pub fn denied(e: &Error) -> bool {
+    e.code() == status(401) || e.code() == status(403)
+}
 fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
 
 /// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    request(url, limit, so_far, Request::Public)
+}
+
+struct DavRequest<'a> {
+    method: PCWSTR,
+    depth: u8,
+    user: &'a str,
+    password: &'a str,
+    body: &'a str,
+}
+
+pub fn torrents(port: u16) -> Result<Vec<serde_json::Value>> {
+    let url = format!("http://127.0.0.1:{port}/api/v2/torrents/info?limit=1000");
+    let bytes = request(&url, 4 << 20, |_| {}, Request::Local)?;
+    serde_json::from_slice(&bytes).map_err(|_| E_INVALIDARG.into())
+}
+
+enum Request<'a> {
+    Local,
+    Public,
+    Dav(DavRequest<'a>),
+    Printer(&'a str, Option<&'static str>),
+    Camera,
+}
+
+fn request(url: &str, limit: usize, mut so_far: impl FnMut(usize), kind: Request) -> Result<Vec<u8>> {
+    let device = matches!(kind, Request::Printer(..) | Request::Camera | Request::Local);
+    let camera = matches!(kind, Request::Camera);
+    let motion = matches!(kind, Request::Printer(_, Some(_)));
+    let started = std::time::Instant::now();
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -44,9 +80,9 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             return Err(E_INVALIDARG.into());
         }
         let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
-        WinHttpCrackUrl(&wide, 0, &mut u)?;
-        // Nothing the shell fetches has a reason to travel unencrypted.
-        if u.nScheme != WINHTTP_INTERNET_SCHEME_HTTPS {
+        WinHttpCrackUrl(&wide, if device { ICU_REJECT_USERPWD.0 } else { 0 }, &mut u)?;
+        let secure = u.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS;
+        if !secure && !(device && u.nScheme == WINHTTP_INTERNET_SCHEME_HTTP) {
             return Err(E_INVALIDARG.into());
         }
         let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
@@ -54,16 +90,48 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
         let path = HSTRING::from_wide(&request_path(&wide[after..]));
         let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
-        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
-        WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
+        let s = Handle::new(WinHttpOpen(&agent, if device { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY }, None, None, 0))?;
+        if device {
+            WinHttpSetTimeouts(s.0, 1500, 1800, 2000, if motion { 120_000 } else { 2300 })?;
+        } else {
+            WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
+        }
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
-        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let method = match &kind {
+            Request::Dav(q) => q.method,
+            Request::Printer(_, Some(_)) => w!("POST"),
+            _ => w!("GET"),
+        };
+        let r = Handle::new(WinHttpOpenRequest(c.0, method, &path, None, None, std::ptr::null(), if secure { WINHTTP_FLAG_SECURE } else { Default::default() }))?;
+        if device {
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes()))?;
+            if let Request::Printer(key, _) = &kind {
+                if !key.is_empty() {
+                    let header = HSTRING::from(format!("X-Api-Key: {key}\r\n"));
+                    WinHttpAddRequestHeaders(r.0, &header, WINHTTP_ADDREQ_FLAG_ADD)?;
+                }
+            }
+        }
+        let expected = if let Request::Dav(q) = &kind {
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes()))?;
+            WinHttpSetCredentials(r.0, WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_BASIC.0, &HSTRING::from(q.user), &HSTRING::from(q.password), std::ptr::null_mut())?;
+            let headers = HSTRING::from(format!("Depth: {}\r\nContent-Type: application/xml; charset=utf-8\r\n", q.depth));
+            let n = q.body.len() as u32;
+            WinHttpSendRequest(r.0, Some(&headers), Some(q.body.as_ptr().cast()), n, n, 0)?;
+            207
+        } else if let Request::Printer(_, Some(body)) = kind {
+            let n = body.len() as u32;
+            WinHttpSendRequest(r.0, Some(&HSTRING::from("Content-Type: application/json\r\n")), Some(body.as_ptr().cast()), n, n, 0)?;
+            200
+        } else {
+            WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+            200
+        };
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
-        if code != 200 {
+        if code != expected && !(code == 204 && motion) {
             return Err(Error::new(status(code), format!("HTTP {code}")));
         }
         let mut out = vec![];
@@ -74,7 +142,16 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             if n == 0 || out.len() > limit {
                 break;
             }
+            if device && (out.len() + n as usize > limit || started.elapsed().as_secs() >= if motion { 125 } else { 6 }) {
+                return Err(E_INVALIDARG.into());
+            }
+            let previous = out.len();
             out.extend_from_slice(&b[..n as usize]);
+            if camera && out[previous.saturating_sub(1)..].windows(2).any(|p| p == [0xff, 0xd9]) {
+                if let Some(frame) = printer::jpeg(&out) {
+                    return Ok(frame.to_vec());
+                }
+            }
             so_far(out.len());
         }
         Ok(out)

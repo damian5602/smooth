@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Smooth Downloads",
+  "version": "1.0",
+  "permissions": [
+    "downloads",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "downloads.js"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvTeKbP15Xx9pNZNXBYPEcqwPXXBUZxFpGKVJXED+yPWc6w2O/Z9aSAlKYwG64nNSNrEiob9AknHjOM69tLEOWuX5UeXWP0DerCCfr2rh8xN4Wk/iLsZ4dTpSrCsOq1fjrV3mghF5JyMFZGR9tfMKFx0v4ZbyQlSaL62UgAmuwMJCWwBFaDDYdohSPHus6uAyTJRE3xU2usLzeMAJ7E1+X17Ch8No25MwtzruEhqIehg/OfrTpZsZY3FBh0OtMyK4ck7Y4GXf6sRPTIGKDqCEBG8vxiKcrLBgec+OFQDen/erJro4V9zwsIyAKXugSBvbJCrLJ3XX0v2ItFy7YdnFEwIDAQAB"
+}

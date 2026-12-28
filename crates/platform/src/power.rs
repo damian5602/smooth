@@ -50,6 +50,22 @@ fn powrprof(name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
 }
 /// The slider in Windows' power settings. `None` when the current plan has no modes.
 pub fn mode() -> Option<Mode> {
+    available_mode(&plans(), battery().is_some()).then(overlay).flatten()
+}
+
+fn available_mode(plans: &[Plan], has_battery: bool) -> bool {
+    const BALANCED: u128 = 0x381b4222_f694_41f0_9685_ff5bb260df2e;
+    (has_battery || plans.len() <= 1) && plans.iter().find(|p| p.active).is_some_and(|p| p.id == BALANCED)
+}
+#[test]
+fn desktop_uses_the_actual_plan() {
+    let balanced = Plan { id: 0x381b4222_f694_41f0_9685_ff5bb260df2e, name: String::new(), active: true };
+    let high = Plan { id: 0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c, ..balanced.clone() };
+    assert!(!available_mode(std::slice::from_ref(&high), true));
+    assert!(available_mode(std::slice::from_ref(&balanced), true));
+    assert!(!available_mode(&[balanced, Plan { active: false, ..high }], false));
+}
+fn overlay() -> Option<Mode> {
     unsafe {
         let f: unsafe extern "system" fn(*mut GUID) -> u32 = std::mem::transmute(powrprof(s!("PowerGetEffectiveOverlayScheme"))?);
         let mut g = GUID::zeroed();
@@ -60,15 +76,15 @@ pub fn mode() -> Option<Mode> {
         })
     }
 }
-fn set_mode(m: Mode) {
+fn set_mode(m: Mode) -> bool {
     unsafe {
-        let Some(f) = powrprof(s!("PowerSetActiveOverlayScheme")) else { return };
+        let Some(f) = powrprof(s!("PowerSetActiveOverlayScheme")) else { return false };
         let f: unsafe extern "system" fn(*const GUID) -> u32 = std::mem::transmute(f);
         f(&match m {
             Mode::Efficiency => EFFICIENCY,
             Mode::Balanced => GUID::zeroed(),
             Mode::Performance => BEST,
-        });
+        }) == 0
     }
 }
 
@@ -102,8 +118,8 @@ pub fn plans() -> Vec<Plan> {
         out
     }
 }
-fn set_plan(id: u128) {
-    let _ = unsafe { PowerSetActiveScheme(None, Some(&GUID::from_u128(id))) };
+fn set_plan(id: u128) -> bool {
+    unsafe { PowerSetActiveScheme(None, Some(&GUID::from_u128(id))).is_ok() }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -113,19 +129,22 @@ pub enum Pick {
     Plan(u128),
 }
 /// Sets and tells the mode and the plans away from the interface: Windows takes a third of a second to say which mode is on.
-pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>)>) -> Sender<Pick> {
+pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>, bool)>) -> Sender<Pick> {
     let (tx, rx) = channel::<Pick>();
     crate::util::thread("schemes", move || {
         let mut next = rx.recv().ok();
         while let Some(first) = next {
+            let mut ok = true;
             for p in std::iter::once(first).chain(rx.try_iter()) {
                 match p {
                     Pick::Refresh => {}
-                    Pick::Mode(m) => set_mode(m),
-                    Pick::Plan(id) => set_plan(id),
+                    Pick::Mode(m) => ok = set_mode(m),
+                    Pick::Plan(id) => ok = set_plan(id),
                 }
             }
-            let now = (mode(), plans());
+            let plans = plans();
+            let mode = available_mode(&plans, battery().is_some()).then(overlay).flatten();
+            let now = (mode, plans, ok);
             // What was picked meanwhile makes this answer an old one.
             next = rx.try_recv().ok();
             if next.is_none() {

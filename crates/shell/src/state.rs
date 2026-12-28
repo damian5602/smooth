@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Activity, Agents, AppsOn, CalDav, CalendarSource, Config, Feeds, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -14,6 +14,7 @@ use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -25,6 +26,10 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    Calendar,
+    Events(DayView),
+    /// Snapshot, originating calendar and whether to return to the full day list.
+    Event(Rc<Event>, DayView, bool),
     Start,
     Code,
     /// What was copied, to choose from.
@@ -48,6 +53,33 @@ pub enum What {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DayView {
+    Home,
+    Calendar,
+}
+
+impl What {
+    /// The bar button that opened this page, including nested pages.
+    pub fn bar_target(&self) -> &What {
+        match self {
+            What::Quick(Quick::Sound | Quick::Power) => self,
+            What::Quick(_) => &What::Quick(Quick::Main),
+            What::Events(DayView::Calendar) | What::Event(_, DayView::Calendar, _) => &What::Calendar,
+            What::Events(DayView::Home) | What::Event(_, DayView::Home, _) => &What::Home,
+            _ => self,
+        }
+    }
+
+    pub fn agenda_back(&self) -> Option<What> {
+        match self {
+            What::Event(_, view, true) => Some(What::Events(*view)),
+            What::Events(_) | What::Event(..) => Some(self.bar_target().clone()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Main,
     Tray,
@@ -65,7 +97,10 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    System,
     Power,
+    Players,
+    PrinterProtocol,
     /// The languages to choose from.
     Language,
     Stash(u64),
@@ -84,11 +119,14 @@ pub enum Page {
     Keys,
     Ai,
     Feeds,
+    Calendars,
+    Printers,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Calendars, Page::Printers, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -97,10 +135,13 @@ pub enum Tab {
     Stash,
     Todo,
     Notes,
+    Downloads,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    SettingsSearch,
+    TorrentPort,
     Search,
     Todo,
     Agenda,
@@ -109,6 +150,14 @@ pub enum Field {
     Town,
     Github,
     Calendar,
+    CalDavUrl,
+    CalDavUser,
+    CalDavPassword,
+    PrinterName,
+    PrinterUrl,
+    PrinterUser,
+    PrinterKey,
+    PrinterCamera,
     /// A file or address with limits.
     Limits,
     Name,
@@ -118,6 +167,70 @@ pub enum Field {
     Clips,
 }
 
+impl Field {
+    pub fn secret(self) -> bool {
+        matches!(self, Self::WifiPassword | Self::CalDavPassword | Self::PrinterKey)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CalendarError {
+    Access,
+    Missing,
+    Network,
+    Invalid,
+}
+
+#[derive(Default)]
+pub struct CalendarData {
+    pub name: String,
+    pub color: Option<u32>,
+    pub events: Vec<Event>,
+    pub synced: Option<i64>,
+    pub error: Option<CalendarError>,
+}
+
+pub struct AgendaItem<'a> {
+    pub event: Cow<'a, Event>,
+    pub own: Option<usize>,
+}
+
+pub struct Calendar {
+    pub source: CalendarSource,
+    pub key: String,
+    pub data: CalendarData,
+    pub pending: Option<u64>,
+    pub checked: Option<Instant>,
+}
+
+impl Calendar {
+    pub fn color(&self) -> Option<u32> {
+        match &self.source {
+            CalendarSource::Dav(a) => a.color,
+            CalendarSource::Ics(_) => self.data.color,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match &self.source {
+            CalendarSource::Dav(a) if !a.name.is_empty() => &a.name,
+            CalendarSource::Dav(a) => a.url.split('?').next().unwrap_or_default().trim_end_matches('/').rsplit('/').next().unwrap_or("CalDAV"),
+            CalendarSource::Ics(_) if !self.data.name.is_empty() => &self.data.name,
+            CalendarSource::Ics(url) => url.strip_prefix("https://").unwrap_or(url).split(['/', '?']).next().unwrap_or("ICS"),
+        }
+    }
+
+    pub fn next(&self, feeds: &Feeds, now: Instant) -> Instant {
+        self.checked.map_or(now, |at| at + Duration::from_secs(u64::from(feeds.settings(&self.key).minutes) * 60))
+    }
+}
+
+pub enum Discovery {
+    Idle,
+    Searching(u64),
+    Finished(Result<Vec<CalDav>, CalendarError>),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
     Volume,
@@ -125,6 +238,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Blur,
     IconSize,
 }
 
@@ -151,6 +265,8 @@ pub enum Claude {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    FindSetting(Page, Option<Island>, f32),
+    BrowserDownloads(bool),
     None,
     Open(What),
     Toggle(What),
@@ -171,7 +287,15 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    MinimizeSettings,
+    RebuildIndex,
+    RefreshCalendar(usize),
+    Discover(Option<usize>),
+    EndDiscovery,
     ShowDesktop,
+    TaskView,
+    RunDialog,
+    Terminal(bool),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -223,11 +347,24 @@ pub enum Act {
     Reveal(String),
     Copy(String),
     Town(Town),
+    IslandOptions(Island),
+    PrinterProtocol(smooth_core::config::PrinterProtocol),
+    EditPrinter(Option<usize>),
+    SelectPrinter(usize),
+    OpenPrinter(usize),
+    RemovePrinter(usize),
+    PawnIo(bool),
+    NetworkRates(bool),
+    NetworkReader(bool),
+    RefreshPrinters,
+    ConfirmHome(bool),
+    HomePrinter(usize),
     Set(Change),
     Autostart(bool),
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
+    DeferUpdate,
     Update,
     ColorPicker,
     Quit,
@@ -280,6 +417,14 @@ pub enum To {
     Sender,
     /// A thread of T3 Code.
     Thread(String),
+    Download {
+        source: &'static str,
+        failed: bool,
+    },
+    Printer {
+        index: usize,
+        failed: bool,
+    },
     Update,
 }
 
@@ -332,6 +477,7 @@ pub struct Shot {
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
+    Update,
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
@@ -339,11 +485,15 @@ pub enum Pill {
     Shot,
     Code,
     Timer,
+    Print,
+    Download,
     Media,
-    /// When it starts, and its title.
-    Next(i64, String),
+    /// Start time, title and optional calendar colour.
+    Next(i64, String, Option<u32>),
     Idle,
 }
+
+pub const HISTORY: usize = 60;
 
 pub struct State {
     pub cfg: Config,
@@ -383,9 +533,20 @@ pub struct State {
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
 
+    pub printers: crate::printers::Monitor,
+    pub pill_choice: Option<Activity>,
+    pub pill_transition: Option<(Instant, f32, f32)>,
+    pub setting_scroll: std::cell::Cell<Option<f32>>,
+    pub downloads: Vec<os::downloads::Download>,
+    pub download_notices: VecDeque<(os::downloads::Download, bool)>,
+    pub island_options: Option<Island>,
     pub stats: os::stats::Stats,
-    pub cpu: VecDeque<f32>,
-    pub traffic: VecDeque<(f32, f32)>,
+    pub network_apps: Option<Vec<(String, u64)>>,
+    pub rate_mode: bool,
+    pub rate_busy: bool,
+    pub rates: Option<Vec<os::stats::traffic::Rate>>,
+    pub history: VecDeque<os::stats::Stats>,
+    pub history_cursor: Option<usize>,
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
@@ -401,6 +562,9 @@ pub struct State {
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
+    pub calendar_request: u64,
+    pub calendars: Vec<Calendar>,
+    pub discovery: Discovery,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
@@ -409,6 +573,7 @@ pub struct State {
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
+    pub preview: Option<Rc<Bitmap>>,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
@@ -418,8 +583,10 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    pub calendar_month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
+    pub index: os::files::Progress,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
@@ -434,13 +601,14 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub pawnio_busy: bool,
 }
 
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
-        State {
+        let mut st = State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
@@ -472,9 +640,20 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            printers: Default::default(),
+            pill_choice: None,
+            pill_transition: None,
+            setting_scroll: Default::default(),
+            downloads: vec![],
+            download_notices: VecDeque::new(),
+            island_options: None,
             stats: Default::default(),
-            cpu: Default::default(),
-            traffic: Default::default(),
+            network_apps: Some(vec![]),
+            rate_mode: false,
+            rate_busy: false,
+            rates: Some(vec![]),
+            history: Default::default(),
+            history_cursor: None,
             top: vec![],
             notes: vec![],
             notes_denied: false,
@@ -486,6 +665,9 @@ impl State {
             weather: None,
             towns: vec![],
             events: vec![],
+            calendar_request: 0,
+            calendars: vec![],
+            discovery: Discovery::Idle,
             own: vec![],
             todos: vec![],
             stash: Default::default(),
@@ -494,6 +676,7 @@ impl State {
             found: Default::default(),
             github: vec![],
             update: Update::default(),
+            preview: None,
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
@@ -501,8 +684,10 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            calendar_month: true,
             drafts: Default::default(),
             field: None,
+            index: Default::default(),
             results: vec![],
             clips: vec![],
             sort: Sort::All,
@@ -514,8 +699,64 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
-        }
+            pawnio_busy: false,
+        };
+        st.update_calendars();
+        st
     }
+
+    pub fn update_calendars(&mut self) {
+        let mut old = std::mem::take(&mut self.calendars);
+        self.calendars = self
+            .cfg
+            .feeds
+            .sources()
+            .map(|source| {
+                if let Some(i) = old.iter().position(|c| c.source == source) {
+                    return old.swap_remove(i);
+                }
+                Calendar { key: source.key(), source, data: CalendarData::default(), pending: None, checked: None }
+            })
+            .collect();
+        self.visible_events();
+    }
+
+    /// Waiting for an in-flight request needs no timer. Its reply schedules the next refresh.
+    pub fn due_calendars(&mut self, now: Instant) -> (Vec<(u64, CalendarSource)>, Option<Instant>) {
+        let mut due = Vec::new();
+        let mut next = None;
+        for c in &mut self.calendars {
+            if c.pending.is_some() {
+                continue;
+            }
+            let at = c.next(&self.cfg.feeds, now);
+            if at <= now {
+                self.calendar_request += 1;
+                c.pending = Some(self.calendar_request);
+                due.push((self.calendar_request, c.source.clone()));
+            } else {
+                next = Some(at.min(next.unwrap_or(at)));
+            }
+        }
+        (due, next)
+    }
+
+    pub fn visible_events(&mut self) {
+        self.events.clear();
+        for calendar in &self.calendars {
+            let pref = self.cfg.feeds.settings(&calendar.key);
+            if pref.visible {
+                let name: Arc<str> = calendar.name().into();
+                self.events.extend(calendar.data.events.iter().cloned().map(|mut e| {
+                    e.color = pref.color.or(e.color).or(calendar.color());
+                    e.calendar = name.clone();
+                    e
+                }));
+            }
+        }
+        self.events.sort_by_key(|e| e.start);
+    }
+
     pub fn today(&self) -> Date {
         Date::of(self.now)
     }
@@ -550,6 +791,19 @@ impl State {
             }
         }
     }
+    pub fn fix_rustcord_sender(&self, n: &mut os::notify::Note) {
+        use smooth_core::tasks::{rustcord_target, rustcord_update};
+        if let Some(target) = rustcord_target(&n.aumid) {
+            if let Some(a) = self.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&target) || a.id.eq_ignore_ascii_case(&target)) {
+                n.aumid.clone_from(&a.id);
+                n.app.clone_from(&a.name);
+            }
+        }
+        if rustcord_update(&n.app) || rustcord_update(&n.aumid) {
+            n.app = "RustCord".into();
+        }
+    }
+
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, &n.app);
@@ -557,6 +811,23 @@ impl State {
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
+    pub fn player_name(&self, app: &str) -> String {
+        if let Some(a) = self.app(app) {
+            return a.name.clone();
+        }
+        let id = app.split('_').next().unwrap_or(app).to_ascii_lowercase();
+        match id.as_str() {
+            "spotifyab.spotifymusic" | "spotify.exe" | "spotify" => "Spotify".into(),
+            "appleinc.applemusicwin" => "Apple Music".into(),
+            "microsoft.zunemusic" => "Media Player".into(),
+            "vlc.exe" => "VLC".into(),
+            "msedge" | "msedge.exe" => "Microsoft Edge".into(),
+            "chrome.exe" => "Chrome".into(),
+            "firefox.exe" => "Firefox".into(),
+            _ => self.app_name(app),
+        }
+    }
+
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
             return a.name.clone();
@@ -591,7 +862,51 @@ impl State {
             own
         }
     }
+    pub fn activities(&self) -> impl Iterator<Item = Activity> + '_ {
+        self.cfg.bar.priorities.iter().copied().filter(|a| match a {
+            Activity::Timer => self.timer.is_some(),
+            Activity::Downloads => !self.downloads.is_empty(),
+            Activity::Music => self.track.as_ref().is_some_and(|t| t.playing),
+            Activity::Printing => {
+                use os::web::printer::Phase;
+                let i = self.printers.on_bar();
+                self.cfg.bar.printers.get(i).is_some() && self.printers.reports.get(&i).is_some_and(|r| matches!(r.phase, Phase::Printing | Phase::Paused))
+            }
+        })
+    }
+
+    pub fn active_pill(&self) -> Option<Activity> {
+        self.pill_choice.filter(|a| self.activities().any(|b| *a == b)).or_else(|| self.activities().next())
+    }
+
+    pub fn cycle_pill(&mut self, steps: i32) {
+        let options: Vec<_> = self.activities().collect();
+        if options.len() < 2 {
+            return;
+        }
+        let current = options.iter().position(|a| Some(*a) == self.pill_choice).unwrap_or_default();
+        self.pill_choice = Some(options[(current as i32 - steps).rem_euclid(options.len() as i32) as usize]);
+    }
+
+    pub fn progress(&self, index: usize) -> f32 {
+        if let (0, Some((since, start, end))) = (index, self.pill_transition) {
+            let t = (since.elapsed().as_secs_f32() / 0.42).min(1.);
+            return start + (end - start) * t * t * (3. - 2. * t);
+        }
+        self.downloads.get(index).and_then(|d| d.percent).unwrap_or(0.) as f32 / 100.
+    }
+
+    pub fn local_preview(&mut self) {
+        if self.preview.is_none() && self.update.newer().is_none() {
+            if let Ok(p) = os::image::decode(include_bytes!("../../../docs/preview.png"), 1200) {
+                self.preview = Some(Bitmap::new(p.w, p.h, p.bgra));
+            }
+        }
+    }
     pub fn pill(&self) -> Pill {
+        if self.update.busy() {
+            return Pill::Update;
+        }
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
@@ -604,12 +919,15 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.timer.is_some() {
-            Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
-            Pill::Media
-        } else if let Some((start, title)) = self.next_event() {
-            Pill::Next(start, title.into())
+        } else if let Some(active) = self.active_pill() {
+            match active {
+                Activity::Timer => Pill::Timer,
+                Activity::Downloads => Pill::Download,
+                Activity::Music => Pill::Media,
+                Activity::Printing => Pill::Print,
+            }
+        } else if let Some((start, title, color)) = self.next_event() {
+            Pill::Next(start, title.into(), color)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -637,23 +955,27 @@ impl State {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
     /// The first event starting within the hour, own ones included.
-    fn next_event(&self) -> Option<(i64, &str)> {
-        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
+    fn next_event(&self) -> Option<(i64, &str, Option<u32>)> {
+        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str(), e.color));
         // Without a time they are kept at midnight.
-        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
+        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str(), None));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
-    /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
-    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
+    /// Keep the real start and end for details, including events spanning several days.
+    pub fn agenda(&self, day: Date) -> Vec<AgendaItem<'_>> {
         let (a, b) = (day.at(0), day.add(1).at(0));
-        let mut v: Vec<_> = self
-            .events
-            .iter()
-            .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
-            .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
-        v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+        let mut v: Vec<_> = self.events.iter().filter(|e| e.start < b && e.end.max(e.start + 1) > a).map(|e| AgendaItem { event: Cow::Borrowed(e), own: None }).collect();
+        v.extend(
+            self.own
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.start >= a && e.start < b)
+                .map(|(i, e)| AgendaItem { event: Cow::Owned(Event { title: e.title.clone(), start: e.start, end: e.start, all_day: e.start == a, ..Event::default() }), own: Some(i) }),
+        );
+        v.sort_by(|x, y| {
+            let time = |e: &Event| if e.all_day { a } else { e.start };
+            time(&x.event).cmp(&time(&y.event)).then(x.event.title.cmp(&y.event.title))
+        });
         v
     }
     pub fn unread(&self) -> usize {
@@ -664,6 +986,17 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rustcord_balloon_and_notification_use_the_installed_app() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let exe = r"C:\Apps\RustCord\rustcord.exe";
+        st.apps.push(os::apps::App { id: exe.into(), name: "RustCord".into(), ..Default::default() });
+        let mut n = os::notify::Note { id: 1, app: "rustcord.old".into(), aumid: r"C:\Apps\RustCord\rustcord.old2".into(), title: "hello".into(), body: String::new(), at: 0, face: None, link: None };
+        st.fix_rustcord_sender(&mut n);
+        assert_eq!((n.aumid.as_str(), n.app.as_str(), n.title.as_str()), (exe, "RustCord", "hello"));
+        assert_eq!(st.sender(&n), exe);
+    }
+
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
@@ -688,13 +1021,66 @@ mod tests {
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
     #[test]
+    fn calendar_visibility_and_intervals_are_independent() {
+        let mut cfg = Config::default();
+        cfg.feeds.calendars = vec!["https://example.org/a".into(), "https://example.org/b".into()];
+        let mut st = State::new(cfg, os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let at = Instant::now();
+        let day = st.today();
+        for (i, c) in st.calendars.iter_mut().enumerate() {
+            c.checked = Some(at);
+            c.data.events.push(Event { title: format!("event {i}"), start: st.now, end: st.now + 600, ..Event::default() });
+        }
+        let key = st.calendars[0].key.clone();
+        let pref = st.cfg.feeds.calendar_settings.entry(key.clone()).or_default();
+        pref.visible = false;
+        pref.minutes = 5;
+        st.visible_events();
+        assert_eq!(st.agenda(day).len(), 1);
+        assert_eq!(st.next_event().unwrap().1, "event 1");
+        let first = at + Duration::from_secs(300);
+        let second = at + Duration::from_secs(1800);
+        let (due, next) = st.due_calendars(at);
+        assert!(due.is_empty());
+        assert_eq!(next, Some(first));
+        let (due, next) = st.due_calendars(first);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].1.key(), key);
+        assert_eq!(next, Some(second));
+        assert!(st.due_calendars(first).0.is_empty());
+        st.calendars[1].checked = None;
+        let (due, next) = st.due_calendars(first);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].1.key(), st.calendars[1].key);
+        assert!(next.is_none());
+        st.cfg.feeds.calendars.remove(1);
+        st.update_calendars();
+        assert!(st.next_event().is_none());
+        st.cfg.feeds.calendar_settings.get_mut(&key).unwrap().visible = true;
+        st.visible_events();
+        assert_eq!(st.agenda(day)[0].event.title, "event 0");
+        st.calendars[0].data.color = Some(0x33bbcc);
+        st.visible_events();
+        assert_eq!(st.agenda(day)[0].event.color, Some(0x33bbcc));
+        st.calendars[0].data.events[0].color = Some(0x12ab56);
+        st.visible_events();
+        assert_eq!(st.agenda(day)[0].event.color, Some(0x12ab56));
+        st.cfg.feeds.calendar_settings.get_mut(&key).unwrap().color = Some(0xff8844);
+        st.visible_events();
+        assert_eq!(st.agenda(day)[0].event.color, Some(0xff8844));
+        st.cfg.feeds.calendar_settings.get_mut(&key).unwrap().color = None;
+        st.visible_events();
+        assert_eq!(st.agenda(day)[0].event.color, Some(0x12ab56));
+    }
+
+    #[test]
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
+        st.events = vec![Event { title: "Holiday".into(), start: d.at(0), end: d.add(2).at(0), all_day: true, ..Event::default() }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
-            assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
+            assert_eq!((v.len(), v[0].event.start, v[0].event.end), (1, d.at(0), d.add(2).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
     }
@@ -705,9 +1091,9 @@ mod tests {
         let own = |title: &str, start| OwnEvent { title: title.into(), start };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
-        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
-        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
-        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
+        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into(), None));
+        st.events = vec![Event { title: "Call".into(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), color: Some(0x12ab56), ..Event::default() }];
+        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into(), Some(0x12ab56)));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];

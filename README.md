@@ -1,7 +1,12 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
+<h1 align="center">Smooth · damian5602</h1>
+
+This independent fork builds on [Smooth](https://github.com/fursonek/smooth) by fursonek and the Smooth contributors.
+The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7216d11eca02cb884f4af203839281f).
+[Credits and licences](#credits) · [Upstream releases](https://github.com/fursonek/smooth/releases)
+
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/damian5602/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -49,9 +54,14 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
 
-For files and folders, Smooth uses [Everything](https://www.voidtools.com/) 1.4.1 or later when its desktop app is running
-and its index is ready. It talks to the app through local IPC. If Everything is unavailable, Smooth uses the Windows index.
-Turn off *Settings → Start and search → Find files* to disable both.
+Smooth searches file and folder names through Windows Search by default.
+To use Smooth’s own index, turn on *Settings → Start and search → Find files → Built-in file index*.
+Smooth saves a compressed snapshot of local file and folder names after a complete scan. Windows DPAPI protects the file for the
+current user. At startup Smooth searches the saved names while checking the drives in the background. New or renamed
+files become searchable as their directories are checked. While running, Smooth tracks additions, moves, renames and
+deletions in memory. *Refresh* bypasses the snapshot and detects newly mounted drives.
+It skips reparse points, AppData, Start Menu, the Recycle Bin and System Volume Information. File contents are never read by the index.
+Indexing progress appears in Start and search settings. Later scans use the last completed count to estimate the percentage. Turning off *Find files* or *Built-in file index* removes the snapshot and the saved count.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
@@ -78,6 +88,8 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | Keys | |
 |---|---|
 | <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search |
+| <kbd>Win</kbd>+<kbd>X</kbd> or right-click Start | System tools, Terminal, Task Manager and power options |
+| <kbd>Win</kbd>+<kbd>Tab</kbd> or click Task view beside Start | Windows Task View for switching windows and virtual desktops |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
@@ -91,6 +103,10 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 
 Each of these can be handed back to Windows in the settings.
 
+Settings open in a separate window. Drag the header to move it, minimize it or leave it open while using Start and other apps.
+Close it with the × button or Alt+F4.
+
+Start and search expand from the app icons. Click a widget to expand it in place. Click the date or time to open the calendar in the status island.
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 
@@ -111,12 +127,12 @@ Replacing a part of the system is only acceptable if it can never leave you with
 - What the taskbar was like is written down **before** it is hidden.
 - A second, tiny process waits for the first. When Smooth quits, crashes or is killed, even together with its process tree, that one
   puts the taskbar back. After a crash it also starts Smooth again, unless it had been running for less than a minute.
-- No system file is touched, nothing is injected into other programs, no administrator rights are needed.
+- The bar runs without administrator rights and does not inject code into other programs. The optional PawnIO temperature reader requires administrator approval.
 - If all else fails: `smooth --restore`.
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/damian5602/smooth/releases/latest). It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -132,9 +148,34 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+**Updates** come from [damian5602/smooth releases](https://github.com/damian5602/smooth/releases). Install this fork once
+with the setup program or run the install command above. Installed copies check for new versions
+and update automatically by default. Change either setting in **Settings → About**. The pill opens release notes and shows download
+progress. After a 30-second delay Smooth can download the executable, verify its size, GitHub SHA-256 digest and version and restart
+in your user account. An open panel, game or quiet mode delays automatic installation. Use **Not now** to skip this check.
+Smooth can restore its previous executable if startup fails. Portable copies require manual updates.
+
+## Optional integrations
+
+On first installation choose automatic updates and optional AMD temperature and live network readings.
+Ready readers keep their existing settings. Both missing tasks can be approved in one Windows prompt.
+The optional PawnIO driver has its own confirmation and may require separate elevation.
+Updating the user copy leaves these privileged components in place.
+
+- **Settings → Alerts** enables downloads from the local qBittorrent Web UI. Enter its loopback port, or 0 to turn it off.
+  Smooth only reads a local API already accessible without credentials. Keep your authentication settings enabled.
+- For Chrome or Edge, enable browser downloads there and load the opened folder as an unpacked extension in developer mode
+  at chrome://extensions or edge://extensions. The extension sends file names and counters to the local Smooth host.
+  It skips private downloads. Remove the extension in the browser when you no longer want it.
+- Enable the Batteries island to see supported Bluetooth, HID and XInput devices. Coarse readings are shown in steps.
+- Configure 3D printers in Settings. Their island hides by default when all configured printers are disconnected.
+
+## Credits
+
+- [Original Smooth](https://github.com/fursonek/smooth) by fursonek and the Smooth contributors. [GPL-3.0-only](LICENSE).
+- [Fork source and changes](https://github.com/damian5602/smooth) maintained by damian5602. See [release notes](CHANGELOG.md).
+- [Plyline Slicer 0.1.4](vendor/plyline/README.md) by Damian Owczarek. The adapted network printer sources are included under [AGPL-3.0-or-later](vendor/plyline/LICENSE).
+- [PawnIO.Modules 0.2.12](crates/platform/vendor/pawnio/README.md) by namazso. The signed AMD module and corresponding source are included under [LGPL-2.1-or-later](crates/platform/vendor/pawnio/COPYING).
 
 ## What it costs
 
@@ -160,10 +201,10 @@ else talks to the network only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/damian5602/smooth/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
-| Calendars | the `.ics` addresses you add |
+| Calendars | the `.ics` addresses you add, or your CalDAV user name, app password and requested date range sent to your calendar server over HTTPS |
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
@@ -172,6 +213,63 @@ leaves out what password managers mark as private. AI plan limits come from file
 your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
+
+## Game downloads
+
+Settings → Notifications → Game downloads controls the download monitor. The pill shows the game, launcher, progress and an estimated time remaining when available. Click the pill to open Home. Click a download notification to return to the launcher window when available. The pill can notify you with a chime on completion or failure, subject to notification and focus settings.
+
+Smooth skips Steamworks Common Redistributables. For a single active Steam game, ≈ before the percentage marks an estimate from Steam process writes since the latest checkpoint. Each new checkpoint replaces the estimate. Smooth reads local Steam manifests, chunk progress journals and content logs, Epic Games Launcher logs and pending installation metadata, and Heroic installation logs. For a fresh Epic installation, the sizes of staged files can provide an approximate percentage. ETA depends on observed changes or a value supplied by the launcher. GOG Galaxy, Battle.net, Ubisoft Connect, EA app, Riot Client and Xbox support is limited to percentages exposed in window titles. For those clients only an observed transition to 100% triggers a completion alert. Closing a window or pausing a transfer does not count as completion.
+
+## Status and network
+
+The status island keeps its controls visible when expanded. Switch between weather, quick settings, sound, power and the calendar without closing the panel. Floating panels keep the original controls on the bar.
+
+The network widget lists up to five apps by downloaded bytes over the past minute. For current download and upload speeds, select **Live app speeds** and **Set up**. Approve once with your own Windows administrator account. The dedicated reader uses in-memory Windows ETW counters only while the live view is open. It reports process IDs and byte counts to Smooth. It does not record traffic to disk. Disable it in Settings → Bar → Network to remove its scheduled task and protected executable. Uninstalling Smooth removes these too.
+
+## CPU temperature
+
+On supported AMD Zen processors, open Settings → Bar → Processor and enable PawnIO. If you already enabled it in an earlier build, click **Set up**. Installing a missing PawnIO driver requires separate confirmation.
+
+Approve setup once with your own Windows administrator account. Task Scheduler starts the dedicated reader in Program Files at sign-in. Smooth can also start it on demand, without another prompt. The bar keeps its normal privileges. No password is stored. Disabling PawnIO or uninstalling Smooth asks for approval to remove the task and reader. The driver stays installed.
+
+## 3D printers
+
+Open *Settings → 3D printers* to choose a connection and enter a name and address.
+Moonraker and OctoPrint support monitoring and confirmed axis homing. The five
+[Plyline integrations](vendor/plyline/README.md) provide monitoring only.
+
+| Connection | Address and credentials |
+| --- | --- |
+| PrusaLink | Enter the user (usually `maker`) and password for Digest, or leave the user empty for an API key. |
+| Bambu Lab LAN | Enter the printer IP, serial number and LAN access code. Use a trusted LAN. The printer certificate is self-signed and its identity is not verified. |
+| Creality OS | Enter the printer IP. Stock firmware uses WebSocket port 9999 by default. |
+| Duet | Enter the RepRapFirmware 3 or DSF address and optional password. |
+| Repetier-Server | Enter the server address including its port, API key and printer slug. An empty slug selects the first printer. |
+
+Credentials are protected with Windows DPAPI. Use a trusted network for local HTTP devices.
+A manual JPEG or MJPEG URL overrides automatic camera discovery. PrusaLink needs a manual camera URL.
+With several printers, the bar prioritizes printing, then paused jobs, then faults. Select a different printer in the
+open widget to keep watching it. A confirmed finish or fault after a printing or paused report triggers a single alert.
+Click the alert to open the affected printer. A lost connection or a return to idle alone does not trigger an alert.
+
+## Calendars
+
+Under *Settings → Calendars*, paste an `.ics` feed and press Enter. For CalDAV, enter the HTTPS address of your
+CalDAV account, your user name and an app password. Choose *Find calendars*, then *Add* beside each calendar you want.
+*Account calendars* opens the list again. If your server does not list calendars, enter the direct collection URL
+and choose *Connect*. Include any trailing slash. Re-enter the same collection URL and user name to replace a password.
+Smooth uses HTTP Basic over HTTPS and limits discovery to the same host and port. It does not follow CalDAV redirects.
+
+Each calendar has its own visibility switch, connection status, last sync time and *Refresh* button.
+Choose an interval of 1, 5, 15, 30, 60 or 180 minutes. The default is 30 minutes. Hidden calendars still refresh,
+so showing one again works offline. Both sources are read-only. Events you add in Smooth stay on this PC.
+With *Automatic* selected, events use their own colour when available, then the calendar colour from CalDAV or ICS,
+then the Smooth accent. Choosing a swatch overrides the colours on this PC. Smooth never changes the server.
+Click an event in the calendar or in Home to read its time, location and description. Click the selected date or the extra event count
+to see the whole day. Back or Esc returns to the previous view.
+
+Windows encrypts the CalDAV password for the current user. As with ICS, the last successful calendar response is cached
+locally in plain text so events remain available offline.
 
 ## Limits from anywhere
 
@@ -190,7 +288,7 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 
 ## Known limits
 
-- Virtual desktops and Win+Tab stay with Windows.
+- The button next to Start uses UI Automation to toggle Windows Task View. Keep Task view enabled in Windows taskbar settings. Smooth leaves room for the bar while Task View is open. To hide the button in Smooth, go to *Settings → Bar → Apps*.
 - Night light and casting have no public interface, so those tiles open the page Windows has for them.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
   Alt+Tab behave as usual there.

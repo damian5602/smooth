@@ -15,6 +15,7 @@ macro_rules! choice {
     };
 }
 
+choice!(Activity { Timer, Downloads, Printing, Music });
 choice!(Edge { Bottom, Top });
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
@@ -99,6 +100,8 @@ pub enum Island {
     Cpu,
     Disk,
     Network,
+    Batteries,
+    Printers,
     Ai,
     Github,
     ScreenTime,
@@ -116,6 +119,8 @@ impl Island {
         Island::Cpu,
         Island::Disk,
         Island::Network,
+        Island::Batteries,
+        Island::Printers,
         Island::Ai,
         Island::Github,
         Island::ScreenTime,
@@ -162,6 +167,7 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    pub auto_update: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -171,6 +177,7 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    pub blur: u8,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -197,8 +204,18 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    pub task_view: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    pub gpu: bool,
+    pub cpu_chart: bool,
+    pub pawnio: bool,
+    pub network_reader: bool,
+    pub pill_hover: bool,
+    pub priorities: Vec<Activity>,
+    pub low_battery: bool,
+    pub printers: Vec<Printer>,
+    pub hide_offline_printers: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -251,6 +268,7 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
+    pub builtin_index: bool,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
@@ -261,6 +279,9 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    pub downloads: bool,
+    pub torrent_port: u16,
+    pub browser_downloads: bool,
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
@@ -277,10 +298,24 @@ pub struct Games {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CalDav {
+    /// Last colour advertised by the collection, available offline.
+    pub color: Option<u32>,
+    #[serde(default)]
+    pub name: String,
+    pub url: String,
+    pub user: String,
+    /// Windows DPAPI ciphertext bound to this collection and user.
+    pub sealed: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
+    pub caldav: Vec<CalDav>,
+    pub calendar_settings: BTreeMap<String, CalendarSettings>,
     pub clipboard: bool,
 }
 
@@ -317,6 +352,7 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            auto_update: true,
         }
     }
 }
@@ -326,6 +362,7 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            blur: 45,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
@@ -335,6 +372,48 @@ impl Default for Look {
         }
     }
 }
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Printer {
+    pub name: String,
+    pub url: String,
+    #[serde(alias = "octoprint", deserialize_with = "PrinterProtocol::read")]
+    pub protocol: PrinterProtocol,
+    pub user: String,
+    pub camera: String,
+    pub sealed: Vec<u8>,
+}
+
+choice!(PrinterProtocol { Moonraker, Octoprint, Prusalink, Bambu, Creality, Duet, Repetier });
+
+impl PrinterProtocol {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Moonraker => "Moonraker",
+            Self::Octoprint => "OctoPrint",
+            Self::Prusalink => "PrusaLink",
+            Self::Bambu => "Bambu Lab LAN",
+            Self::Creality => "Creality OS",
+            Self::Duet => "Duet (RRF)",
+            Self::Repetier => "Repetier-Server",
+        }
+    }
+
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Legacy(bool),
+            Named(PrinterProtocol),
+        }
+        Ok(match Saved::deserialize(d)? {
+            Saved::Legacy(true) => Self::Octoprint,
+            Saved::Legacy(false) => Self::Moonraker,
+            Saved::Named(p) => p,
+        })
+    }
+}
+
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
@@ -349,8 +428,18 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            task_view: true,
             labels: true,
             disk: DiskShows::Free,
+            gpu: false,
+            cpu_chart: true,
+            pawnio: false,
+            network_reader: false,
+            pill_hover: true,
+            priorities: Activity::ALL.to_vec(),
+            low_battery: true,
+            printers: vec![],
+            hide_offline_printers: true,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -371,12 +460,12 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, builtin_index: false, recent: true, all_apps: true }
     }
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, downloads: true, torrent_port: 0, browser_downloads: false, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -384,9 +473,66 @@ impl Default for Games {
         Self { step_aside: true, exes: vec![] }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalendarSettings {
+    pub color: Option<u32>,
+    pub visible: bool,
+    pub minutes: u16,
+}
+
+impl Default for CalendarSettings {
+    fn default() -> Self {
+        Self { color: None, visible: true, minutes: 30 }
+    }
+}
+
+pub const CALENDAR_INTERVALS: [u16; 6] = [1, 5, 15, 30, 60, 180];
+
+#[derive(Clone, PartialEq)]
+pub enum CalendarSource {
+    Ics(String),
+    Dav(CalDav),
+}
+
+impl CalendarSource {
+    /// Keep the original cache file names. Neither list order nor a password change affects preferences.
+    pub fn key(&self) -> String {
+        fn hash(s: &str) -> u64 {
+            s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+        }
+        match self {
+            Self::Ics(url) => format!("{:016x}.ics", hash(url)),
+            Self::Dav(a) => format!("{:016x}.xml", hash(&format!("{}\n{}", a.url, a.user))),
+        }
+    }
+}
+
+impl Feeds {
+    pub fn sources(&self) -> impl Iterator<Item = CalendarSource> + '_ {
+        self.calendars.iter().cloned().map(CalendarSource::Ics).chain(self.caldav.iter().cloned().map(CalendarSource::Dav))
+    }
+
+    pub fn settings(&self, key: &str) -> CalendarSettings {
+        self.calendar_settings.get(key).copied().unwrap_or_default()
+    }
+
+    pub fn add_caldav(&mut self, mut account: CalDav) {
+        if let Some(old) = self.caldav.iter_mut().find(|a| a.url == account.url && a.user == account.user) {
+            account.color = account.color.or(old.color);
+            if account.name.is_empty() {
+                account.name.clone_from(&old.name);
+            }
+            *old = account;
+        } else {
+            self.caldav.push(account);
+        }
+    }
+}
+
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], caldav: vec![], calendar_settings: BTreeMap::new(), clipboard: true }
     }
 }
 
@@ -404,6 +550,18 @@ impl Ai {
         }
     }
 }
+#[test]
+fn pill_priorities_are_complete_and_unique() {
+    let c = Config::parse(
+        "[bar]
+priorities=['music','music','timer']
+[look]
+blur=150",
+    );
+    assert_eq!(c.bar.priorities, [Activity::Music, Activity::Timer, Activity::Downloads, Activity::Printing]);
+    assert_eq!(c.look.blur, 100);
+}
+
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
@@ -444,6 +602,11 @@ impl Config {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
+        for setting in self.feeds.calendar_settings.values_mut() {
+            if !CALENDAR_INTERVALS.contains(&setting.minutes) {
+                setting.minutes = CalendarSettings::default().minutes;
+            }
+        }
         // A language this version does not have, from a newer one or a typo, follows the system.
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
@@ -455,6 +618,14 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        let mut order = Vec::new();
+        for &item in self.bar.priorities.iter().chain(Activity::ALL) {
+            if !order.contains(&item) {
+                order.push(item);
+            }
+        }
+        self.bar.priorities = order;
+        self.look.blur = self.look.blur.min(100);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -481,6 +652,13 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn task_view_is_visible_until_disabled() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.task_view);
+        c.bar.task_view = false;
+        assert!(!Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.task_view);
+    }
+    #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
@@ -492,7 +670,18 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let mut c = Config::default();
+        let mut c = Config::parse("[feeds]\ncalendars = ['https://example.org/a.ics']");
+        assert_eq!(c.feeds.calendars, ["https://example.org/a.ics"]);
+        assert!(c.feeds.caldav.is_empty());
+        c.feeds.caldav.push(CalDav { color: Some(0x1862ab), name: "Home".into(), url: "https://example.org/home/".into(), user: "a".into(), sealed: "abc0".into() });
+        let key = c.feeds.sources().last().unwrap().key();
+        assert_eq!(c.feeds.settings(&key).minutes, 30);
+        c.feeds.calendar_settings.insert(key.clone(), CalendarSettings { color: Some(0xf472b6), visible: false, minutes: 15 });
+        let mut a = c.feeds.caldav[0].clone();
+        a.sealed = "def0".into();
+        c.feeds.add_caldav(a);
+        assert_eq!(c.feeds.sources().last().unwrap().key(), key);
+        assert!(!c.feeds.settings(&key).visible);
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
@@ -530,6 +719,25 @@ mod tests {
         assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
     }
     #[test]
+    fn printer_settings_round_trip_and_old_bars_keep_the_chart() {
+        let mut cfg = Config::parse("[bar]\ngpu = true");
+        assert!(cfg.bar.cpu_chart && cfg.bar.printers.is_empty());
+        assert!(!cfg.bar.pawnio);
+        cfg.bar.pawnio = true;
+        cfg.bar.cpu_chart = false;
+        let old = Config::parse("[[bar.printers]]\noctoprint = true\nsealed = [1,2]\n[[bar.printers]]\noctoprint = false");
+        assert_eq!(old.bar.printers[0].protocol, PrinterProtocol::Octoprint);
+        assert_eq!(old.bar.printers[0].sealed, [1, 2]);
+        assert_eq!(old.bar.printers[1].protocol, PrinterProtocol::Moonraker);
+        for &protocol in PrinterProtocol::ALL {
+            cfg.bar.printers.push(Printer { protocol, user: "maker".into(), ..Default::default() });
+        }
+        cfg.bar.order.push(Island::Printers);
+        cfg.bar.printers.push(Printer { name: "Workshop".into(), url: "http://printer.local".into(), sealed: vec![0, 255, 42], ..Default::default() });
+        let saved = toml::to_string(&cfg).unwrap();
+        assert_eq!(Config::parse(&saved).bar, cfg.bar);
+    }
+    #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
         assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
@@ -542,6 +750,20 @@ mod tests {
     fn limits_count_down_unless_told_otherwise() {
         let ai = |s: &str| Config::parse(s).ai;
         assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+    }
+    #[test]
+    fn pawnio_choice_survives_saves_and_restarts() {
+        let path = std::env::temp_dir().join(format!("smooth-pawnio-{}.toml", std::process::id()));
+        let mut cfg = Config::default();
+        for enabled in [true, false] {
+            cfg.bar.pawnio = enabled;
+            cfg.bar.network_reader = enabled;
+            cfg.save(&path).unwrap();
+            cfg = Config::load(&path);
+            assert_eq!(cfg.bar.pawnio, enabled);
+            assert_eq!(cfg.bar.network_reader, enabled);
+        }
+        let _ = std::fs::remove_file(path);
     }
     #[test]
     fn a_broken_file_is_kept() {

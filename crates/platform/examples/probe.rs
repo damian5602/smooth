@@ -76,13 +76,14 @@ fn main() {
                 let _ = tx.send(power::Cmd::Refresh);
                 wait(2500);
             }
+            "network-apps" => println!("{:?}", stats::network_apps()),
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample(true, true);
+                s.sample(true, true, true, true);
                 s.top(5, false);
                 wait(500);
                 let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
+                println!("{:?} in {:?}", s.sample(true, true, true, true), t.elapsed());
                 let t = Instant::now();
                 println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
             }
@@ -106,10 +107,6 @@ fn main() {
             "files" => {
                 for q in ["smooth", "zdj", "pdf"] {
                     let t = Instant::now();
-                    if let Some(hits) = files::everything(q, 8) {
-                        println!("{q}: Everything: {} in {:?}", hits.len(), t.elapsed());
-                        continue;
-                    }
                     let r = files::search(q, 8);
                     println!("{q}: {:?} in {:?}", r.map(|v| v.len()), t.elapsed());
                     let t = Instant::now();

@@ -1,4 +1,5 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
+pub mod agenda;
 pub mod bar;
 pub mod clips;
 pub mod home;
@@ -41,7 +42,9 @@ pub mod topic {
     pub const PILL: u32 = 1 << 21;
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
+    pub const HISTORY_CURSOR: u32 = 1 << 25;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const PRINTERS: u32 = 1 << 26;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -50,6 +53,9 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
+        What::Calendar => tr("Calendar").into(),
+        What::Events(_) => tr("All events").into(),
+        What::Event(e, ..) => agenda::accessible_title(e, st.h24()),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
@@ -69,33 +75,57 @@ pub fn title(st: &State, w: &What) -> String {
     }
 }
 
+pub fn navigation(st: &State, w: &What) -> bool {
+    !st.cfg.bar.floating_panels && matches!(w.bar_target(), What::Weather | What::Quick(_) | What::Calendar)
+}
+
+pub fn panel_area(ui: &Ui, w: &What) -> smooth_core::Rect {
+    let mut area = ui.p.area();
+    if navigation(ui.st, w) {
+        if ui.st.cfg.bar.edge == smooth_core::config::Edge::Top {
+            area.cut_top(bar::NAV);
+        } else {
+            area.cut_bottom(bar::NAV);
+        }
+    }
+    area
+}
+
 pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
+    let status = CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | PRINTERS | UPDATE,
+        What::Island(I::Status) => status,
+        What::Island(I::Batteries) | What::Widget(I::Batteries) => NET | VIEW,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
-        What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
+        What::Widget(I::Memory | I::Disk) => STATS | ICONS,
+        What::Widget(I::Cpu | I::Network) => STATS | ICONS | HISTORY_CURSOR,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
+        What::Island(I::Printers) | What::Widget(I::Printers) => PRINTERS | VIEW,
+        What::Settings(Page::Printers) => PRINTERS | VIEW | EDIT | ICONS | UPDATE,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Events(_) | What::Event(..) => AGENDA | VIEW | status,
+        What::Calendar => AGENDA | VIEW | status | EDIT,
+        What::Home => PILL | MEDIA | PLAYERS | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
-        What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
-        What::Weather => WEATHER,
+        What::Quick(_) => status | TRAY | ICONS | VIEW | EDIT | TIMER,
+        What::Weather => status,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
+        What::Menu(Menu::Players) => VIEW | MEDIA | PLAYERS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
@@ -143,11 +173,14 @@ pub fn key(st: &State, w: &What) -> Key {
             String::new(),
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
+        What::Event(..) => ("event".into(), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
+        What::Settings(Page::Calendars) if !matches!(st.discovery, Discovery::Idle) => ("settings".into(), "discovery".into()),
+        What::Settings(_) if !st.draft(Field::SettingsSearch).trim().is_empty() => ("settings".into(), format!("find {}", st.draft(Field::SettingsSearch))),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
     };
@@ -156,22 +189,28 @@ pub fn key(st: &State, w: &What) -> Key {
 
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
-    match w {
+    let size = match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
+        What::Calendar => home::calendar_size(st, ctx),
         What::Home => home::size(st, ctx),
+        What::Events(_) | What::Event(..) => agenda::size(st, sh, ctx, w),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
-        What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
-        What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
+        What::Settings(_) | What::Update => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
+    };
+    if navigation(st, w) {
+        (456.0_f32.max(bar::size(st, sh, ctx, smooth_core::config::Island::Status).0 + 24.), (size.1 + bar::NAV).min(ctx.h - 24.))
+    } else {
+        size
     }
 }
 
@@ -197,9 +236,19 @@ pub fn radius(w: &What, h: f32) -> f32 {
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
+    draw_content(ui, w);
+    if navigation(ui.st, w) {
+        let y = if ui.st.cfg.bar.edge == smooth_core::config::Edge::Top { 0. } else { ui.p.area().h - bar::NAV };
+        bar::navigation(ui, w, y);
+    }
+}
+
+pub fn draw_content(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
+        What::Calendar => home::draw_calendar(ui),
         What::Home => home::draw(ui),
+        What::Events(_) | What::Event(..) => agenda::draw(ui, w),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -226,6 +275,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
+        What::Events(_) | What::Event(..) => agenda::body(ui, w),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
@@ -239,6 +289,20 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn status_tabs_share_the_bar_and_animate_the_page() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let pages = [What::Weather, What::Quick(Quick::Main), What::Quick(Quick::Sound), What::Calendar, What::Events(DayView::Calendar)];
+        for pair in pages.windows(2) {
+            assert_eq!(change(&key(&st, &pair[0]), &key(&st, &pair[1])), Change::Page);
+        }
+        assert!(pages.iter().all(|w| navigation(&st, w)));
+        assert!(!navigation(&st, &What::Events(DayView::Home)));
+        st.cfg.bar.floating_panels = true;
+        assert!(pages.iter().all(|w| !navigation(&st, w)));
+    }
+
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

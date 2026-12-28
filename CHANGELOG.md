@@ -3,6 +3,39 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.22
+
+### Smooth od damian5602
+- To niezależny wariant [Smooth 0.6.0 autorstwa fursonek i współtwórców](https://github.com/fursonek/smooth/commit/f8599a83c7216d11eca02cb884f4af203839281f). [Kod i licencje](https://github.com/damian5602/smooth#credits).
+
+### Na pasku
+- Kółkiem myszy na pill przełączysz pobieranie, muzykę, druk 3D i minutnik. Możesz zmienić ich kolejność i włączyć otwieranie po najechaniu.
+- Sprawdź postęp, prędkość i pozostały czas pobierania w Steam i Epic. Opcjonalnie podłącz qBittorrent, Chrome lub Edge.
+- Wyspa baterii ostrzega o niskim poziomie naładowania akcesoriów. Wyspa drukarek ukrywa się po utracie połączenia ze wszystkimi drukarkami.
+- Przełączaj pogodę, dźwięk, połączenia i kalendarz. Obsługiwane są kalendarze CalDAV i ICS.
+- Na komputerze stacjonarnym widać aktywny plan zasilania Windows. Próbnik kolorów śledzi kursor bez animacji.
+
+### Konfiguracja
+- Wyszukuj ustawienia, sprawdzaj przezroczystość i rozmycie na żywo. Przy instalacji możesz włączyć odczyty temperatury AMD i ruchu sieciowego aplikacji.
+- Smooth może sam pobrać aktualizację z [damian5602/smooth](https://github.com/damian5602/smooth/releases) i uruchomić się ponownie. Zmienisz to w ustawieniach w sekcji „O programie”.
+
+<!-- en -->
+
+### Smooth by damian5602
+- This independent fork is based on [Smooth 0.6.0 by the Smooth contributors](https://github.com/fursonek/smooth/tree/f8599a83c7216d11eca02cb884f4af203839281f). [Source and credits](https://github.com/damian5602/smooth#credits).
+
+### On the bar
+- Scroll the pill to switch between downloads, music, a print and a timer. Choose their order or open details on hover.
+- Follow Steam and Epic downloads, with optional qBittorrent and browser integration. See speed, progress and remaining time.
+- Check accessory batteries and receive low charge alerts. Hide the printer island while all printers are offline.
+- Switch between weather, sound, connections and the calendar. Manage CalDAV calendars alongside ICS.
+- See the active Windows power plan on desktop PCs. The colour picker follows the pointer without a sliding animation.
+
+### Settings and updates
+- Set up optional AMD temperature and live network readers during installation.
+- Search settings and preview transparency and blur. Explore CPU, GPU and network activity, file search, Task View and the Start menu.
+- Installed copies can update from [damian5602/smooth](https://github.com/damian5602/smooth/releases) and restart automatically. Control this in Settings → About.
+
 ## 0.6.0
 
 ### New

@@ -1,0 +1,51 @@
+# Smooth
+
+Wariant [damian5602/smooth](https://github.com/damian5602/smooth) bazuje na [Smooth 0.6.0 od fursonek i współtwórców](https://github.com/fursonek/smooth/commit/f8599a83c7216d11eca02cb884f4af203839281f). Źródła i licencje komponentów opisuje [README](README.md#credits).
+
+## Pasek i aktualizacje
+
+- Instalator przy pierwszej konfiguracji pozwala wybrać aktualizacje i opcjonalne czytniki temperatury AMD oraz sieci. Zadania czytników wymagają zgody administratora. Aktualizator paska nie zmienia tych zadań.
+
+- Pill łączy pobieranie, muzykę, druk 3D i minutnik. Obsługuje zmianę kolejności, przełączanie kółkiem i otwieranie po najechaniu.
+- Widok pobierania zbiera postępy Steam i Epic, opcjonalnie lokalnego Web UI qBittorrent i rozszerzenia Chrome lub Edge przez Native Messaging.
+- Wyspa baterii pokazuje stan akcesoriów i ostrzega o niskim poziomie. Wyspę drukarek można automatycznie ukryć przy braku połączenia.
+- Ustawienia mają wyszukiwarkę i podgląd wyglądu paska. Szybkie ustawienia zasilania odczytują aktywny plan Windows i dostępne tryby. Próbnik pokazuje kolor obok kursora.
+- Zainstalowana kopia pobiera aktualizacje z wydań forka. Sprawdza rozmiar, SHA-256 i wersję pliku. Pokazuje postęp w pill, uruchamia nową wersję i udostępnia okno zmian z ilustracją.
+
+Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przełączanie okien i panel główny.
+
+## Moduły
+
+- **shell** obsługuje widoki, stan, sterowanie, zlecenia w tle, ustawienia i aktualizacje.
+- **core** zawiera konfigurację, tłumaczenia, wyszukiwanie, kalendarz i parsowanie danych.
+- **platform** udostępnia funkcje Windows przez Win32 i WinRT, w tym okna, aplikacje, dźwięk, sieć, powiadomienia i indeksy plików.
+- **compose** rysuje interfejs i podglądy okien. **shapes** definiuje kształty i kolory, a **motion** oblicza animacje.
+
+## Pasek i skróty
+
+- Rozwinięta wyspa stanu zachowuje nawigację między pogodą, szybkimi ustawieniami, dźwiękiem, zasilaniem i kalendarzem. Zaznaczenie przesuwa się między ikonami, a treść zmienia się z animacją. W trybie pływającym do nawigacji służy wyspa na pasku.
+
+- Ustawienia wysp są rozwijane. Miniaturowy wykres CPU można wyłączyć niezależnie od historii w rozwiniętym panelu.
+- Opcja „Uruchamiaj razem z Windows” korzysta z zadania przy logowaniu użytkownika bez podwyższania uprawnień. Gdy Windows odrzuci rejestrację, Smooth używa wpisu Run.
+- Wyspa CPU pokazuje obciążenie i temperaturę CPU oraz opcjonalnie GPU. Smooth odczytuje oznaczone strefy termiczne procesora i dane karty graficznej z Windows. Na procesorach AMD Zen Smooth zapamiętuje wybór PawnIO w konfiguracji paska. Po jednorazowym zatwierdzeniu UAC w ustawieniach procesora Harmonogram zadań uruchamia przy logowaniu osobny czytnik Tctl z Program Files. Pasek działa ze zwykłymi uprawnieniami i może ponowić odczyt bez UAC. Wyłączenie PawnIO lub odinstalowanie Smooth usuwa zadanie i czytnik po zatwierdzeniu UAC. Instalacja brakującego sterownika wymaga potwierdzenia.
+- Wykresy CPU, GPU i sieci pokazują czas i wartości ostatnich 60 pomiarów. Statystyki działają też na widocznym pasku podczas gry. Panel sieci przełącza się między pięcioma aplikacjami z największym pobieraniem w ostatniej minucie i bieżącymi prędkościami pobierania oraz wysyłania. Pomiar na żywo korzysta z osobnego czytnika liczników ETW, uruchamianego na żądanie z Harmonogramu zadań po jednorazowej konfiguracji z UAC.
+- Przypięcia, okna i powiadomienia RustCord korzystają z identyfikatora zainstalowanej aplikacji również po zmianie nazwy procesu przez aktualizator.
+- Pigułka pokazuje pobieranie gier, procent i szacowany czas do końca, gdy są dostępne. Smooth sprawdza postęp co 750 ms podczas pobierania i co 5 s w stanie bezczynności. Moduł pobierania czyta lokalne manifesty i dzienniki Steam, Epic Games oraz Heroic, a dla wybranych innych klientów procent w tytule okna. Pasek pomija wspólny pakiet Steamworks. Postęp gry w Steam wynika z dziennika pobierania i manifestów. Przy jednej grze między zapisami dziennika Smooth oznacza szacunek na podstawie zapisów procesu Steam znakiem „≈”. Kliknięcie pigułki otwiera panel główny. Kliknięcie alertu przywołuje dostępne okno klienta. Alerty o ukończeniu i błędzie współdzielą kolejkę z drukarkami i respektują wyciszenie. Monitor można wyłączyć w sekcji Powiadomienia.
+- Panel powiadomień śledzi zmiany bazy powiadomień Windows i czyta ją w trybie tylko do odczytu. W razie problemu pobiera listę przez systemowe API.
+- Panel multimediów obsługuje sesje odtwarzania Windows, w tym Spotify. Pozwala wybrać sesję lub śledzić domyślną, sterować odtwarzaniem i przewijać, gdy aplikacja to umożliwia.
+- Ustawienia działają w osobnym oknie Windows z zaokrąglonymi rogami bez cienia. Można je przesuwać i minimalizować. Zmiana aktywnego okna oraz otwarcie Startu lub widgetu pozostawiają ustawienia otwarte.
+- Postęp indeksowania jest widoczny wyłącznie w ustawieniach wyszukiwarki.
+- Menu Start i wyszukiwarka rozwijają się z paska ikon aplikacji, także przy otwieraniu klawiaturą.
+- Widgety paska i pogoda rozwijają się w miejscu kliknięcia w stronę środka ekranu. Opcja „Pływające panele” pozwala wyświetlać je osobno.
+- Kliknięcie daty lub godziny otwiera kalendarz w wyspie stanu. Lista dnia i szczegóły wydarzenia pozostają w tej samej wyspie. Panel powitalny zachowuje własny widok kalendarza.
+- Win+X i prawy przycisk myszy na Start otwierają menu narzędzi systemowych Smooth z terminalem, ustawieniami, poleceniem Uruchom i opcjami zasilania.
+- Przycisk Widok zadań obok Start uruchamia systemowy wybór okien i pulpitów wirtualnych przez Windows UI Automation bez symulacji klawiszy. Korzysta z animacji ikon aplikacji i można go wyłączyć w ustawieniach paska. Niezależnie od tego, czy Widok zadań otwiera przycisk, czy skrót Win+Tab, Smooth pozostawia miejsce na pasek przy wybranej krawędzi ekranu.
+
+## Dane i integracje
+
+- Wyspa drukarek 3D obsługuje Moonraker i OctoPrint oraz monitoring przez moduł Plyline dla PrusaLink, Bambu Lab LAN, Creality OS, Duet i Repetier-Server. Na pasku pierwszeństwo ma drukująca drukarka, następnie wstrzymana i zgłaszająca błąd. Otwarty widżet zachowuje ręczny wybór. Kafelki pokazują stan urządzeń, a szczegóły obejmują postęp, czas, temperatury dyszy, stołu i komory, błędy i klatki z kamery JPEG lub MJPEG. Po potwierdzonym zakończeniu lub błędzie obserwowanego wydruku Smooth wyświetla jedno powiadomienie z nazwą urządzenia i nazwą pliku lub opisem awarii. Kliknięcie otwiera tę drukarkę. Dźwięk jest wyciszany w trybie skupienia i „Nie przeszkadzać”. Bazowanie XYZ w Moonraker i OctoPrint wymaga potwierdzenia i ponownego sprawdzenia gotowości drukarki. Odczyt stanu odbywa się co 30 s, przy pokazaniu paska i otwarciu widżetu, a w otwartym widżecie co 5 s. Klucze, hasła i kody LAN chroni Windows DPAPI.
+- Domyślnie opcja „Szukaj plików” w menu Start korzysta z Windows Search. Smooth najpierw szuka w profilu użytkownika, a pozostałe miejsca na liście wyników uzupełnia z innych indeksowanych lokalizacji na dyskach stałych.
+- Opcjonalny wbudowany indeks wyszukuje nazwy lokalnych plików i folderów. Po pełnym skanowaniu Smooth zapisuje skompresowany katalog w pliku `file-index.bin` chronionym przez Windows DPAPI. Przy starcie ładuje go do pamięci, sprawdza dyski w tle i śledzi zmiany przez powiadomienia Windows. Ręczne odświeżenie pomija zapisaną kopię. Wyłączenie indeksu lub wyszukiwania plików usuwa kopię.
+- Słowa zapytania dotyczą nazw plików i folderów. Wykluczenia katalogów dotyczą pełnej ścieżki. Smooth pomija pojedyncze nazwy z błędnym UTF-16.
+- Kalendarz łączy wydarzenia lokalne, pliki ICS i kalendarze CalDAV. Ustawienia obejmują wykrywanie kalendarzy na koncie, stan połączenia, widoczność, kolor i czas odświeżania. Można otworzyć szczegóły wydarzenia. Windows szyfruje hasła CalDAV dla użytkownika.
+- Konfiguracja trafia do profilu użytkownika. Smooth korzysta też z danych pogodowych, GitHuba i lokalnych danych narzędzi AI.

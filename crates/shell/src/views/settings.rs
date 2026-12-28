@@ -27,6 +27,8 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
+        Page::Calendars => (g::CALENDAR, tr("Calendars")),
+        Page::Printers => (g::PRINTER, tr("3D printers")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -43,8 +45,15 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
+    let searching = !ui.st.draft(Field::SettingsSearch).trim().is_empty();
+    let mut field = nav.cut_top(42.).inset(0., 4.);
+    if searching {
+        ui.icon_button(field.cut_right(32.), g::CLOSE, tr("Clear"), Act::FindSetting(p, None, 0.));
+    }
+    ui.field(field, Field::SettingsSearch, tr("Search"), Some(g::SEARCH), 13.);
+    nav.cut_top(4.);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(37.0).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
@@ -63,12 +72,17 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(page(p).1, head, 20.0, 600, c.text);
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::MINIMIZE, tr("Minimize"), Act::MinimizeSettings);
+    ui.text(if searching { tr("Search") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
     let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
-        rows(&mut l, p);
+        let mut l = List::new(ui, rect(0.0, 0.0, a.w, 1e5), true);
+        if searching {
+            results(&mut l);
+        } else {
+            rows(&mut l, p);
+        }
         1e5 - l.a.h
     };
     ui.out.body = Some((a, h + 12.0));
@@ -76,19 +90,68 @@ pub fn draw(ui: &mut Ui, p: Page) {
 
 pub fn body(ui: &mut Ui, p: Page) {
     let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false }, p);
+    let searching = !ui.st.draft(Field::SettingsSearch).trim().is_empty();
+    let mut l = List::new(ui, a, false);
+    if searching {
+        results(&mut l);
+    } else {
+        rows(&mut l, p);
+    }
 }
 
 struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    index: Option<Vec<(String, Option<Island>, f32)>>,
+    island: Option<Island>,
+}
+
+fn results(l: &mut List) {
+    let query = l.ui.st.draft(Field::SettingsSearch).trim().to_lowercase();
+    let mut found = false;
+    for p in Page::ALL {
+        let mut scan = List::new(l.ui, rect(0., 0., l.a.w, 1e5), true);
+        scan.index = Some(vec![]);
+        rows(&mut scan, p);
+        let mut entries = scan.index.take().unwrap();
+        entries.insert(0, (page(p).1.to_owned(), None, 0.));
+        for (title, island, y) in entries {
+            if title.is_empty() || !query.split_whitespace().all(|word| title.to_lowercase().contains(word)) {
+                continue;
+            }
+            found = true;
+            let path = island.map_or_else(|| page(p).1.to_owned(), |i| format!("{}  ·  {}", page(p).1, island_name(i)));
+            if let Some(q) = l.row(&title, &path, 24.) {
+                let r = q.inset(-ROW_PAD, 0.);
+                l.ui.p.icon(g::RIGHT, rect(q.right() - 20., q.y, 20., q.h), 14., l.ui.c.dim);
+                l.ui.spot(r, &title, ROW_RADIUS, Act::FindSetting(p, island, y)).detail = path;
+            }
+        }
+    }
+    if !found {
+        l.note(tr("Nothing matches"));
+    }
+}
+
+impl<'u, 'a, 'p> List<'u, 'a, 'p> {
+    fn new(ui: &'u mut Ui<'a, 'p>, a: Rect, dry: bool) -> Self {
+        Self { ui, a, dry, index: None, island: None }
+    }
+    fn record(&mut self, title: &str) {
+        if let Some(index) = &mut self.index {
+            if !index.iter().any(|(s, i, _)| s == title && *i == self.island) {
+                index.push((title.to_owned(), self.island, (self.a.y - 8.).max(0.)));
+            }
+        }
+    }
 }
 
 type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
     fn section(&mut self, s: &str) {
+        self.record(s);
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
         if !self.dry {
@@ -100,6 +163,7 @@ impl List<'_, '_, '_> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        self.record(title);
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
@@ -185,8 +249,10 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
+        Island::Printers => tr("3D printers"),
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
+        Island::Batteries => tr("Batteries"),
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
@@ -222,9 +288,34 @@ fn rows(l: &mut List, p: Page) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
-            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
-                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+            let preview = l.a.cut_top(84.).inset(0., 4.);
+            if !l.dry {
+                let c = l.ui.c;
+                l.ui.p.fill_gradient(preview, 16., &[(0.49, c.accent), (0.51, c.good)], true);
+                let mut sample = preview.inset(18., 12.);
+                if cfg.look.glass == Glass::Solid || !st.look.transparency {
+                    l.ui.p.fill(sample, 22., c.solid);
+                } else {
+                    let spread = 0.01 + cfg.look.blur as f32 * 0.0025;
+                    l.ui.p.fill_gradient(sample, 22., &[(0.5 - spread, c.accent), (0.5 + spread, c.good)], true);
+                    l.ui.p.fill_gradient(sample, 22., &[(0., c.tint.0), (1., c.tint.1)], false);
+                }
+                sample = sample.inset(18., 0.);
+                l.ui.p.icon(g::BRUSH, sample.cut_left(26.), 17., c.text);
+                l.ui.text(tr("Live preview"), sample, 14., 600, c.text);
+                l.ui.right(&st.clock(minutes(st.now)), sample, 14., 600, c.text);
+            }
+            for (name, value, label, act) in
+                [(tr("Transparency"), (0.95 - cfg.look.tint) / 0.65, (100. * (1. - cfg.look.tint)).round() as u8, Slide::Tint), (tr("Blur"), cfg.look.blur as f32 / 100., cfg.look.blur, Slide::Blur)]
+            {
+                if let Some(mut q) = l.row(name, "", 267.) {
+                    let c = l.ui.c;
+                    l.ui.right(&smooth_core::i18n::percent(label), q.cut_right(58.), 13., 600, c.text);
+                    l.ui.slider(q.cut_right(200.).center(200., 28.), value, None, name, act);
+                }
+            }
+            if !st.look.transparency || cfg.look.glass == Glass::Solid {
+                l.note(tr("Transparency is off"));
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
@@ -261,15 +352,72 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
+            for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
                 let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
-            }
-            if cfg.bar.order.contains(&Island::Disk) {
-                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+                let expanded = st.island_options == Some(i);
+                let name = island_name(i);
+                if let Some(r) = l.card(name, "", 160.0) {
+                    let mut q = r.inset(ROW_PAD, 0.0);
+                    let c = l.ui.c;
+                    l.ui.p.icon(if expanded { g::UP } else { g::DOWN }, q.cut_right(18.0), 12.0, c.dim);
+                    q.cut_right(10.0);
+                    let label = if on { tr("On") } else { tr("Off") };
+                    l.ui.right(label, q.cut_right(135.0), 12.5, 500, if on { c.accent } else { c.dim });
+                    let spot = l.ui.spot(r, name, ROW_RADIUS, Act::IslandOptions(i));
+                    spot.role = Role::Toggle(expanded);
+                    spot.detail = label.into();
+                }
+                if !expanded && l.index.is_none() {
+                    continue;
+                }
+                let collapsed = l.a;
+                l.island = Some(i);
+                let (x, width) = (l.a.x, l.a.w);
+                l.a.x += 18.0;
+                l.a.w -= 18.0;
+                if i != Island::Tray {
+                    l.switch(tr("Show on the bar"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                }
+                match i {
+                    Island::Batteries => l.toggle(tr("Low battery"), "≤ 15%", cfg.bar.low_battery, |c| c.bar.low_battery ^= true),
+                    Island::Tray => l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray))),
+                    Island::Cpu => {
+                        l.toggle(tr("Show chart on the bar"), "", cfg.bar.cpu_chart, |c| c.bar.cpu_chart ^= true);
+                        if smooth_platform::pawnio::supported() {
+                            let pending = l.ui.st.pawnio_busy;
+                            let connected = crate::win::SENSOR.get() != 0;
+                            let hint = if pending {
+                                tr("Connecting…")
+                            } else if cfg.bar.pawnio && connected {
+                                tr("Connected")
+                            } else {
+                                tr("Task Scheduler requires one-time administrator approval")
+                            };
+                            l.switch("PawnIO · AMD Tctl", hint, cfg.bar.pawnio, if pending { Act::None } else { Act::PawnIo(!cfg.bar.pawnio) });
+                            if cfg.bar.pawnio && !pending && !connected {
+                                l.button("PawnIO", tr("Not connected"), tr("Set up"), Act::PawnIo(true));
+                            }
+                        }
+                        l.toggle(tr("Show GPU next to CPU"), "", cfg.bar.gpu, |c| c.bar.gpu ^= true);
+                    }
+                    Island::Network => {
+                        let hint = if st.rate_busy { tr("Connecting…") } else { tr("Task Scheduler requires one-time administrator approval") };
+                        l.switch(tr("Live app speeds"), hint, cfg.bar.network_reader, if st.rate_busy { Act::None } else { Act::NetworkReader(!cfg.bar.network_reader) });
+                    }
+                    Island::Disk => l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity)),
+                    Island::Printers => l.button(name, tr("Every 30 s, every 5 s while open"), tr("Open settings"), Act::Open(What::Settings(Page::Printers))),
+                    Island::Ai => l.button(name, "", tr("Open settings"), Act::Open(What::Settings(Page::Ai))),
+                    Island::Github => l.button(name, "", tr("Open settings"), Act::Open(What::Settings(Page::Feeds))),
+                    _ => {}
+                }
+                (l.a.x, l.a.w) = (x, width);
+                if l.index.is_some() {
+                    l.a = collapsed;
+                }
+                l.island = None;
             }
             l.section(tr("Apps"));
+            l.toggle(tr("Task view"), "Win + Tab", cfg.bar.task_view, |c| c.bar.task_view ^= true);
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
                 let size = cfg.bar.icon_size;
@@ -287,6 +435,25 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Home => {
+            l.section(tr("Pill"));
+            l.toggle(tr("Open on hover"), "550 ms", cfg.bar.pill_hover, |c| c.bar.pill_hover ^= true);
+            l.section(tr("Activity priority"));
+            for (n, item) in cfg.bar.priorities.iter().enumerate() {
+                let name = match item {
+                    Activity::Timer => tr("Timer"),
+                    Activity::Music => tr("Music"),
+                    Activity::Printing => tr("3D printers"),
+                    Activity::Downloads => tr("Downloads"),
+                };
+                if let Some(mut q) = l.row(name, "", 90.) {
+                    for (to, icon, label) in [(n + 1, g::DOWN, tr("Move down")), (n.wrapping_sub(1), g::UP, tr("Move up"))] {
+                        let b = q.cut_right(38.).center(32., 32.);
+                        if to < cfg.bar.priorities.len() {
+                            l.ui.icon_button(b, icon, label, Act::Set(Rc::new(move |c| c.bar.priorities.swap(n, to)))).detail = name.to_owned();
+                        }
+                    }
+                }
+            }
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
@@ -304,7 +471,23 @@ fn rows(l: &mut List, p: Page) {
                 "",
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
-            l.toggle(tr("Find files"), tr("Uses Everything when available, otherwise Windows Search"), cfg.search.files, |c| c.search.files ^= true);
+            let provider = if cfg.search.builtin_index { tr("Built-in file index") } else { tr("Windows search index") };
+            l.toggle(tr("Find files"), provider, cfg.search.files, |c| c.search.files ^= true);
+            if cfg.search.files {
+                l.toggle(tr("Built-in file index"), tr("Local file and folder names, encrypted on disk"), cfg.search.builtin_index, |c| c.search.builtin_index ^= true);
+                if cfg.search.builtin_index {
+                    let status = if st.index.scanning { tr("Indexing… {}") } else { tr("Indexed items: {}") };
+                    let note = if st.index.incomplete {
+                        tr("Some drives need a manual refresh")
+                    } else if st.index.save_failed {
+                        tr("Could not save the index")
+                    } else {
+                        ""
+                    };
+                    let value = st.index.estimate().map_or_else(|| st.index.count.to_string(), |p| format!("≈{}", smooth_core::i18n::percent(p)));
+                    l.button(&status.replace("{}", &value), note, tr("Refresh"), Act::RebuildIndex);
+                }
+            }
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
@@ -316,6 +499,11 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+            l.toggle(tr("Downloads"), "Steam · Epic Games · Heroic", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+            if cfg.alerts.downloads || l.index.is_some() {
+                l.field("qBittorrent", tr("Local Web UI port (0 disables)"), Field::TorrentPort, "8080");
+                l.switch(tr("Browser downloads"), "Chrome · Edge", cfg.alerts.browser_downloads, Act::BrowserDownloads(!cfg.alerts.browser_downloads));
+            }
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.section("T3 Code");
@@ -336,7 +524,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));
-            l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
+            l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
@@ -351,6 +539,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + 1…9", tr("Open or switch to an app on the bar")),
                 ("Win + Shift + 1…9", tr("New window of that app")),
                 ("Win + A", tr("Quick settings")),
+                ("Win + X", tr("System tools")),
                 ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
                 ("Win + V", tr("What you copied")),
@@ -428,6 +617,8 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
+        Page::Calendars => calendars(l),
+        Page::Printers => printers(l),
         Page::Feeds => {
             l.section(tr("Weather"));
             match &cfg.weather.town {
@@ -440,20 +631,7 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
-            l.section(tr("Calendars"));
-            for (i, u) in cfg.feeds.calendars.iter().enumerate() {
-                l.button(
-                    &short_url(u),
-                    tr("Refreshes every half hour"),
-                    tr("Remove"),
-                    Act::Set(Rc::new(move |c| {
-                        if i < c.feeds.calendars.len() {
-                            c.feeds.calendars.remove(i);
-                        }
-                    })),
-                );
-            }
-            l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+            l.button(tr("Calendars"), "ICS · CalDAV", tr("Open settings"), Act::Open(What::Settings(Page::Calendars)));
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
@@ -479,7 +657,18 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
-            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            l.toggle(tr("Look for new versions"), "GitHub · damian5602/smooth", cfg.general.updates, |c| c.general.updates ^= true);
+            if cfg.general.updates {
+                l.toggle(tr("Install updates automatically"), tr("Smooth will restart"), cfg.general.auto_update, |c| c.general.auto_update ^= true);
+            }
+            l.button(tr("See what is new"), "damian5602/smooth", tr("Open"), Act::Open(What::Update));
+            l.button(
+                tr("Original project"),
+                "Smooth 0.6.0 · fursonek/smooth · Smooth contributors",
+                "GitHub",
+                Act::Url("https://github.com/fursonek/smooth/tree/f8599a83c7216d11eca02cb884f4af203839281f".into()),
+            );
+            l.button("damian5602/smooth", "Plyline · PawnIO", "GitHub", Act::Url("https://github.com/damian5602/smooth#credits".into()));
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
@@ -489,14 +678,16 @@ fn rows(l: &mut List, p: Page) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
+const SWATCHES: [&str; 8] = ["#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+
 fn accent(l: &mut List) {
     let st = l.ui.st;
     let cur = st.cfg.look.accent.clone();
     let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+    let choices = ["", "windows"];
     let mut x = q.right();
-    for hex in choices.iter().rev() {
+    for hex in choices.iter().chain(&SWATCHES).rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 31.0;
         let letter = match *hex {
@@ -520,6 +711,276 @@ fn accent(l: &mut List) {
             _ => hex,
         };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+    }
+}
+
+fn calendar_error(error: CalendarError) -> &'static str {
+    match error {
+        CalendarError::Access => tr("Access denied"),
+        CalendarError::Missing => tr("Address not found"),
+        CalendarError::Network => tr("Connection failed"),
+        CalendarError::Invalid => tr("Invalid calendar"),
+    }
+}
+
+fn dav_label(a: &CalDav) -> String {
+    let path = a.url.split('?').next().unwrap_or_default().trim_end_matches('/');
+    let name = if a.name.is_empty() { path.rsplit('/').next().unwrap_or(path) } else { &a.name };
+    format!("{name} · {}", a.user)
+}
+
+fn printers(l: &mut List) {
+    let st = l.ui.st;
+    let m = &st.printers;
+    let all = &st.cfg.bar.printers;
+    let on = st.cfg.bar.order.contains(&Island::Printers);
+    l.switch(tr("Show on the bar"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|&i| i != Island::Printers) } else { c.bar.order.push(Island::Printers) })));
+    l.toggle(tr("Hide when no printer is connected"), "", st.cfg.bar.hide_offline_printers, |c| c.bar.hide_offline_printers ^= true);
+    l.section(m.editing.and_then(|i| all.get(i)).map_or(tr("Add a printer"), |p| p.name.as_str()));
+    use PrinterProtocol::*;
+    let protocol = m.protocol;
+    let widest = PrinterProtocol::ALL.iter().map(|p| l.ui.p.measure(p.label(), 13., 600)).fold(0., f32::max);
+    l.select(tr("Connection"), "", protocol.label(), widest + 18., Menu::PrinterProtocol);
+    l.field(tr("Printer name"), "", Field::PrinterName, "3D");
+    let hint = match protocol {
+        Moonraker => "http://printer.local:7125",
+        Octoprint => "http://octopi.local",
+        Bambu => "192.168.1.50",
+        Creality => "192.168.1.50:9999",
+        Repetier => "http://printer.local:3344",
+        _ => "http://printer.local",
+    };
+    l.field(tr("Printer address"), "", Field::PrinterUrl, hint);
+    match protocol {
+        Prusalink => l.field(tr("User name"), "Digest", Field::PrinterUser, "maker"),
+        Bambu => l.field(tr("Serial number"), "", Field::PrinterUser, "Bambu Lab"),
+        Repetier => l.field(tr("Printer ID"), "Slug", Field::PrinterUser, tr("Automatic")),
+        _ => {}
+    }
+    if protocol != Creality {
+        let kept = m
+            .editing
+            .and_then(|i| all.get(i))
+            .is_some_and(|p| !p.sealed.is_empty() && p.protocol == protocol && p.user == st.draft(Field::PrinterUser).trim() && p.url == st.draft(Field::PrinterUrl).trim());
+        let label = match protocol {
+            Bambu => tr("LAN access code"),
+            Duet => tr("Password"),
+            Prusalink if !st.draft(Field::PrinterUser).trim().is_empty() => tr("Password"),
+            _ => tr("API key"),
+        };
+        l.field(
+            label,
+            tr("Encrypted by Windows for this user"),
+            Field::PrinterKey,
+            if kept {
+                "••••••"
+            } else if protocol == Bambu {
+                ""
+            } else {
+                tr("Optional")
+            },
+        );
+    }
+    l.field(tr("Camera URL"), "JPEG · MJPEG", Field::PrinterCamera, if protocol == Prusalink { tr("Optional") } else { tr("Automatic") });
+    if m.invalid {
+        l.note(tr("Check the printer name, address and credentials."));
+    }
+    if let Some(mut q) = l.row("", "", 280.0) {
+        let b = q.cut_right(132.0);
+        l.ui.button(b.center(b.w, 32.0), Some(g::PRINTER), tr("Connect"), Kind::Primary, Act::Submit(Field::PrinterCamera));
+        if m.editing.is_some() {
+            l.ui.button(q.cut_right(112.0).center(106.0, 32.0), None, tr("Cancel"), Kind::Quiet, Act::EditPrinter(None));
+        }
+    }
+    if !all.is_empty() {
+        l.button(tr("3D printers"), tr("Every 30 s, every 5 s while open"), tr("Refresh"), Act::RefreshPrinters);
+    }
+    for (i, p) in all.iter().enumerate() {
+        let mut status = m.label(i).to_owned();
+        if let Some(v) = m.reports.get(&i).and_then(|r| r.progress) {
+            status.push_str(&format!(" · {}", super::bar::percent(v)));
+        }
+        let detail = format!("{} · {} · {}", status, p.protocol.label(), p.url);
+        if let Some(mut q) = l.row(&p.name, &detail, 94.0) {
+            l.ui.icon_button(q.cut_right(38.0).center(34.0, 34.0), g::DELETE, tr("Remove"), Act::RemovePrinter(i)).detail = p.name.clone();
+            l.ui.icon_button(q.cut_right(38.0).center(34.0, 34.0), g::EDIT, tr("Edit"), Act::EditPrinter(Some(i))).detail = p.name.clone();
+        }
+    }
+}
+
+fn calendars(l: &mut List) {
+    let st = l.ui.st;
+    if !matches!(st.discovery, Discovery::Idle) {
+        l.button(tr("Calendars on this account"), tr("Choose which calendars to add"), tr("Back"), Act::EndDiscovery);
+        match &st.discovery {
+            Discovery::Searching(_) => l.note(tr("Connecting…")),
+            Discovery::Finished(Err(error)) => {
+                l.section(calendar_error(*error));
+                l.note(tr("Check the CalDAV address, user name and app password."));
+            }
+            Discovery::Finished(Ok(found)) => {
+                if found.is_empty() {
+                    l.note(tr("No event calendars found at this address."));
+                }
+                let label = tr("Add");
+                let width = (l.ui.p.measure(label, 13.0, 600) + 32.0).max(80.0);
+                for a in found {
+                    let name = dav_label(a);
+                    let added = st.cfg.feeds.caldav.iter().any(|old| old.user == a.user && old.url.trim_end_matches('/') == a.url.trim_end_matches('/'));
+                    let host = short_url(&a.url);
+                    let sub = if added { tr("Already added") } else { &host };
+                    if let Some(mut q) = l.row(&name, sub, width + 32.0) {
+                        let add = q.cut_right(width);
+                        l.ui.p.circle(q.right() - 15.0, q.cy(), 6.0, super::agenda::marker(l.ui.c, a.color));
+                        if added {
+                            l.ui.p.icon(g::CHECK, add, 15.0, l.ui.c.good);
+                        } else {
+                            let account = a.clone();
+                            let action = Act::Set(Rc::new(move |c| c.feeds.add_caldav(account.clone())));
+                            l.ui.button(add.center(width, 32.0), None, label, Kind::Normal, action).detail = name;
+                        }
+                    }
+                }
+            }
+            Discovery::Idle => {}
+        }
+        return;
+    }
+    if !st.calendars.is_empty() {
+        l.note(tr("Hidden calendars still refresh. Only visible calendars appear in the agenda and on the bar."));
+        for (i, calendar) in st.calendars.iter().enumerate() {
+            calendar_card(l, i, calendar);
+        }
+    }
+    l.section("ICS");
+    l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+    l.section("CalDAV");
+    l.field(tr("CalDAV URL"), tr("HTTPS address of the account or calendar"), Field::CalDavUrl, "https://…");
+    l.field(tr("User name"), "", Field::CalDavUser, tr("User name"));
+    l.field(tr("App password"), tr("Encrypted by Windows for this user"), Field::CalDavPassword, tr("Password"));
+    l.button(tr("Calendars on this account"), tr("Choose which calendars to add"), tr("Find calendars"), Act::Discover(None));
+    l.button(tr("Direct calendar URL"), tr("Add a single read-only calendar"), tr("Connect"), Act::Submit(Field::CalDavPassword));
+}
+
+fn calendar_card(l: &mut List, i: usize, calendar: &Calendar) {
+    let r = l.a.cut_top(180.0).inset(0.0, 4.0);
+    if l.dry {
+        return;
+    }
+    let ui = &mut l.ui;
+    let st = ui.st;
+    let c = ui.c;
+    let data = &calendar.data;
+    let pref = st.cfg.feeds.settings(&calendar.key);
+    let name = match &calendar.source {
+        CalendarSource::Ics(url) => {
+            let name = if data.name.is_empty() { format!("{} · {}", i + 1, short_url(url)) } else { data.name.clone() };
+            format!("{name} · ICS")
+        }
+        CalendarSource::Dav(a) => format!("{} · CalDAV", dav_label(a)),
+    };
+    ui.p.fill(r, ROW_RADIUS, c.card);
+    let mut area = r.inset(ROW_PAD, 6.0);
+    let mut top = area.cut_top(38.0);
+    let toggle = top.cut_right(118.0);
+    ui.p.circle(top.x + 5.0, top.cy(), 5.0, super::agenda::marker(c, pref.color.or(calendar.color())));
+    top.cut_left(18.0);
+    ui.text(&name, top, 14.0, 600, c.text);
+    ui.text(tr("Show"), toggle, 13.0, 400, c.dim);
+    let key = calendar.key.clone();
+    let toggle_index = ui.out.spots.len();
+    ui.toggle(
+        toggle,
+        0.0,
+        12.0,
+        pref.visible,
+        &format!("{} · {name}", tr("Show")),
+        Act::Set(Rc::new(move |c| {
+            c.feeds.calendar_settings.entry(key.clone()).or_default().visible ^= true;
+        })),
+    );
+    let mut row = area.cut_top(38.0);
+    let mut button = |label: &str, action: Act| {
+        let w = ui.p.measure(label, 12.5, 600) + 24.0;
+        ui.button(row.cut_right(w).center(w, 30.0), None, label, Kind::Normal, action).detail = name.clone();
+        row.cut_right(7.0);
+    };
+    let key = calendar.key.clone();
+    button(
+        tr("Remove"),
+        Act::Set(Rc::new(move |c| {
+            c.feeds.calendar_settings.remove(&key);
+            if i < c.feeds.calendars.len() {
+                c.feeds.calendars.remove(i);
+            } else if i - c.feeds.calendars.len() < c.feeds.caldav.len() {
+                c.feeds.caldav.remove(i - c.feeds.calendars.len());
+            }
+        })),
+    );
+    if matches!(calendar.source, CalendarSource::Dav(_)) {
+        button(tr("Account calendars"), Act::Discover(Some(i - st.cfg.feeds.calendars.len())));
+    }
+    if calendar.pending.is_none() {
+        button(tr("Refresh"), Act::RefreshCalendar(i));
+    }
+    let (mut status, dot) = if calendar.pending.is_some() || calendar.checked.is_none() {
+        (tr("Connecting…").to_string(), c.accent)
+    } else if let Some(error) = data.error {
+        (calendar_error(error).to_string(), if data.synced.is_some() { c.warn } else { c.bad })
+    } else {
+        (tr("Connected").to_string(), c.good)
+    };
+    if let Some(time) = data.synced {
+        let day = smooth_core::date::Date::of(time);
+        let date = if day == st.today() { String::new() } else { format!("{} ", day.key()) };
+        let clock = st.clock(minutes(time));
+        let last = if data.error.is_some() { tr("Cached {}") } else { tr("Last sync {}") };
+        status = format!("{status} · {}", last.replace("{}", &format!("{date}{clock}")));
+    }
+    ui.p.circle(row.x + 4.0, row.cy(), 3.5, dot);
+    row.cut_left(15.0);
+    ui.text(&status, row, 12.5, 400, c.dim);
+    ui.out.spots[toggle_index].detail = status;
+    let mut line = area.cut_top(44.0);
+    let width = (line.w * 0.61).min(350.0);
+    let options = line.cut_right(width).center(width, 34.0);
+    let label = tr("Refresh interval (min)");
+    ui.text(label, line, 13.0, 400, c.dim);
+    let items: Vec<_> = CALENDAR_INTERVALS
+        .iter()
+        .map(|&minutes| {
+            let key = calendar.key.clone();
+            (minutes.to_string(), pref.minutes == minutes, Act::Set(Rc::new(move |c| c.feeds.calendar_settings.entry(key.clone()).or_default().minutes = minutes)))
+        })
+        .collect();
+    let start = ui.out.spots.len();
+    ui.segments(options, &items);
+    for spot in &mut ui.out.spots[start..] {
+        spot.detail = format!("{label} · {name}");
+    }
+
+    let label = tr("Calendar colour");
+    let mut line = area.cut_top(40.0);
+    let mut colors = line.cut_right(width);
+    ui.text(label, line, 13.0, 400, c.dim);
+    let auto = colors.cut_left(116.0).center(112.0, 30.0);
+    let key = calendar.key.clone();
+    let action = Act::Set(Rc::new(move |c| c.feeds.calendar_settings.entry(key.clone()).or_default().color = None));
+    let s = ui.button(auto, None, tr("Automatic"), if pref.color.is_none() { Kind::Normal } else { Kind::Quiet }, action);
+    s.role = Role::Radio(pref.color.is_none());
+    s.detail = format!("{label} · {name}");
+    for (hex, r) in SWATCHES.iter().zip(colors.columns(SWATCHES.len(), 0.0)) {
+        let color = smooth_core::ics::color(hex);
+        let on = color == pref.color;
+        ui.p.circle(r.cx(), r.cy(), 9.5, super::agenda::marker(c, color));
+        if on {
+            ui.p.ring(r.cx(), r.cy(), 12.5, 1.8, 1.0, c.text, c.text);
+        }
+        let key = calendar.key.clone();
+        let action = Act::Set(Rc::new(move |c| c.feeds.calendar_settings.entry(key.clone()).or_default().color = color));
+        let s = ui.spot(r.center(r.w, 30.0), hex, 12.0, action);
+        s.role = Role::Radio(on);
+        s.detail = format!("{label} · {name}");
     }
 }
 

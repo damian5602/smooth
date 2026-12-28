@@ -1,0 +1,9 @@
+[package]
+name = "i18n"
+version = "0.1.4"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+rust-version = "1.90"
+publish = false
+
+[dependencies]

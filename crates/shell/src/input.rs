@@ -13,7 +13,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -54,7 +54,7 @@ const NOTCH: f32 = 92.0;
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
-        self.screens.iter().position(|s| s.input == win)
+        self.screens.iter().position(|s| s.input == win || s.settings_hwnd() == Some(win))
     }
 
     pub fn input(&mut self, e: Ev) {
@@ -223,10 +223,22 @@ impl App {
 
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
-        let win = self.screens[n].input;
-        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
+        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu);
+        let win = self.screens[n].input_for(hit.map_or(Slot::Pop, |h| h.0));
+        let hit = hit.map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
-        let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
+        let cursor = hit.and_then(|(_, slot, _)| {
+            let surface = self.screens[n].surface(slot)?;
+            let plot = surface.page.out.history?;
+            let (x, y) = at?;
+            let (x, y) = surface.local(x, y)?;
+            history_index(plot, x, y)
+        });
+        if self.st.history_cursor != cursor {
+            self.st.history_cursor = cursor;
+            self.dirty |= topic::HISTORY_CURSOR;
+        }
+        let over_apps = matches!(hit, Some((_, slot @ Slot::Bar(Island::Apps), _)) if self.is_island(n, slot));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
@@ -294,6 +306,12 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
+        } else if self.st.cfg.bar.pill_hover
+            && self.shown.panel.is_none()
+            && matches!(hit, Some((_, Slot::Bar(Island::Pill), _)))
+            && matches!(spot, Some((Act::Toggle(What::Home | What::Widget(Island::Printers)), _)))
+        {
+            self.after(Tick::Tip, rest.max(550));
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
@@ -322,6 +340,12 @@ impl App {
                     self.open_soft(What::Windows(id.clone()), mon, r);
                 }
                 return;
+            }
+        }
+        if self.st.cfg.bar.pill_hover && slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() {
+            if let Act::Toggle(ref what @ (What::Home | What::Widget(Island::Printers))) = s.act {
+                self.pill_target();
+                return self.open_soft(what.clone(), mon, r);
             }
         }
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
@@ -373,7 +397,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -549,7 +573,8 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
-            Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Tint => self.set(|c| c.look.tint = 0.95 - 0.65 * v),
+            Slide::Blur => self.set(|c| c.look.blur = (v * 100.).round() as u8),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -609,6 +634,17 @@ impl App {
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
+            if slot == Slot::Bar(Island::Pill) && self.st.activities().count() > 1 {
+                self.turned += delta;
+                let steps = self.turned / 120;
+                if steps != 0 {
+                    self.turned %= 120;
+                    self.st.cycle_pill(steps);
+                    self.dirty |= topic::PILL;
+                    self.hide_tip();
+                }
+                return;
+            }
             // Fine wheels send many small steps.
             self.turned += delta;
             let steps = self.turned / 60;
@@ -661,8 +697,8 @@ impl App {
                 }
             }
         }
-        if let Some((n, _)) = self.front() {
-            win::cancel_ime(self.screens[n].input);
+        if let Some((n, slot)) = self.front() {
+            win::cancel_ime(self.screens[n].input_for(slot));
         }
     }
     pub fn set_field(&mut self, f: Option<Field>) {
@@ -684,7 +720,7 @@ impl App {
         let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
-        let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
+        let shown = if f.secret() { "•".repeat(t.len()) } else { t.text.clone() };
         t.place(sh.char_at(&shown, size, 400, x - left), select);
         self.dirty |= topic::EDIT;
     }
@@ -704,7 +740,7 @@ impl App {
             VK_C | VK_X | VK_INSERT if ctrl => {
                 let s = t.selected();
                 // A password is never copied out.
-                if !s.is_empty() && f != Field::WifiPassword {
+                if !s.is_empty() && !f.secret() {
                     clipboard::write(host, &clipboard::Clip::Text(s));
                     if k == VK_X {
                         t.insert("");
@@ -776,6 +812,7 @@ impl App {
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
+            Field::PrinterUser | Field::PrinterUrl => self.dirty |= topic::VIEW,
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
@@ -792,7 +829,7 @@ impl App {
             return;
         }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
-        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+        if self.shown.panel.is_none() && self.shown.menu.is_none() && self.shown.settings.is_none() {
             return;
         }
         let menu = self.shown.menu.is_some();
@@ -800,17 +837,27 @@ impl App {
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
+                if let Some(back) = self.panel().and_then(What::agenda_back) {
+                    return self.open(back, None, None);
+                }
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::SettingsSearch) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
                     }
-                    Some(Field::WifiPassword) => {
+                    Some(f) if f.secret() => {
                         self.set_field(None);
-                        self.forget_password();
+                        if f == Field::PrinterKey {
+                            self.st.drafts.remove(&f);
+                        } else if f == Field::CalDavPassword {
+                            self.forget_calendar_password();
+                        } else {
+                            self.forget_password();
+                        }
                         self.dirty |= topic::VIEW;
                     }
+                    _ if self.shown.panel.is_none() => self.close_settings(),
                     _ => self.close(true),
                 }
                 return;
@@ -873,8 +920,11 @@ impl App {
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
-        let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
+        let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref()).or(self.shown.settings.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
+        if matches!(p.what, What::Settings(_) | What::Update) {
+            return Some((n, Slot::Settings));
+        }
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
     }
@@ -934,7 +984,7 @@ impl App {
         if self.st.field.is_some() && self.st.field != self.home_field() {
             self.set_field(None);
         }
-        self.show_focus(Some((self.screens[n].input, slot, p)));
+        self.show_focus(Some((self.screens[n].input_for(slot), slot, p)));
     }
     pub fn show_focus(&mut self, f: Option<(isize, Slot, Place)>) {
         if f.is_none() && self.focus.is_none() {
@@ -975,7 +1025,7 @@ impl App {
     /// After repainting: places have new numbers or are gone, and pages may be new.
     pub fn check_focus(&mut self) {
         // A list changed under its chrome: a place kept by number would be another control.
-        let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.input, slot))).collect();
+        let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.input_for(slot), slot))).collect();
         if let Some((w, slot, p)) = self.focus.filter(|f| swapped.contains(&(f.0, f.1))) {
             // The tab that was pressed is still there, and the keyboard goes on from it.
             let name = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|s| s.0.label.as_str());
@@ -1013,9 +1063,13 @@ impl App {
         if self.st.field.is_some() {
             if let Some((n, slot)) = self.front() {
                 let s = &self.screens[n];
-                if let Some(r) = s.surface(slot).and_then(|f| Some(f.page.caret()?.offset(f.rect.x, f.rect.y))) {
-                    let r = crate::surface::px(r, s.scale);
-                    win::caret(s.input, r.x as i32 - s.input_bounds.0, r.y as i32 - s.input_bounds.1, r.h as i32);
+                if let Some((f, caret)) = s.surface(slot).and_then(|f| Some((f, f.page.caret()?))) {
+                    let r = if slot == Slot::Settings {
+                        crate::surface::px(caret, s.scale)
+                    } else {
+                        crate::surface::px(caret.offset(f.rect.x, f.rect.y), s.scale).offset(-s.input_bounds.0 as f32, -s.input_bounds.1 as f32)
+                    };
+                    win::caret(s.input_for(slot), r.x as i32, r.y as i32, r.h as i32);
                 }
             }
         }
@@ -1042,6 +1096,19 @@ impl App {
         };
         match k {
             Key::Win => toggle(self, What::Start, true),
+            Key::SystemMenu => {
+                let monitor = self.here();
+                let menu = What::Menu(Menu::System);
+                if self.shown.menu.as_ref().is_some_and(|p| p.what == menu && p.monitor == monitor) {
+                    self.close_menu();
+                    return;
+                }
+                self.close(false);
+                if let Some(bar) = self.screen(monitor).and_then(|s| s.surface(Slot::Bar(Island::Apps))) {
+                    let x = bar.page.out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Start))).map_or(0.0, |s| s.r.cx());
+                    self.open_menu(menu, monitor, bar.rect.x + x, bar.rect.cy());
+                }
+            }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
@@ -1108,12 +1175,7 @@ impl App {
             VK_I => "ms-settings:",
             VK_P => "DisplaySwitch.exe",
             VK_E => "explorer.exe",
-            VK_R => {
-                self.close(false);
-                return util::thread("run", || {
-                    taskbar::run_dialog();
-                });
-            }
+            VK_R => return self.run_dialog(),
             VK_D | VK_M => return self.show_desktop(),
             _ => return,
         };
@@ -1311,6 +1373,10 @@ fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> A
     }
 }
 
+fn history_index(plot: Rect, x: f32, y: f32) -> Option<usize> {
+    plot.contains(x, y).then(|| ((plot.right() - x) / plot.w * (HISTORY - 1) as f32).round() as usize)
+}
+
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     match *origin {
         Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
@@ -1325,6 +1391,14 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_cursor_tracks_the_nearest_sample_from_the_right() {
+        let r = rect(10.0, 5.0, 295.0, 60.0);
+        assert_eq!(history_index(r, 10.0, 20.0), Some(59));
+        assert_eq!(history_index(r, 304.0, 20.0), Some(0));
+        assert_eq!(history_index(r, 202.0, 20.0), Some(21));
+        assert_eq!(history_index(r, 200.0, 70.0), None);
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {

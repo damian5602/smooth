@@ -1,0 +1,15 @@
+// DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+201 DIALOGEX 0, 0, 314, 179
+STYLE 0x80C808C0
+CAPTION "Smooth"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT           "Smooth", 10, 14, 11, 286, 13
+    AUTOCHECKBOX    "", 11, 14, 31, 286, 13
+    LTEXT           "", 12, 26, 46, 274, 12
+    AUTOCHECKBOX    "", 13, 14, 68, 286, 13
+    AUTOCHECKBOX    "", 14, 14, 87, 286, 13
+    LTEXT           "", 15, 14, 108, 286, 30
+    DEFPUSHBUTTON   "", 1, 143, 148, 76, 20
+    PUSHBUTTON      "", 2, 224, 148, 76, 20
+END

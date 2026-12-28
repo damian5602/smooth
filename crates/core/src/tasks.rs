@@ -64,6 +64,20 @@ pub fn same_steam_game(id: &str, name: &str, game_id: &str, game_name: &str) -> 
     }
 }
 
+/// RustCord keeps running from a renamed file while its installer replaces the executable.
+pub fn rustcord_update(path: &str) -> bool {
+    let name = path.rsplit('\\').next().unwrap_or(path);
+    name.eq_ignore_ascii_case("rustcord.old") || name.eq_ignore_ascii_case("rustcord.old2")
+}
+
+pub fn rustcord_target(path: &str) -> Option<String> {
+    if !rustcord_update(path) {
+        return None;
+    }
+    let (dir, _) = path.rsplit_once('\\')?;
+    Some(format!(r"{dir}\rustcord.exe"))
+}
+
 /// Finds the installed app a window belongs to. `apps` are `(id, program behind the shortcut)`.
 pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize> {
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
@@ -83,6 +97,9 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
     }
     if let Some(i) = apps.iter().position(|a| same(a.1, exe)) {
         return Some(i);
+    }
+    if let Some(target) = rustcord_target(exe) {
+        return apps.iter().position(|a| same(a.1, &target) || same(a.0, &target));
     }
     // Launchers that update themselves: `…\Name\Update.exe` or `…\Name\Name.exe` starts `…\Name\app-1.2\Name.exe`.
     let split = |p: &str| p.rfind('\\').map(|i| (p[..=i].to_lowercase(), p[i + 1..].to_lowercase()));
@@ -165,6 +182,17 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rustcord_update_keeps_windows_and_pins_together() {
+        let exe = r"C:\Apps\RustCord\rustcord.exe";
+        let old = r"C:\Apps\RustCord\RustCord.old";
+        let older = r"C:\Apps\RustCord\rustcord.old2";
+        let apps = [(exe, "")];
+        assert_eq!(match_app("", old, &apps), Some(0));
+        assert_eq!(mend(&s(&[old, exe, older]), &[], &apps), s(&[exe]));
+        assert_eq!(match_app("", r"D:\Other\RustCord.old", &apps), None);
+        assert_eq!(rustcord_target(r"C:\Apps\Other.old"), None);
+    }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }

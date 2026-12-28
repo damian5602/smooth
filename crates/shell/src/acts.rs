@@ -26,6 +26,61 @@ pub struct At {
 }
 
 impl App {
+    pub fn network_reader(&mut self, enabled: bool, setup: bool) {
+        use crate::install::reader::{self, Kind};
+        if self.st.rate_busy {
+            return;
+        }
+        let live = enabled && self.st.rate_mode && self.panel() == Some(&What::Widget(smooth_core::config::Island::Network));
+        crate::win::network(live);
+        self.st.rate_busy = true;
+        self.st.rates = Some(vec![]);
+        self.dirty |= topic::STATS | topic::VIEW;
+        let link = self.link.clone();
+        util::thread("network-reader", move || {
+            let (configured, ok) = if enabled {
+                let task = reader::task(Kind::Network, setup);
+                let ok = task.as_ref().is_ok_and(|t| !live || reader::start(t, crate::win::network_connected_or_closed).is_ok());
+                (task.is_ok(), ok)
+            } else {
+                let removed = reader::disable(Kind::Network).is_ok();
+                (!removed, removed)
+            };
+            link.send(jobs::Msg::NetworkReader { enabled, configured, ok });
+        });
+    }
+
+    pub fn set_pawnio(&mut self, on: bool, setup: bool) {
+        use crate::win::{SENSOR, SENSOR_READY};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        if self.st.pawnio_busy || on && (SENSOR.get() != 0 || !smooth_platform::pawnio::supported() || !smooth_platform::pawnio::installed()) {
+            return;
+        }
+        static NEXT: AtomicUsize = AtomicUsize::new(1);
+        let session = NEXT.fetch_add(1, Ordering::Relaxed);
+        if on {
+            SENSOR.set(session);
+        }
+        self.st.pawnio_busy = true;
+        let link = self.link.clone();
+        util::thread("cpu-sensor", move || {
+            use crate::install::reader;
+            if on {
+                let task = reader::task(reader::Kind::PawnIo, setup);
+                let connected = task.as_ref().is_ok_and(|t| reader::start(t, || SENSOR_READY.load(Ordering::Relaxed) == session).is_ok());
+                link.send(jobs::Msg::PawnIoStarted { configured: task.is_ok(), connected });
+            } else {
+                link.send(jobs::Msg::PawnIoStopped(reader::disable(reader::Kind::PawnIo).is_ok()));
+            }
+        });
+    }
+
+    pub fn run_dialog(&mut self) {
+        self.close(false);
+        util::thread("run", || {
+            taskbar::run_dialog();
+        });
+    }
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
@@ -39,6 +94,20 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::BrowserDownloads(enable) => match smooth_platform::downloads::browser::configure(enable) {
+                Ok(dir) => {
+                    self.set(|c| c.alerts.browser_downloads = enable);
+                    if enable {
+                        util::open(&dir.to_string_lossy());
+                    }
+                }
+                Err(e) => self.say(tr("That did not work"), &e.to_string()),
+            },
+            Act::FindSetting(page, island, y) => {
+                self.st.island_options = island;
+                self.st.setting_scroll.set(Some(y));
+                self.open(What::Settings(page), Some(at.monitor), None);
+            }
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -53,14 +122,27 @@ impl App {
                 self.open(w, Some(at.monitor), from)
             }
             Act::Toggle(w) => {
+                if at.slot == Slot::Bar(smooth_core::config::Island::Pill) && self.panel().is_none() {
+                    self.pill_target();
+                }
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
+                    if w == What::Widget(smooth_core::config::Island::Printers) {
+                        let i = self.st.printers.on_bar();
+                        self.st.printers.select(i);
+                    }
                     let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if at.slot == Slot::Settings => self.close_settings(),
             Act::Close => self.close(true),
+            Act::MinimizeSettings => {
+                if let Some(h) = self.screen(at.monitor).and_then(|s| s.settings_hwnd()) {
+                    wins::minimize(h);
+                }
+            }
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -129,6 +211,28 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::RunDialog => self.run_dialog(),
+            Act::TaskView => {
+                self.close(false);
+                let link = self.link.clone();
+                util::thread("task-view", move || {
+                    if taskbar::task_view().is_err() {
+                        link.send(jobs::Msg::TaskViewUnavailable);
+                    }
+                });
+            }
+            Act::Terminal(admin) => {
+                self.expect();
+                self.close(false);
+                util::thread("terminal", move || {
+                    let alias = std::env::var_os("LOCALAPPDATA").map(|dir| std::path::PathBuf::from(dir).join(r"Microsoft\WindowsApps\wt.exe"));
+                    if let Some(wt) = alias.filter(|p| p.exists()) {
+                        util::run(&wt.to_string_lossy(), "", admin);
+                    } else if let Ok(root) = std::env::var("SystemRoot") {
+                        util::run(&format!(r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe"), "", admin);
+                    }
+                });
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
@@ -241,7 +345,11 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
-                self.st.month ^= true;
+                if self.panel() == Some(&What::Calendar) {
+                    self.st.calendar_month ^= true;
+                } else {
+                    self.st.month ^= true;
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {
@@ -251,6 +359,29 @@ impl App {
                 self.events_changed();
             }
             Act::Field(f) => self.set_field(Some(f)),
+            Act::RebuildIndex => self.rebuild_index(true),
+            Act::RefreshCalendar(i) => {
+                if let Some(c) = self.st.calendars.get_mut(i) {
+                    c.checked = None;
+                    self.later(Tick::Calendars, 0);
+                }
+            }
+            Act::Discover(index) => {
+                let account = match index {
+                    Some(i) => self.st.cfg.feeds.caldav.get(i).cloned(),
+                    None => self.caldav_account(),
+                };
+                if let Some(a) = account {
+                    self.st.calendar_request += 1;
+                    self.st.discovery = Discovery::Searching(self.st.calendar_request);
+                    jobs::discover(&self.link, self.st.calendar_request, a);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::EndDiscovery => {
+                self.st.discovery = Discovery::Idle;
+                self.dirty |= topic::VIEW;
+            }
             Act::Submit(f) => self.submit(f),
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
@@ -321,12 +452,10 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Act::Mode(m) => {
-                self.st.mode = Some(m);
                 let _ = self.to.power.send(power::Pick::Mode(m));
                 self.dirty |= topic::POWER;
             }
             Act::Plan(id) => {
-                self.st.plans.iter_mut().for_each(|p| p.active = p.id == id);
                 let _ = self.to.power.send(power::Pick::Plan(id));
                 self.dirty |= topic::POWER;
             }
@@ -376,6 +505,79 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
+            Act::IslandOptions(i) => {
+                self.st.island_options = (self.st.island_options != Some(i)).then_some(i);
+                self.dirty |= topic::VIEW;
+            }
+            Act::PrinterProtocol(protocol) => {
+                if self.st.printers.protocol != protocol {
+                    self.set_field(None);
+                    self.st.drafts.remove(&Field::PrinterKey);
+                    self.st.drafts.remove(&Field::PrinterUser);
+                    self.st.printers.protocol = protocol;
+                    self.st.printers.invalid = false;
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::EditPrinter(i) => self.edit_printer(i),
+            Act::OpenPrinter(i) => {
+                if self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Printer { index, .. } if index == i)) {
+                    self.dismiss(0);
+                    let widget = What::Widget(smooth_core::config::Island::Printers);
+                    self.st.printers.select(i);
+                    // Opening the widget already schedules a poll.
+                    if self.panel() == Some(&widget) {
+                        self.later(Tick::Printers, 0);
+                    }
+                    self.open(widget, Some(at.monitor), None);
+                }
+            }
+            Act::SelectPrinter(i) => {
+                self.st.printers.select(i);
+                self.later(Tick::Printers, 0);
+                self.dirty |= topic::PRINTERS;
+            }
+            Act::NetworkRates(live) => {
+                if self.st.rate_mode != live {
+                    self.st.rate_mode = live;
+                    if live && self.st.cfg.bar.network_reader {
+                        self.network_reader(true, false);
+                    }
+                    self.later(Tick::Stats, 0);
+                    self.dirty |= topic::STATS;
+                }
+            }
+            Act::NetworkReader(on) => self.network_reader(on, true),
+            Act::PawnIo(on) => {
+                use smooth_platform::pawnio;
+                use windows::core::{w, HSTRING};
+                use windows::Win32::UI::WindowsAndMessaging::*;
+                if on && !pawnio::installed() {
+                    let ask = HSTRING::from(tr("Download and run the official PawnIO driver installer?"));
+                    if unsafe { MessageBoxW(None, &ask, w!("Smooth · PawnIO"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND) } == IDYES {
+                        let link = self.link.clone();
+                        util::thread("pawnio-setup", move || link.send(jobs::Msg::PawnIoDriver(pawnio::install())));
+                    }
+                } else {
+                    self.set_pawnio(on, true);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::ConfirmHome(on) => {
+                self.st.printers.confirm = on;
+                self.st.printers.feedback = None;
+                self.dirty |= topic::PRINTERS;
+            }
+            Act::HomePrinter(i) => self.home_printer(i),
+            Act::RefreshPrinters => self.later(Tick::Printers, 0),
+            Act::RemovePrinter(i) => {
+                self.edit_printer(None);
+                self.set(|c| {
+                    if i < c.bar.printers.len() {
+                        c.bar.printers.remove(i);
+                    }
+                });
+            }
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -399,12 +601,10 @@ impl App {
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
             Act::LookForUpdate => self.look_for_update(),
-            Act::Update => {
-                if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
-                    self.st.update.stage = Stage::Fetching(0.0);
-                    self.dirty |= topic::UPDATE;
-                    crate::update::fetch(&self.link, r, self.run.trial);
-                }
+            Act::Update => self.begin_update(),
+            Act::DeferUpdate => {
+                self.cancel(Tick::AutoUpdate);
+                self.close_settings();
             }
             Act::ColorPicker => {
                 self.close(false);
@@ -490,6 +690,7 @@ impl App {
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
             self.st.toast = None;
+            self.next_notice();
         }
         self.dirty |= topic::NOTES;
     }
@@ -524,6 +725,18 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    fn caldav_account(&mut self) -> Option<smooth_core::config::CalDav> {
+        let url = self.st.draft(Field::CalDavUrl).trim();
+        let user = self.st.draft(Field::CalDavUser).trim();
+        let Ok(account) = smooth_platform::web::caldav::account(url, user, self.st.draft(Field::CalDavPassword)) else {
+            self.say(tr("Check the HTTPS calendar URL, user name and password"), "");
+            return None;
+        };
+        self.set_field(None);
+        self.st.drafts.remove(&Field::CalDavPassword);
+        Some(account)
+    }
+
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -532,7 +745,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::SettingsSearch => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -590,6 +803,27 @@ impl App {
                     });
                 }
             }
+            Field::PrinterName => self.set_field(Some(Field::PrinterUrl)),
+            Field::PrinterUrl => {
+                use smooth_core::config::PrinterProtocol::*;
+                self.set_field(Some(match self.st.printers.protocol {
+                    Prusalink | Bambu | Repetier => Field::PrinterUser,
+                    Creality => Field::PrinterCamera,
+                    _ => Field::PrinterKey,
+                }));
+            }
+            Field::PrinterUser => self.set_field(Some(Field::PrinterKey)),
+            Field::PrinterKey => self.set_field(Some(Field::PrinterCamera)),
+            Field::PrinterCamera => self.save_printer(),
+            Field::CalDavUrl => self.set_field(Some(Field::CalDavUser)),
+            Field::CalDavUser => self.set_field(Some(Field::CalDavPassword)),
+            Field::CalDavPassword => {
+                if let Some(account) = self.caldav_account() {
+                    self.st.drafts.remove(&Field::CalDavUrl);
+                    self.st.drafts.remove(&Field::CalDavUser);
+                    self.set(|c| c.feeds.add_caldav(account));
+                }
+            }
             Field::Limits => {
                 // Explorer copies paths in quotes.
                 let from = text.trim().trim_matches('"').to_string();
@@ -607,7 +841,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::TorrentPort => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -617,6 +851,11 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::TorrentPort => {
+                if let Ok(port) = t.parse::<u16>() {
+                    self.set(|c| c.alerts.torrent_port = port);
+                }
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

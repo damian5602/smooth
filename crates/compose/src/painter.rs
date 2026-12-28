@@ -13,6 +13,8 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::{Matrix3x2, Vector2};
 
+/// App-drawn icon outside the Segoe glyph range.
+pub const PRINTER_3D: char = '\u{F0000}';
 const ICONS: &str = "Segoe Fluent Icons";
 const ICONS_FALLBACK: &str = "Segoe MDL2 Assets";
 
@@ -380,6 +382,17 @@ impl<'a> Painter<'a> {
     /// A glyph from the system icon font, centred in `a`.
     pub fn icon(&self, glyph: char, a: Rect, size: f32, col: Color) {
         if !self.sees(a) {
+            return;
+        }
+        if glyph == PRINTER_3D {
+            let unit = size / 20.0;
+            let block = |x: f32, y: f32, w: f32, h: f32| rect(a.cx() + (x - 10.) * unit, a.cy() + (y - 10.) * unit, w * unit, h * unit);
+            self.stroke(block(2., 2., 16., 16.), 2. * unit, 1.6 * unit, col);
+            self.fill(block(2., 5., 16., 1.5), 0., col);
+            self.fill(block(7., 4., 6., 5.), unit, col);
+            self.fill(block(9., 9., 2., 2.), 0.5 * unit, col);
+            self.fill(block(7., 12., 6., 1.5), 0.5 * unit, col);
+            self.fill(block(4.5, 14., 11., 1.5), 0.5 * unit, col);
             return;
         }
         let Some(b) = self.brush(col) else { return };

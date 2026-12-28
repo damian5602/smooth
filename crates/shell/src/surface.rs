@@ -241,6 +241,7 @@ pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
+    navigation: Option<(ContainerVisual, Layer, Frame)>,
     size: Rect,
     body: Option<Body>,
     hover: Option<Frame>,
@@ -270,6 +271,7 @@ impl Page {
             root,
             above,
             chrome,
+            navigation: None,
             size: Rect::default(),
             body: None,
             hover: None,
@@ -317,9 +319,41 @@ impl Page {
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
-            views::draw(&mut ui, w);
+            views::draw_content(&mut ui, w);
             out = ui.out;
         })?;
+        if views::navigation(cx.st, w) {
+            // Pin the controls to the bar edge independently of the changing page.
+            let h = views::bar::NAV;
+            let y = if cx.st.cfg.bar.edge == Edge::Top { 0. } else { at.h - h };
+            if self.navigation.is_none() {
+                let root = cx.gfx.compositor.CreateContainerVisual()?;
+                let layer = cx.gfx.layer()?;
+                let ring = Frame::new(cx.gfx, (p.w, h * k), (2. * k).round(), cx.st.pal.accent)?;
+                root.Children()?.InsertAtTop(&layer.visual)?;
+                root.Children()?.InsertAtTop(&ring.visual)?;
+                glass.pin(&root, p.w, h * k)?;
+                glass.above.Children()?.InsertAtTop(&root)?;
+                self.navigation = Some((root, layer, ring));
+            }
+            if let Some((_, layer, ring)) = &self.navigation {
+                let mut selected = None;
+                layer.paint(at.w, h, k, |p| {
+                    let mut ui = Ui::new(p, cx.st, cx.ctx);
+                    views::bar::navigation(&mut ui, w, 0.);
+                    selected = ui.out.ring;
+                    for mut spot in ui.out.spots {
+                        spot.r.y += y;
+                        out.spots.push(spot);
+                    }
+                })?;
+                if let Some((r, radius)) = selected {
+                    ring.go(px(r, k), radius * k, cx.motion.follow(), Duration::ZERO)?;
+                }
+            }
+        } else if let Some((root, _, _)) = self.navigation.take() {
+            glass.above.Children()?.Remove(&root)?;
+        }
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
@@ -343,7 +377,15 @@ impl Page {
                     b.mark(k, None)?;
                     self.body = Some(b);
                 }
-                self.body.as_mut().unwrap().paint(cx, w, true)?;
+                let b = self.body.as_mut().unwrap();
+                if matches!(w, What::Settings(_)) {
+                    if let Some(y) = cx.st.setting_scroll.take() {
+                        b.scroll = y.clamp(0., b.limit());
+                        glide(&b.scroller, 0., -(b.scroll * k).round(), None)?;
+                        b.mark(k, None)?;
+                    }
+                }
+                b.paint(cx, w, true)?;
             }
             None => {
                 if let Some(b) = self.body.take() {
@@ -758,10 +800,16 @@ impl Page {
     }
 
     fn leave(&self, time: Duration) -> Result<()> {
+        if let Some((root, _, _)) = &self.navigation {
+            fade(root, None, 0., time, Duration::ZERO)?;
+        }
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         fade(&self.above, None, 0.0, time, Duration::ZERO)
     }
     fn remove(&self, glass: &Glass) {
+        if let Some((root, _, _)) = &self.navigation {
+            let _ = glass.above.Children().and_then(|c| c.Remove(root));
+        }
         let _ = glass.content.Children().and_then(|c| c.Remove(&self.root));
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
     }
@@ -804,7 +852,12 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        // Settings receive input in monitor coordinates but paint in their own client area.
+        let mut bounds = px(r, cx.scale);
+        if matches!(self.what, What::Settings(_) | What::Update) {
+            (bounds.x, bounds.y) = (0.0, 0.0);
+        }
+        Shape { rect: bounds, radius: views::radius(&self.what, r.h) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -825,6 +878,9 @@ impl Surface {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
             let mut next = Page::new(cx, &self.glass)?;
+            if views::navigation(cx.st, what) && self.page.size.w == px(r, cx.scale).w {
+                next.navigation = self.page.navigation.take();
+            }
             // The selection frame crosses over from the old page.
             if let Some(at) = ring {
                 let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;

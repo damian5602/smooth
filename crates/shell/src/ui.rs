@@ -33,6 +33,7 @@ pub mod g {
     pub const DELETE: char = '\u{E74D}';
     pub const PIN: char = '\u{E718}';
     pub const UNPIN: char = '\u{E77A}';
+    pub const MINIMIZE: char = '\u{E921}';
     pub const CLOSE: char = '\u{E711}';
     pub const CHECK: char = '\u{E73E}';
     pub const RIGHT: char = '\u{E76C}';
@@ -46,6 +47,7 @@ pub mod g {
     pub const CALC: char = '\u{E8EF}';
     pub const COPY: char = '\u{E8C8}';
     pub const PASTE: char = '\u{E77F}';
+    pub const PRINTER: char = smooth_compose::painter::PRINTER_3D;
     pub const CAMERA: char = '\u{E722}';
     pub const MIC: char = '\u{E720}';
     pub const SUN: char = '\u{E706}';
@@ -73,6 +75,7 @@ pub mod g {
     pub const CODE: char = '\u{E943}';
     pub const HOME: char = '\u{E80F}';
     pub const HIDE: char = '\u{ED1A}';
+    pub const TASK_VIEW: char = '\u{E7C4}';
     pub const WINDOW: char = '\u{E8A7}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
@@ -139,6 +142,7 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    TaskView(Color),
     /// The mark of Start.
     Mark,
 }
@@ -147,7 +151,7 @@ impl PartialEq for Drawn {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
-            (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Dot(a), Drawn::Dot(b)) | (Drawn::TaskView(a), Drawn::TaskView(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
         }
@@ -158,6 +162,7 @@ impl PartialEq for Drawn {
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
+    pub history: Option<Rect>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
     pub caret: Option<Rect>,
@@ -293,8 +298,15 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
-        for ((label, on, act), cell) in items.iter().zip(cells) {
+        let mut area = r.inset(3., 3.);
+        let width = area.w - 3. * items.len().saturating_sub(1) as f32;
+        let widths: Vec<_> = items.iter().map(|(label, ..)| self.p.measure(label, 12.5, 600).ceil() + 12.).collect();
+        let spare = width - widths.iter().sum::<f32>();
+        let equal = width / items.len().max(1) as f32;
+        let fit = spare >= 0. && widths.iter().any(|w| *w > equal);
+        for ((label, on, act), need) in items.iter().zip(widths) {
+            let cell = area.cut_left(if fit { need + spare / items.len() as f32 } else { equal });
+            area.cut_left(3.);
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);
             }
@@ -321,7 +333,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = f.secret();
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(if on { t.display_text() } else { t.text.clone() });
         if shown.is_empty() {
@@ -405,6 +417,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::TaskView(col) => p.icon(g::TASK_VIEW, r, r.h * 0.8, *col),
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
