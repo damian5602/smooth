@@ -1,4 +1,3 @@
-<p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth · damian5602</h1>
 
 This independent fork builds on [Smooth](https://github.com/fursonek/smooth) by fursonek and the Smooth contributors.
@@ -6,9 +5,17 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 [Credits and licences](#credits) · [Upstream releases](https://github.com/fursonek/smooth/releases)
 
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/damian5602/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/damian5602/smooth/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a></p>
 
-![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
+## [What's new in 0.6.22](docs/releases/0.6.22.md)
+
+Scroll over the pill to switch activities. Hover for details, check running downloads and monitor connected devices.
+
+<p align="center">
+  <img src="docs/releases/0.6.22/home-downloads.png" width="36%" alt="Steam and Edge downloads in the home panel">
+  <img src="docs/releases/0.6.22/quick.png" width="32%" alt="Quick settings with persistent navigation">
+  <img src="docs/releases/0.6.22/widget-printers.png" width="30%" alt="Temperatures and progress for a print">
+</p>
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
@@ -16,7 +23,10 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 > **State: 0.6, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
-<p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
+## Requests and bug reports
+
+[Write a prompt or report a bug](docs/requests.md) with a short example, expected behaviour and a screenshot.
+For code changes, see [Contributing](CONTRIBUTING.md).
 
 ## What it does
 
@@ -48,7 +58,7 @@ Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you w
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
 closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
 
-![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
+![Clipboard history with search](docs/releases/0.6.22/clips.png)
 
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
@@ -76,7 +86,7 @@ permission, and a click opens that thread. Off until you switch it on under *Not
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
-![Light theme: weather, home panel and Start](docs/images/light.jpg)
+![Live transparency and blur preview](docs/releases/0.6.22/settings-look.png)
 
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
 and no movement when Windows is told to show no animations.
@@ -155,6 +165,8 @@ progress. After a 30-second delay Smooth can download the executable, verify its
 in your user account. An open panel, game or quiet mode delays automatic installation. Use **Not now** to skip this check.
 Smooth can restore its previous executable if startup fails. Portable copies require manual updates.
 
+![The release notes window](docs/releases/0.6.22/news.png)
+
 ## Optional integrations
 
 On first installation choose automatic updates and optional AMD temperature and live network readings.
@@ -162,7 +174,7 @@ Ready readers keep their existing settings. Both missing tasks can be approved i
 The optional PawnIO driver has its own confirmation and may require separate elevation.
 Updating the user copy leaves these privileged components in place.
 
-- **Settings → Alerts** enables downloads from the local qBittorrent Web UI. Enter its loopback port, or 0 to turn it off.
+- **Settings → Notifications** enables downloads from the local qBittorrent Web UI. Enter its loopback port, or 0 to turn it off.
   Smooth only reads a local API already accessible without credentials. Keep your authentication settings enabled.
 - For Chrome or Edge, enable browser downloads there and load the opened folder as an unpacked extension in developer mode
   at chrome://extensions or edge://extensions. The extension sends file names and counters to the local Smooth host.
@@ -228,6 +240,8 @@ The network widget lists up to five apps by downloaded bytes over the past minut
 
 ## CPU temperature
 
+![CPU and GPU readings](docs/releases/0.6.22/widget-cpu-gpu.png)
+
 On supported AMD Zen processors, open Settings → Bar → Processor and enable PawnIO. If you already enabled it in an earlier build, click **Set up**. Installing a missing PawnIO driver requires separate confirmation.
 
 Approve setup once with your own Windows administrator account. Task Scheduler starts the dedicated reader in Program Files at sign-in. Smooth can also start it on demand, without another prompt. The bar keeps its normal privileges. No password is stored. Disabling PawnIO or uninstalling Smooth asks for approval to remove the task and reader. The driver stays installed.
@@ -253,6 +267,8 @@ open widget to keep watching it. A confirmed finish or fault after a printing or
 Click the alert to open the affected printer. A lost connection or a return to idle alone does not trigger an alert.
 
 ## Calendars
+
+![Calendar discovery](docs/releases/0.6.22/settings-discovery.png)
 
 Under *Settings → Calendars*, paste an `.ics` feed and press Enter. For CalDAV, enter the HTTPS address of your
 CalDAV account, your user name and an app password. Choose *Find calendars*, then *Add* beside each calendar you want.

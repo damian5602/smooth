@@ -4,6 +4,8 @@ Wariant [damian5602/smooth](https://github.com/damian5602/smooth) bazuje na [Smo
 
 ## Pasek i aktualizacje
 
+- Katalog `docs/releases/` zawiera osobny opis każdej wersji i zrzuty widoków po angielsku. Z tego opisu korzystają GitHub i okno nowości. README pokazuje aktualny wygląd aplikacji.
+
 - Instalator przy pierwszej konfiguracji pozwala wybrać aktualizacje i opcjonalne czytniki temperatury AMD oraz sieci. Zadania czytników wymagają zgody administratora. Aktualizator paska nie zmienia tych zadań.
 
 - Pill łączy pobieranie, muzykę, druk 3D i minutnik. Obsługuje zmianę kolejności, przełączanie kółkiem i otwieranie po najechaniu.

@@ -2475,7 +2475,7 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
-            Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
+            Some(News::Updated) => self.say_update(&format!("Smooth {own} installed"), "Click to see what's new"),
             Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
         }
@@ -2542,7 +2542,7 @@ impl App {
             if looking {
                 return;
             }
-            self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            self.say_update(&format!("Smooth {v} is available"), "Click to see what's new");
         }
     }
     /// A timer goes on in the next copy.

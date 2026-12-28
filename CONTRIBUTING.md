@@ -1,7 +1,7 @@
 # Changing Smooth
 
 Start with [docs/DESIGN.md](docs/DESIGN.md); it is short and says which rules must hold.
-Questions about the code are welcome in `#development` on [Discord](https://discord.gg/ypYdthMUR6); bugs and changes belong here on GitHub.
+See the [illustrated guide to prompts, issues and pull requests](docs/requests.md) for examples and templates.
 
 ## Building
 
@@ -48,15 +48,17 @@ everything the others have. At the top of a file:
 Look at the result with `smooth --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-ai`.
 The command names the texts that were cut.
 
-## Making a release
+## Making a release of this fork
 
-1. Write a section `## x.y.z` at the top of [CHANGELOG.md](CHANGELOG.md). It is the text of the release and what people read before they update.
-   Use headings, lists and plain sentences; the program shows nothing else.
-2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows.
-3. Commit, then `git tag vx.y.z` and `git push origin main vx.y.z`.
-
-[The workflow](.github/workflows/release.yml) compares the three, tests, builds, publishes and tells the Discord server. Every copy of Smooth offers the new version within six hours,
-so try the build before the tag. To take a release back, delete it on GitHub and publish a higher number: nobody goes back to a lower one.
+1. Set the version in Cargo.toml and run cargo check to refresh Cargo.lock.
+2. Write English release notes in docs/releases/x.y.z.md. Link the file from CHANGELOG.md.
+3. Render changed views in English using the demo data, e.g. smooth.exe --render settings-look settings-look.png en light scale=1.5.
+   Save screenshots under docs/releases/x.y.z/ and link them with standalone Markdown image lines using relative paths.
+   Keep the earlier screenshots for older releases. Update the screenshots of changed views in the main README.
+4. Save an English preview of the changes as preview.png in the same version folder, under 2 MB. Smooth embeds the notes and preview for offline viewing.
+5. Test, commit and push to damian5602/smooth. Publish the release from that commit with the tag vx.y.z.
+   Include smooth.exe, preview.png, the installer and their SHA-256 sums. The manual workflow can also publish the standalone build from a tag.
+   Release text must use absolute URLs for screenshots. Keep the executable name and GitHub digest available to installed copies.
 
 ## Reporting a problem
 

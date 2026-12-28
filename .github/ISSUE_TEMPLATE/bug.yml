@@ -1,0 +1,29 @@
+name: Bug report
+description: Report a problem in the damian5602 build of Smooth.
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: Smooth and Windows versions
+      description: Include the Windows build from winver and your display scaling.
+      placeholder: Smooth 0.6.22, Windows 11 build 26100, one screen at 125%
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the affected app or device, and how often this happens.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or short recording
+      description: Paste or drop files here. Hide private data, addresses and access codes.

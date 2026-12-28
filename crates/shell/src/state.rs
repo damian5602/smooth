@@ -898,7 +898,7 @@ impl State {
 
     pub fn local_preview(&mut self) {
         if self.preview.is_none() && self.update.newer().is_none() {
-            if let Ok(p) = os::image::decode(include_bytes!("../../../docs/preview.png"), 1200) {
+            if let Ok(p) = os::image::decode(include_bytes!(concat!("../../../docs/releases/", env!("CARGO_PKG_VERSION"), "/preview.png")), 1200) {
                 self.preview = Some(Bitmap::new(p.w, p.h, p.bgra));
             }
         }

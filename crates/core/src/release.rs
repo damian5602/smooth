@@ -87,12 +87,11 @@ pub fn read(json: &str) -> Option<Release> {
 
 /// The Markdown of a release as plain lines.
 pub fn notes(md: &str) -> Vec<Note> {
-    let md = md.split_once("<!-- en -->").map_or(md, |(pl, en)| if crate::i18n::language_code() == "pl" { pl } else { en });
     let mut v: Vec<Note> = vec![];
     // Whether the next line still belongs to the last one.
     let mut on = false;
     for l in md.lines().map(str::trim) {
-        if l.is_empty() || l.starts_with("<!--") {
+        if l.is_empty() || l.starts_with("<!--") || l.starts_with("![") {
             on = false;
         } else if l.starts_with('#') {
             v.push(Note::Head(plain(l.trim_start_matches('#'))));
@@ -191,6 +190,7 @@ mod tests {
     }
     #[test]
     fn a_release() {
+        assert_eq!(notes("- Update\n![Example](pic.png)\n- Done"), [Note::Item("Update".into()), Note::Item("Done".into())]);
         let r = answer(|_| {}).unwrap();
         assert_eq!((r.version, r.size), (Version(0, 3, 0), 3_000_000));
         assert!(answer(|v| v["tag_name"] = "v0.4.0".into()).is_none());

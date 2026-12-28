@@ -28,14 +28,16 @@ jobs:
         run: |
           v="${TAG#v}"
           grep -qx "version = \"$v\"" Cargo.toml
-          awk -v v="$v" '/^## /{on = ($2 == v)} on && !/^## /' CHANGELOG.md > notes.md
+          grep -Fq "docs/releases/$v.md" CHANGELOG.md
+          grep -q '^!\[' "docs/releases/$v.md"
+          sed "s|]($v/|](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$TAG/docs/releases/$v/|g" "docs/releases/$v.md" > notes.md
           grep -q '[^[:space:]]' notes.md
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
-      - run: mkdir out && cp target/release/smooth.exe notes.md docs/preview.png out && cd out && sha256sum -t smooth.exe preview.png > SHA256SUMS.txt
+      - run: mkdir out && cp target/release/smooth.exe notes.md "docs/releases/${TAG#v}/preview.png" out && cd out && sha256sum -t smooth.exe preview.png > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: release

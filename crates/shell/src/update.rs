@@ -55,10 +55,10 @@ fn gh(args: &[&str]) -> Option<Vec<u8>> {
 
 pub fn bundled() -> Release {
     let version = release::Version::own();
-    let changes = include_str!("../../../CHANGELOG.md").split("\n## ").nth(1).unwrap_or_default();
+    let changes = include_str!(concat!("../../../docs/releases/", env!("CARGO_PKG_VERSION"), ".md"));
     Release {
         version,
-        notes: release::notes(changes.split_once('\n').map_or("", |(_, body)| body)),
+        notes: release::notes(changes),
         page: format!("https://github.com/{REPO}/releases/tag/v{version}"),
         preview: None,
         url: String::new(),

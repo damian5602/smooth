@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest a change or share a prompt with an example.
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: Change or prompt
+      description: Where in Smooth would you use it, and what should happen?
+      placeholder: In Settings → Appearance, add a button to reset blur without changing transparency.
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: How to check the result
+      description: Give an example and mention anything that should stay the same.
+  - type: textarea
+    id: images
+    attributes:
+      label: Screenshot or sketch
+      description: Paste or drop an image here. Hide any private information.
