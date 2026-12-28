@@ -1,6 +1,6 @@
 # Smooth community setup
 
-[Join the Smooth Discord](https://discord.gg/CBC4t98Etr) to read announcements, get support and share your desktop.
+[Join the Smooth Discord](https://discord.gg/CBC4t98Etr) to read announcements, get support and share your desktop. Read the [server rules in #start-here](https://discord.com/channels/1587235819360489576/1587237230563299469/1587241843974869093) before posting.
 
 The Discord setup script is for maintainers of damian5602/smooth. It provisions the community server separately from the Windows app.
 

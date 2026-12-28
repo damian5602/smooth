@@ -135,6 +135,20 @@ pub(super) fn written(pid: u32) -> Option<u64> {
     }
 }
 
+/// Steam records the aggregate network rate roughly once per minute, in decimal megabits.
+pub(super) fn download_rate(line: &str) -> Option<(i64, u64)> {
+    let (stamp, rate) = line.strip_prefix('[')?.split_once("] Current download rate: ")?;
+    let (date, time) = stamp.split_once(' ')?;
+    let day = smooth_core::date::Date::parse(date)?;
+    let mut parts = time.split(':').map(|s| s.parse::<u8>().ok());
+    let (h, m, s) = (parts.next()??, parts.next()??, parts.next()??);
+    let mbps = rate.trim().strip_suffix(" Mbps")?.parse::<f64>().ok()?;
+    if h >= 24 || m >= 60 || s >= 60 || parts.next().is_some() || !mbps.is_finite() || mbps < 0. {
+        return None;
+    }
+    Some((day.at(i64::from(h) * 60 + i64::from(m)) + i64::from(s), (mbps * 125_000.).round() as u64))
+}
+
 pub(super) fn percent(fraction: f64) -> f64 {
     if fraction >= 1. {
         100.

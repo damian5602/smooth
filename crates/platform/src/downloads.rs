@@ -67,6 +67,7 @@ struct Track {
     changed: Instant,
     rate: f64,
     steam_total: Option<u64>,
+    steam_rate: Option<(i64, u64)>,
     write_base: Option<(u32, u64)>,
     estimate: Option<f64>,
 }
@@ -82,8 +83,14 @@ impl Track {
             d.eta = d.eta.and_then(|s| (s > elapsed as i64).then_some(s - elapsed as i64));
         }
         if let Some(total) = self.steam_total {
-            d.bytes = Some(((total as f64 * self.fraction.unwrap_or(0.)) as u64, total));
-            if self.rate > 0. && elapsed < 16 {
+            let done = (total as f64 * self.fraction.unwrap_or(0.)) as u64;
+            d.bytes = Some((done, total));
+            // Journal batches can be many seconds apart. Do not treat a whole batch as one poll's traffic.
+            if let Some((_, speed)) = self.steam_rate.filter(|(at, _)| (0..=150).contains(&(util::local_now() - at))) {
+                d.speed = Some(speed);
+                let remaining = total.saturating_sub(done);
+                d.eta = (speed > 0 && remaining > 0).then(|| remaining.div_ceil(speed).saturating_sub(elapsed.min(90)).clamp(1, i64::MAX as u64) as i64);
+            } else if self.rate > 0. && elapsed < 16 {
                 d.speed = Some((self.rate * total as f64) as u64);
             }
         }
@@ -137,6 +144,7 @@ impl Transfers {
             changed: now,
             rate: 0.,
             steam_total: None,
+            steam_rate: None,
             write_base: None,
             estimate: None,
         });
@@ -215,6 +223,13 @@ impl Transfers {
     }
 
     fn steam_line(&mut self, line: &str) {
+        if let Some(sample) = steam::download_rate(line) {
+            let mut active = self.active.values_mut().filter(|t| t.item.source == STEAM && t.item.phase == Phase::Download);
+            if let (Some(t), None) = (active.next(), active.next()) {
+                t.steam_rate = Some(sample);
+            }
+            return;
+        }
         let Some((id, event)) = line.split_once("] AppID ").and_then(|(_, s)| s.split_once(' ')) else { return };
         if id == REDISTRIBUTABLES {
             return;
@@ -222,7 +237,9 @@ impl Transfers {
         if let Some((done, size)) = event.strip_prefix("update started : download ").and_then(|s| s.split_once(',')).and_then(|(bytes, _)| bytes.split_once('/')) {
             if let (Ok(done), Ok(total)) = (done.parse::<u64>(), size.parse::<u64>()) {
                 if total > 0 && done < total {
-                    self.observe(STEAM, id, "", Some(done as f64 / total as f64)).steam_total = Some(total);
+                    let t = self.observe(STEAM, id, "", Some(done as f64 / total as f64));
+                    t.steam_total = Some(total);
+                    t.steam_rate = None;
                 }
             }
         } else if event.starts_with("App update changed : ") {
@@ -631,6 +648,25 @@ mod tests {
         t.steam_manifest(&manifest(256, 100));
         t.steam_line("[ts] AppID 12 update canceled : Disk Write Failure");
         assert!(t.notices[1].1);
+    }
+
+    #[test]
+    fn steam_eta_uses_network_bytes_even_between_journal_writes() {
+        let mut t = Transfers::default();
+        t.steam_line("[ts] AppID 12 update started : download 0/75000000000, store 0/0");
+        let stamp = smooth_core::date::stamp(util::local_now());
+        let at = format!("{}:{}:{}", &stamp[..13], &stamp[13..15], &stamp[15..]);
+        t.steam_line(&format!("[{at}] Current download rate: 5.000 Mbps"));
+        let track = t.active.values_mut().next().unwrap();
+        track.update(0.04, track.changed + Duration::from_secs(2));
+        let d = track.display(0);
+        assert_eq!((d.speed, d.eta), (Some(625_000), Some(32 * 3600)));
+        assert_eq!(track.display(45).eta, Some(32 * 3600 - 45));
+        t.steam_line(&format!("[{at}] Current download rate: 0.000 Mbps"));
+        assert_eq!(t.active.values().next().unwrap().display(0).eta, None);
+        t.steam_line("[2020-01-02 12:00:00] Current download rate: 50.000 Mbps");
+        assert_eq!(t.active.values().next().unwrap().display(45).speed, None);
+        assert!(steam::download_rate("[2026-01-02 12:00:00] Current download rate: NaN Mbps").is_none());
     }
 
     #[test]

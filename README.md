@@ -9,7 +9,7 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 ## [What's new in 0.6.23](docs/releases/0.6.23.md)
 
-Place islands by hand, lock their positions and recover missing tray icons when Explorer takes over. Steam progress now refreshes every two seconds. The first-run installer opens its configuration window after confirmation.
+Place islands by hand, lock their positions and recover missing tray icons when Explorer takes over. The pill shows the download client icon and remaining time. Steam progress refreshes every two seconds. The first-run installer opens its configuration window after confirmation.
 
 Scroll over the pill to switch activities. Hover for details, check running downloads and monitor connected devices.
 
@@ -267,6 +267,12 @@ signs in anywhere for them. The pictures of people in notifications come from th
 is only read while the home panel, the pill or login codes need it.
 
 ## Game downloads
+
+![Steam download with the client icon and remaining time](docs/releases/0.6.23/pill-download.png)
+
+The pill shows the client icon and remaining time in hours, minutes and seconds. Downloads longer than a day still show total hours. If Smooth cannot load the icon, it uses the client’s initial. The time field shows `--:--` until a speed estimate is available.
+
+For one active Steam download, Smooth uses the network rate Steam writes to its content log, typically about once a minute. It converts megabits to bytes before estimating the time left. The estimate can lag behind a sudden speed change. If the rate is missing or stale, Smooth uses measured progress.
 
 Active Steam transfers refresh every two seconds. Other active downloads refresh every 750 ms. When idle, Smooth checks for new transfers every five seconds.
 

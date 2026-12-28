@@ -144,6 +144,25 @@ pub(super) fn launcher_action(st: &State, source: &str) -> Act {
     st.wins.iter().find(|w| smooth_platform::downloads::launcher(&w.exe) == Some(source)).map_or(Act::Toggle(What::Home), |w| Act::Window(w.hwnd))
 }
 
+fn launcher_icon(ui: &Ui, source: &str, r: Rect) {
+    let st = ui.st;
+    let key = if source == "Steam" {
+        // The visible Steam window often belongs to steamwebhelper.exe.
+        Some("launcher:Steam")
+    } else {
+        st.wins.iter().map(|w| w.exe.as_str()).chain(st.apps.iter().map(|a| a.target.as_str())).find(|p| smooth_platform::downloads::launcher(p) == Some(source))
+    };
+    if let Some(image) = key.and_then(|k| st.icon(k)) {
+        ui.p.image_fit(&image, r, 1.);
+    } else {
+        letter(ui.p, &st.pal, source, r);
+    }
+}
+
+pub(super) fn download_eta(d: &smooth_platform::downloads::Download) -> String {
+    d.eta.map_or_else(|| "--:--".into(), |seconds| format!("≈ {}", countdown(seconds)))
+}
+
 pub(super) fn phase(d: &smooth_platform::downloads::Download) -> &'static str {
     use smooth_platform::downloads::Phase::*;
     match d.phase {
@@ -158,9 +177,8 @@ pub(super) fn download_labels(d: &smooth_platform::downloads::Download) -> (&str
     let mut detail = if d.name.is_empty() { tr("Download") } else { d.source }.to_string();
     if d.phase != smooth_platform::downloads::Phase::Download {
         detail.push_str(&format!(" · {}", phase(d)));
-    }
-    if let Some(seconds) = d.eta {
-        detail.push_str(&format!("  ·  ≈ {}", smooth_core::i18n::exact(seconds)));
+    } else {
+        detail.push_str(&format!("  ·  {}", download_eta(d)));
     }
     let value = d.percent.map_or_else(
         || "…".into(),
@@ -800,10 +818,10 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(10.0);
             f.add(30.0, |ui, r| {
                 ui.p.ring(r.cx(), r.cy(), 13.0, 2.5, st.progress(0), c.accent, c.track);
-                ui.p.icon(g::DOWNLOAD, r, 13.0, c.accent);
+                launcher_icon(ui, d.source, r.center(20., 20.));
             });
             f.gap(10.0);
-            let width = f.sh.measure(title, 13.0, 600, None).0.ceil().clamp(136., 200.) + 2.;
+            let width = f.sh.measure(title, 13.0, 600, None).0.clamp(136., 200.).max(f.sh.measure(&detail, 11.5, 400, None).0).ceil() + 2.;
             f.add(width, |ui, r| {
                 ui.text(title, rect(r.x, 6., r.w, 18.), 13., 600, c.text);
                 ui.text(&detail, rect(r.x, 23., r.w, 16.), 11.5, 400, c.dim);
@@ -914,7 +932,10 @@ fn pill(f: &mut Flow, st: &State) {
             let Some(Toast { note: n, to, .. }) = &st.toast else { return };
             f.gap(16.0);
             f.add(32.0, |ui, r| match (to, smooth_core::color::Color::parse(&n.body)) {
-                (To::Download { failed, .. }, _) => ui.p.icon(g::DOWNLOAD, r, 24.0, if *failed { c.bad } else { c.good }),
+                (To::Download { source, failed }, _) => {
+                    launcher_icon(ui, source, r.center(26., 26.));
+                    ui.p.circle(r.right() - 4., r.cy() + 10., 4., if *failed { c.bad } else { c.good });
+                }
                 (To::Printer { failed, .. }, _) => ui.p.icon(g::PRINTER, r, 25.0, if *failed { c.bad } else { c.good }),
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 (_, Some(picked)) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
@@ -1078,7 +1099,11 @@ mod tests {
         assert_eq!(st.pill(), Pill::Download);
         let (text, action) = whole(&st, Island::Pill).unwrap();
         assert!(matches!(action, Act::Toggle(What::Home)));
-        assert!(text.contains("Steam") && text.contains("Game") && text.contains("52") && text.contains("≈"));
+        assert!(text.contains("Steam") && text.contains("Game") && text.contains("52") && text.contains("≈ 2:05"));
+        st.downloads[0].eta = Some(32 * 3600 + 65);
+        assert!(download_labels(&st.downloads[0]).1.contains("32:01:05"));
+        st.downloads[0].eta = None;
+        assert!(download_labels(&st.downloads[0]).1.contains("--:--"));
         st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
         assert_eq!(st.pill(), Pill::Volume);
         st.volume_until = None;

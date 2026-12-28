@@ -437,9 +437,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                                 percent: Some(if epic { 37. } else { 68.32 }),
                                 estimated: !epic,
                                 bytes: Some((48 << 30, 70 << 30)),
-                                speed: Some(12 << 20),
+                                speed: Some(if epic { 5_706_000 } else { 205_000 }),
                                 phase: Default::default(),
-                                eta: Some(if epic { 4140 } else { 742 }),
+                                eta: Some(if epic { 4140 } else { 115233 }),
                             });
                         }
                     }

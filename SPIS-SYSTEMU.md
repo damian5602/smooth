@@ -11,7 +11,7 @@ Wariant [damian5602/smooth](https://github.com/damian5602/smooth) bazuje na [Smo
 - Wyspy można rozmieścić ręcznie, zablokować lub przywrócić ich domyślne odstępy. Pasek uwzględnia szerokość monitora, przycisk Widoku zadań i ukryte drukarki.
 - Okno wyświetlające pasek pozostawia piksel marginesu dla programów z animowanym tłem. Osobne okno odbiera kliknięcia do samej krawędzi. Po odzyskaniu zasobnika od Eksploratora Smooth prosi aplikacje o brakujące ikony.
 - Pill łączy pobieranie, muzykę, druk 3D i minutnik. Obsługuje zmianę kolejności, przełączanie kółkiem i otwieranie po najechaniu.
-- Widok pobierania zbiera postępy Steam i Epic, opcjonalnie lokalnego Web UI qBittorrent i rozszerzenia Chrome lub Edge przez Native Messaging.
+- Widok pobierania zbiera postępy Steam i Epic, opcjonalnie lokalnego Web UI qBittorrent i rozszerzenia Chrome lub Edge przez Native Messaging. Pill pokazuje ikonę klienta i pozostały czas w godzinach. Dla pojedynczego pobierania Steam pierwszeństwo ma prędkość sieci z dziennika klienta.
 - Wyspa baterii pokazuje stan akcesoriów i ostrzega o niskim poziomie. Wyspę drukarek można automatycznie ukryć przy braku połączenia.
 - Ustawienia mają wyszukiwarkę i podgląd wyglądu paska. Szybkie ustawienia zasilania odczytują aktywny plan Windows i dostępne tryby. Próbnik pokazuje kolor obok kursora.
 - Zainstalowana kopia pobiera aktualizacje z wydań forka. Sprawdza rozmiar, SHA-256 i wersję pliku. Pokazuje postęp w pill, uruchamia nową wersję i udostępnia okno zmian z ilustracją.
@@ -47,7 +47,7 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 
 ## Dane i integracje
 
-- `scripts/discord_setup.py` obsługuje angielskie kategorie i kanały serwera (Information, Development, Community i Lounge), ikony oraz uprawnienia. Osobne webhooki GitHuba przekazują wydania, zgłoszenia i pull requesty. Skrypt `discord_credential.py` pozwala przechowywać token bota w Menedżerze poświadczeń Windows dla bieżącego użytkownika.
+- `scripts/discord_setup.py` obsługuje angielskie kategorie i kanały serwera (Information, Development, Community i Lounge), ikony oraz uprawnienia. Regulamin znajduje się w kanale start-here. Osobne webhooki GitHuba przekazują wydania, zgłoszenia i pull requesty. Skrypt `discord_credential.py` pozwala przechowywać token bota w Menedżerze poświadczeń Windows dla bieżącego użytkownika.
 
 - Wyspa drukarek 3D obsługuje Moonraker i OctoPrint oraz monitoring przez moduł Plyline dla PrusaLink, Bambu Lab LAN, Creality OS, Duet i Repetier-Server. Na pasku pierwszeństwo ma drukująca drukarka, następnie wstrzymana i zgłaszająca błąd. Otwarty widżet zachowuje ręczny wybór. Kafelki pokazują stan urządzeń, a szczegóły obejmują postęp, czas, temperatury dyszy, stołu i komory, błędy i klatki z kamery JPEG lub MJPEG. Po potwierdzonym zakończeniu lub błędzie obserwowanego wydruku Smooth wyświetla jedno powiadomienie z nazwą urządzenia i nazwą pliku lub opisem awarii. Kliknięcie otwiera tę drukarkę. Dźwięk jest wyciszany w trybie skupienia i „Nie przeszkadzać”. Bazowanie XYZ w Moonraker i OctoPrint wymaga potwierdzenia i ponownego sprawdzenia gotowości drukarki. Odczyt stanu odbywa się co 30 s, przy pokazaniu paska i otwarciu widżetu, a w otwartym widżecie co 5 s. Klucze, hasła i kody LAN chroni Windows DPAPI.
 - Domyślnie opcja „Szukaj plików” w menu Start korzysta z Windows Search. Smooth najpierw szuka w profilu użytkownika, a pozostałe miejsca na liście wyników uzupełnia z innych indeksowanych lokalizacji na dyskach stałych.

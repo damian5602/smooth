@@ -14,6 +14,11 @@ pub const BIG: &str = "big:";
 
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
+    if key == "launcher:Steam" {
+        use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+        let exe = smooth_platform::util::reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamExe")?.replace('/', "\\");
+        return apps::icon(&exe, SIZE.load(Relaxed));
+    }
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);
     }

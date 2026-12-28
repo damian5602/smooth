@@ -327,8 +327,8 @@ pub fn body(ui: &mut Ui) {
                 if let Some(rate) = d.speed {
                     ui.text(&format!("↓ {}", super::bar::speed(rate as f64)), inside, 12., 600, c.good);
                 }
-                if let Some(eta) = d.eta {
-                    ui.right(&format!("≈ {}", smooth_core::i18n::exact(eta)), inside, 12., 400, c.dim);
+                if d.phase == smooth_platform::downloads::Phase::Download {
+                    ui.right(&super::bar::download_eta(d), inside, 12., 400, c.dim);
                 }
                 ui.spot(r, name, 12., super::bar::launcher_action(st, d.source)).detail = format!("{} · {}", d.source, value);
             }
