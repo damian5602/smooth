@@ -1159,8 +1159,7 @@ impl App {
                         }
                         self.dirty |= topic::PILL;
                     }
-                    let delay = if self.st.downloads.is_empty() { 5000 } else { 750 };
-                    self.after(Tick::Downloads, delay);
+                    self.at(Tick::Downloads, report.next_poll);
                     if !self.quiet() && self.st.cfg.alerts.in_pill {
                         self.st.download_notices.extend(report.notices);
                         self.next_notice();

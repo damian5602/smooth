@@ -452,14 +452,18 @@ pub fn host() -> Result<isize> {
     }
 }
 
-/// A pair of windows for one screen: one covering it that shows things and lets every click through,
-/// and one invisible window sized tightly to its active region so fullscreen detectors (such as live
-/// wallpaper engines and Windows itself) do not mistake a focused panel for a fullscreen app.
+/// Wallpaper Engine can check window bounds even for click-through surfaces. Leave the last
+/// transparent column outside the visual window. The separate input window still reaches the corner.
+fn visual_width(width: i32) -> i32 {
+    (width - 1).max(1)
+}
+
+/// One click-through visual and one invisible window fitted to the active regions.
 pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
-        let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, visual_width(w), h, None, None, Some(hi.into()), None)?;
         let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
         let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
@@ -685,6 +689,15 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_corner_stays_clickable_without_a_fullscreen_overlay() {
+        for (w, h) in [(1920, 1080), (1080, 1920), (3840, 2160)] {
+            assert_eq!(visual_width(w), w - 1);
+            let area = [(0, h - 40, w, h, 0), (w - 500, h - 600, w - 8, h - 40, 20)];
+            assert_eq!(smooth_core::layout::input_bounds(&area, w, h), (0, h - 600, w, 600));
+        }
+    }
+
     #[test]
     fn settings_ignore_deactivation_but_close_on_alt_f4() {
         let h = HWND::default();

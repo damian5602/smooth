@@ -224,7 +224,7 @@ mod tests {
         m.transfers.steam_line("[ts] AppID 346110 update started : download 0/61597446640, store 0/0");
         m.transfers.steam_manifest("\"appid\" \"228980\"\n\"StateFlags\" \"256\"\n\"BytesToDownload\" \"19214528\"\n\"BytesDownloaded\" \"0\"");
         m.transfers.steam_manifest("\"appid\" \"346110\"\n\"name\" \"ARK: Survival Evolved\"\n\"StateFlags\" \"1026\"\n\"BytesToDownload\" \"61616661168\"\n\"BytesDownloaded\" \"19214528\"");
-        let list = m.report(&[]).active;
+        let list = m.report(&[], std::time::Instant::now()).active;
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "ARK: Survival Evolved");
         assert_eq!(list[0].percent, Some(0.03));
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(t.display(1).percent, Some(0.04));
         assert!(t.display(1).estimated);
         m.transfers.steam_line("[ts] AppID 228980 finished update, 1 mounted depots");
-        assert!(m.report(&[]).notices.is_empty());
+        assert!(m.report(&[], std::time::Instant::now()).notices.is_empty());
     }
 
     #[test]

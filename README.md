@@ -5,14 +5,16 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 [Credits and licences](#credits) · [Upstream releases](https://github.com/fursonek/smooth/releases)
 
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/damian5602/smooth/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/damian5602/smooth/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="https://discord.gg/CBC4t98Etr">Join the Smooth Discord</a></p>
 
-## [What's new in 0.6.22](docs/releases/0.6.22.md)
+## [What's new in 0.6.23](docs/releases/0.6.23.md)
+
+Place islands by hand, lock their positions and recover missing tray icons when Explorer takes over. Steam progress now refreshes every two seconds. The first-run installer opens its configuration window after confirmation.
 
 Scroll over the pill to switch activities. Hover for details, check running downloads and monitor connected devices.
 
 <p align="center">
-  <img src="docs/releases/0.6.22/home-downloads.png" width="36%" alt="Steam and Edge downloads in the home panel">
+  <img src="docs/releases/0.6.23/preview.png" width="36%" alt="Steam and Edge downloads in the home panel">
   <img src="docs/releases/0.6.22/quick.png" width="32%" alt="Quick settings with persistent navigation">
   <img src="docs/releases/0.6.22/widget-printers.png" width="30%" alt="Temperatures and progress for a print">
 </p>
@@ -30,6 +32,15 @@ For code changes, see [Contributing](CONTRIBUTING.md).
 
 ## What it does
 
+| Feature | Guide |
+|---|---|
+| Search | [Built-in file index and Windows Search](#file-indexing) |
+| Calendar | [CalDAV account discovery, ICS, refresh intervals and event colours](#calendars) |
+| Bar | [Island positions](#island-positions), [Pill controls](#pill-controls), [battery levels](#accessory-batteries), [appearance and settings search](#appearance-and-settings) |
+| Activity | [Game downloads](#game-downloads), [browser downloads and qBittorrent](#optional-integrations), [3D printing](#3d-printers) |
+| Hardware | [Network usage by app](#status-and-network), [CPU and GPU readings](#cpu-temperature) |
+| Installation | [Setup and automatic updates](#getting-it) |
+
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
 activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
@@ -44,6 +55,21 @@ to hide these controls.
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.
+
+### Island positions
+
+![Manually spaced islands with the apps in the centre](docs/releases/0.6.23/bar-manual.png)
+
+Open **Settings → Bar → Islands** and turn on **Manual island positions**. Drag the pill or a widget to leave a gap.
+The app icons stay in the centre when space allows. Smooth remembers positions as a fraction of the available width.
+Choose **Reset island positions** to clear the gaps or turn off manual positioning to return to the compact row.
+
+Enable **Lock island positions** in Settings or right-click the bar to lock or unlock the layout. You can still reorder app icons.
+
+### Pill controls
+
+Use the mouse wheel over the pill to switch between a timer, downloads, a 3D print and music. Dots show how many activities
+are available. Under *Settings → Home panel*, choose their priority and whether the panel opens after a 550 ms hover.
 
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
 notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
@@ -64,6 +90,8 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
 
+### File indexing
+
 Smooth searches file and folder names through Windows Search by default.
 To use Smooth’s own index, turn on *Settings → Start and search → Find files → Built-in file index*.
 Smooth saves a compressed snapshot of local file and folder names after a complete scan. Windows DPAPI protects the file for the
@@ -72,6 +100,10 @@ files become searchable as their directories are checked. While running, Smooth 
 deletions in memory. *Refresh* bypasses the snapshot and detects newly mounted drives.
 It skips reparse points, AppData, Start Menu, the Recycle Bin and System Volume Information. File contents are never read by the index.
 Indexing progress appears in Start and search settings. Later scans use the last completed count to estimate the percentage. Turning off *Find files* or *Built-in file index* removes the snapshot and the saved count.
+
+![Built-in file index, item count and manual refresh](docs/images/file-index.png)
+
+### Windows controls
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
@@ -85,6 +117,11 @@ permission, and a click opens that thread. Off until you switch it on under *Not
 
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
+
+### Appearance and settings
+
+Use the search field in the settings window to jump to a control. In *Appearance*, adjust transparency and blur
+while watching the live preview. The settings window stays open when you click another app.
 
 ![Live transparency and blur preview](docs/releases/0.6.22/settings-look.png)
 
@@ -165,7 +202,7 @@ progress. After a 30-second delay Smooth can download the executable, verify its
 in your user account. An open panel, game or quiet mode delays automatic installation. Use **Not now** to skip this check.
 Smooth can restore its previous executable if startup fails. Portable copies require manual updates.
 
-![The release notes window](docs/releases/0.6.22/news.png)
+![The release notes window](docs/releases/0.6.23/news.png)
 
 ## Optional integrations
 
@@ -185,6 +222,9 @@ Updating the user copy leaves these privileged components in place.
 ## Credits
 
 - [Original Smooth](https://github.com/fursonek/smooth) by fursonek and the Smooth contributors. [GPL-3.0-only](LICENSE).
+- [Manual island positions and locking, PR #700](https://github.com/fursonek/smooth/pull/700) by raizelkisuke. Adapted for Task View, printer visibility and expanding widgets.
+- [Tray icon recovery, PR #1194](https://github.com/fursonek/smooth/pull/1194) by MihCWats.
+- [Wallpaper Engine report #545](https://github.com/fursonek/smooth/issues/545) and [input window fix #415](https://github.com/fursonek/smooth/pull/415). This fork also keeps the visual overlay narrower than the monitor.
 - [Fork source and changes](https://github.com/damian5602/smooth) maintained by damian5602. See [release notes](CHANGELOG.md).
 - [Plyline Slicer 0.1.4](vendor/plyline/README.md) by Damian Owczarek. The adapted network printer sources are included under [AGPL-3.0-or-later](vendor/plyline/LICENSE).
 - [PawnIO.Modules 0.2.12](crates/platform/vendor/pawnio/README.md) by namazso. The signed AMD module and corresponding source are included under [LGPL-2.1-or-later](crates/platform/vendor/pawnio/COPYING).
@@ -228,9 +268,19 @@ is only read while the home panel, the pill or login codes need it.
 
 ## Game downloads
 
+Active Steam transfers refresh every two seconds. Other active downloads refresh every 750 ms. When idle, Smooth checks for new transfers every five seconds.
+
 Settings → Notifications → Game downloads controls the download monitor. The pill shows the game, launcher, progress and an estimated time remaining when available. Click the pill to open Home. Click a download notification to return to the launcher window when available. The pill can notify you with a chime on completion or failure, subject to notification and focus settings.
 
 Smooth skips Steamworks Common Redistributables. For a single active Steam game, ≈ before the percentage marks an estimate from Steam process writes since the latest checkpoint. Each new checkpoint replaces the estimate. Smooth reads local Steam manifests, chunk progress journals and content logs, Epic Games Launcher logs and pending installation metadata, and Heroic installation logs. For a fresh Epic installation, the sizes of staged files can provide an approximate percentage. ETA depends on observed changes or a value supplied by the launcher. GOG Galaxy, Battle.net, Ubisoft Connect, EA app, Riot Client and Xbox support is limited to percentages exposed in window titles. For those clients only an observed transition to 100% triggers a completion alert. Closing a window or pausing a transfer does not count as completion.
+
+## Accessory batteries
+
+Enable *Settings → Bar → Batteries* to see supported Bluetooth, USB/HID and Xbox accessories.
+The bar shows the lowest reported charge. Open the island to see device icons and individual levels.
+XInput devices can report coarse levels instead of a percentage. Low battery alerts are optional and use a 15% threshold.
+
+<img src="docs/images/accessories.png" width="420" alt="Mouse, keyboard, headphones and controller battery readings">
 
 ## Status and network
 
@@ -239,6 +289,9 @@ The status island keeps its controls visible when expanded. Switch between weath
 The network widget lists up to five apps by downloaded bytes over the past minute. For current download and upload speeds, select **Live app speeds** and **Set up**. Approve once with your own Windows administrator account. The dedicated reader uses in-memory Windows ETW counters only while the live view is open. It reports process IDs and byte counts to Smooth. It does not record traffic to disk. Disable it in Settings → Bar → Network to remove its scheduled task and protected executable. Uninstalling Smooth removes these too.
 
 ## CPU temperature
+
+Under *Settings → Bar → Processor*, choose whether to show the GPU and a chart on the bar. Hover over the expanded
+history to see a reading and its time. Temperature readings depend on the sensors available on your hardware.
 
 ![CPU and GPU readings](docs/releases/0.6.22/widget-cpu-gpu.png)
 

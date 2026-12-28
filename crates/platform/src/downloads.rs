@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 
 const STEAM: &str = "Steam";
@@ -55,8 +55,8 @@ pub struct Download {
     pub phase: Phase,
 }
 
-#[derive(Default)]
 pub struct Report {
+    pub next_poll: Instant,
     pub active: Vec<Download>,
     pub notices: Vec<(Download, bool)>,
 }
@@ -341,6 +341,8 @@ impl Tail {
 #[derive(Default)]
 pub struct Monitor {
     transfers: Transfers,
+    steam_due: Option<Instant>,
+    others_due: Option<Instant>,
     steam: Tail,
     depots: HashMap<(String, u32), steam::Depot>,
     epic: Tail,
@@ -467,16 +469,21 @@ impl Monitor {
     }
 
     pub fn poll(&mut self, titles: Vec<(&'static str, String)>, port: u16, browser: bool) -> Report {
-        browser::read(&mut self.transfers, browser);
-        let rows = if port > 0 { crate::web::torrents(port).ok() } else { None };
-        self.transfers.torrents(rows.as_deref().unwrap_or_default());
-        self.steam();
-        self.epic();
-        self.heroic();
-        self.report(&titles)
+        let now = Instant::now();
+        if self.steam_due.is_none_or(|due| now >= due) {
+            self.steam();
+        }
+        if self.others_due.is_none_or(|due| now >= due) {
+            browser::read(&mut self.transfers, browser);
+            let rows = if port > 0 { crate::web::torrents(port).ok() } else { None };
+            self.transfers.torrents(rows.as_deref().unwrap_or_default());
+            self.epic();
+            self.heroic();
+        }
+        self.report(&titles, now)
     }
 
-    fn report(&mut self, titles: &[(&'static str, String)]) -> Report {
+    fn report(&mut self, titles: &[(&'static str, String)], now: Instant) -> Report {
         let state = &mut self.transfers;
         for (source, title) in titles {
             let Some((left, _)) = title.split_once('%') else { continue };
@@ -517,7 +524,20 @@ impl Monitor {
             self.started = true;
         }
         let active = state.active.values().map(|t| t.display(t.changed.elapsed().as_secs())).collect();
-        Report { active, notices }
+        // Preserve the other source's deadline when two simultaneous transfers wake us at different times.
+        let mut next_poll = now + Duration::from_secs(5);
+        for (deadline, steam, period) in [(&mut self.steam_due, true, 2000), (&mut self.others_due, false, 750)] {
+            if state.active.keys().any(|(source, _)| (*source == STEAM) == steam) {
+                let due = deadline.get_or_insert(now);
+                if *due <= now {
+                    *due = now + Duration::from_millis(period);
+                }
+                next_poll = next_poll.min(*due);
+            } else {
+                *deadline = None;
+            }
+        }
+        Report { active, notices, next_poll }
     }
 }
 
@@ -555,7 +575,25 @@ fn staged(dir: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+
+    #[test]
+    fn steam_and_browser_keep_independent_deadlines() {
+        let mut m = Monitor::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(m.report(&[], start).next_poll, at(5000));
+        m.transfers.observe(STEAM, "1", "Game", Some(0.5));
+        assert_eq!(m.report(&[], start).next_poll, at(2000));
+        m.transfers.observe("Chrome", "2", "file", Some(0.1));
+        assert_eq!(m.report(&[], start).next_poll, at(750));
+        assert_eq!(m.report(&[], at(750)).next_poll, at(1500));
+        assert_eq!(m.report(&[], at(1500)).next_poll, at(2000));
+        assert_eq!(m.report(&[], at(2000)).next_poll, at(2250));
+        assert_eq!(m.steam_due, Some(at(4000)));
+        m.transfers.end(STEAM, "1", None);
+        assert_eq!(m.report(&[], at(2250)).next_poll, at(3000));
+        assert!(m.steam_due.is_none());
+    }
 
     #[test]
     fn torrents_report_bytes_and_only_confirmed_completions() {
@@ -615,22 +653,22 @@ mod tests {
         let done = "LogDownloadManager: HandleTaskComplete: AppId [ue:catalog:Game] AlertCode=[ok] QueueLen=1 IncompleteInstall=0 AutoResume=1";
         m.transfers.epic_line(start);
         m.transfers.epic_line(done);
-        assert!(m.report(&[]).notices.is_empty());
+        assert!(m.report(&[], Instant::now()).notices.is_empty());
         m.transfers.epic_line(start);
         m.transfers.epic_line("LogDownloadManager: Pause is requested for the ue:catalog:Game");
         m.transfers.epic_line(done);
-        assert!(m.report(&[]).notices.is_empty());
+        assert!(m.report(&[], Instant::now()).notices.is_empty());
         m.transfers.epic_line(start);
         m.transfers.epic_line(&done.replace("Install=0", "Install=1"));
-        assert!(m.report(&[]).notices.is_empty());
+        assert!(m.report(&[], Instant::now()).notices.is_empty());
         m.transfers.epic_line(r#"LogEOSNotificationBridge: Sending response: {"payload":{"products":[{"appName":"Game","updateStatus":"Downloading","progress":0.375}]}}"#);
-        assert_eq!(m.report(&[]).active[0].percent, Some(37.));
+        assert_eq!(m.report(&[], Instant::now()).active[0].percent, Some(37.));
         m.transfers.epic_line(done);
         m.transfers.epic_line(done);
-        assert_eq!(m.report(&[]).notices.len(), 1);
+        assert_eq!(m.report(&[], Instant::now()).notices.len(), 1);
         m.transfers.epic_line(start);
         m.transfers.epic_line(&done.replace("[ok]", "[IS-DL01]"));
-        assert!(m.report(&[]).notices[0].1);
+        assert!(m.report(&[], Instant::now()).notices[0].1);
     }
 
     #[test]
@@ -650,13 +688,13 @@ mod tests {
     fn title_must_reach_100_before_notifying() {
         let mut m = Monitor::default();
         let source = launcher(r"C:\Games\Battle.net.exe").unwrap();
-        assert_eq!(m.report(&[(source, "Installing 40,7%".into())]).active[0].percent, Some(40.));
-        let r = m.report(&[]);
+        assert_eq!(m.report(&[(source, "Installing 40,7%".into())], Instant::now()).active[0].percent, Some(40.));
+        let r = m.report(&[], Instant::now());
         assert!(r.notices.is_empty() && r.active.is_empty());
-        m.report(&[(source, "Download 81%".into())]);
-        assert_eq!(m.report(&[(source, "100%".into())]).notices.len(), 1);
-        assert!(m.report(&[(source, "100%".into())]).notices.is_empty());
-        assert!(m.report(&[(source, "Sale -50%".into())]).active.is_empty());
+        m.report(&[(source, "Download 81%".into())], Instant::now());
+        assert_eq!(m.report(&[(source, "100%".into())], Instant::now()).notices.len(), 1);
+        assert!(m.report(&[(source, "100%".into())], Instant::now()).notices.is_empty());
+        assert!(m.report(&[(source, "Sale -50%".into())], Instant::now()).active.is_empty());
         assert_eq!(launcher("not-a-launcher.exe"), None);
     }
 

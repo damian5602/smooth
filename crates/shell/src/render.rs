@@ -97,6 +97,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-manual" => {
+            use Island::*;
+            st.cfg.bar.free_layout = true;
+            st.cfg.bar.order = vec![Cpu, Memory, Pill, Apps, Status, ShowDesktop];
+            st.cfg.bar.positions = [(Cpu, 0.02), (Memory, 0.10), (Pill, 0.24), (Status, 0.94), (ShowDesktop, 1.0)].into();
+            return Some(vec![]);
+        }
         "news" => {
             st.update.release = Some(crate::update::bundled());
             st.local_preview();

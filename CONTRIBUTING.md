@@ -50,14 +50,19 @@ The command names the texts that were cut.
 
 ## Making a release of this fork
 
+Start a build or publish a release only after the maintainer confirms it. Community setup is independent of the Windows build.
+
 1. Set the version in Cargo.toml and run cargo check to refresh Cargo.lock.
 2. Write English release notes in docs/releases/x.y.z.md. Link the file from CHANGELOG.md.
 3. Render changed views in English using the demo data, e.g. smooth.exe --render settings-look settings-look.png en light scale=1.5.
    Save screenshots under docs/releases/x.y.z/ and link them with standalone Markdown image lines using relative paths.
    Keep the earlier screenshots for older releases. Update the screenshots of changed views in the main README.
 4. Save an English preview of the changes as preview.png in the same version folder, under 2 MB. Smooth embeds the notes and preview for offline viewing.
-5. Test, commit and push to damian5602/smooth. Publish the release from that commit with the tag vx.y.z.
-   Include smooth.exe, preview.png, the installer and their SHA-256 sums. The manual workflow can also publish the standalone build from a tag.
+5. After building the release executable, run `.\scripts\package.ps1` in Windows PowerShell.
+   In a fresh test profile, launch the installer, accept its first prompt and confirm that the settings dialog is visible.
+   Cancel the dialog and verify that the installer exits without changing the installed copy.
+6. Test, commit and push to damian5602/smooth. Publish the release from that commit with the tag vx.y.z.
+   Include smooth.exe, preview.png, the installer and their SHA-256 sums. The manual workflow can also publish the build from a tag.
    Release text must use absolute URLs for screenshots. Keep the executable name and GitHub digest available to installed copies.
 
 ## Reporting a problem
