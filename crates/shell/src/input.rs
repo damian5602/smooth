@@ -10,6 +10,7 @@ use crate::ui::{g, Role};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
+use smooth_core::color::Palette;
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
@@ -701,7 +702,7 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
-            Slide::Tint => self.set(|c| c.look.tint = 0.95 - 0.65 * v),
+            Slide::Tint => self.set(|c| c.look.tint = Palette::MAX_TINT * (1. - v)),
             Slide::Blur => self.set(|c| c.look.blur = (v * 100.).round() as u8),
             Slide::GlassFps => self.set(|c| c.look.glass_fps = 30 + (v * 235.).round() as u16),
             Slide::Reflections => self.set(|c| c.look.reflections = (v * 100.).round() as u8),

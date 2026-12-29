@@ -9,11 +9,11 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 **Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-## [What's new in 0.7.32](docs/releases/0.7.32.md)
+## [What's new in 0.7.33](docs/releases/0.7.33.md)
 
-Try Liquid Glass in **Settings → Appearance**. In full-screen games, alerts appear silently at the bottom centre. Counter-Strike 2 now marks your team and shows round changes, explosions and defusals.
+In **Settings → Appearance**, you can now raise **Transparency** from the previous limit of 70% to 100% in Classic and Glass. Your current setting stays the same after the update.
 
-![A desktop notification with Liquid Glass refraction](docs/releases/0.7.32/preview.png)
+![Dark Glass with Transparency set to 100%](docs/releases/0.7.33/preview.png)
 
 ## Windows and Linux features
 
@@ -146,9 +146,10 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 Choose **Classic** or **Glass** in *Settings → Appearance → Theme*. Glass adds soft highlights to islands and controls.
 Adjust **Reflections** to change their intensity. A subtle glow follows the pointer unless you choose *Calm* or disable Windows animations.
+Set **Transparency** from 5% to 100% independently of blur and reflections. At 100% the background tint disappears. In HDR games, live notifications retain some tint for readability.
 Both themes support light, dark and automatic colours. Keep your accent or choose *Automatic* to match the wallpaper.
 
-![Glass theme, live GPU refraction and FPS controls](docs/images/glass-settings.png)
+![Light Glass with 90% transparency and live GPU refraction](docs/releases/0.7.33/light.png)
 
 On Windows 11, choose **Glass → Live** and enable **Liquid Glass GPU** to bend the actual background along the edges of the bar and panels. Set the frame limit from **30 to 265 FPS** (default 60). The actual rate depends on new frames from Windows, display refresh and GPU load. On HDR displays, Liquid Glass uses 16-bit floating-point colours. In automatic game mode, Liquid Glass GPU runs only while the notification island is visible. Smooth uses system blur if GPU capture is unavailable.
 

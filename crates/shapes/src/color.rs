@@ -147,9 +147,13 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub const MAX_TINT: f32 = 0.95;
+
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
-        let strength = strength.clamp(0.3, 0.95);
+        let strength = strength.clamp(0., Self::MAX_TINT);
+        // Fade the gradient and extra white tint together above 70% transparency.
+        let fade = (strength / 0.3).min(1.);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
         if dark {
             let base = Color::from_hsl(h, 0.16, 0.075);
@@ -167,7 +171,7 @@ impl Palette {
                 line: Color::WHITE.alpha(0.09),
                 accent,
                 on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
+                tint: (base.alpha(strength), deep.alpha((strength + 0.08 * fade).min(0.97))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
                 rim: Color::WHITE.alpha(0.16),
                 reflections: 0.,
@@ -177,7 +181,7 @@ impl Palette {
             }
         } else {
             // White glass needs more body than black, or a dark wallpaper makes it look dirty.
-            let strength = 1.0 - (1.0 - strength) * 0.62;
+            let strength = (1. - (1. - strength.max(0.3)) * 0.62) * fade;
             let base = Color::from_hsl(h, 0.30, 0.97);
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
@@ -196,7 +200,7 @@ impl Palette {
                 line: Color::BLACK.alpha(0.08),
                 accent,
                 on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
+                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06 * fade).min(0.97))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
                 rim: Color::WHITE.alpha(0.7),
                 reflections: 0.,

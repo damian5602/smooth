@@ -3,6 +3,7 @@ use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Palette;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
@@ -441,7 +442,7 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.right(&st.clock(minutes(st.now)), sample, 14., 600, c.text);
             }
             for (name, value, label, act) in [
-                (tr("Transparency"), (0.95 - cfg.look.tint) / 0.65, (100. * (1. - cfg.look.tint)).round() as u8, Slide::Tint),
+                (tr("Transparency"), 1. - cfg.look.tint / Palette::MAX_TINT, (100. * (1. - cfg.look.tint)).round() as u8, Slide::Tint),
                 (tr("Blur"), cfg.look.blur as f32 / 100., cfg.look.blur, Slide::Blur),
                 (tr("Reflections"), cfg.look.reflections as f32 / 100., cfg.look.reflections, Slide::Reflections),
             ] {

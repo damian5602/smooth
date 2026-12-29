@@ -214,7 +214,7 @@ pub struct Look {
     pub glass_fps: u16,
     pub reflections: u8,
     pub glass: Glass,
-    /// 0.3 (clear) – 0.95 (nearly solid).
+    /// 0.0 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     pub blur: u8,
     /// `#rrggbb`; empty follows the wallpaper.
@@ -882,7 +882,7 @@ impl Config {
         self.look.reflections = self.look.reflections.min(100);
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0., Palette::MAX_TINT) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -964,6 +964,26 @@ mod tests {
             assert_eq!(p.reflections, 1.);
             assert!(p.rim.a > classic.rim.a);
             assert!(p.text.contrast(p.solid) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn high_transparency_survives_reload_and_clears_both_gradient_stops() {
+        let mut c = Config::default();
+        for tint in [0.3, 0.1, 0.] {
+            c.look.tint = tint;
+            let mut look = Config::parse(&toml::to_string_pretty(&c).unwrap()).look;
+            assert_eq!(look.tint, tint);
+            for glass in [false, true] {
+                look.glass_theme = glass;
+                for dark in [false, true] {
+                    let (top, bottom) = look.palette(dark, Color::BLACK).tint;
+                    let scale = tint / 0.3;
+                    let (a, b) = if dark { (0.3, 0.38) } else { (0.566, 0.626) };
+                    assert!((top.a - a * scale).abs() < 1e-6);
+                    assert!((bottom.a - b * scale).abs() < 1e-6);
+                }
+            }
         }
     }
 
@@ -1209,6 +1229,7 @@ mod tests {
     #[test]
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
+        assert_eq!(Config::parse("[look]\ntint = -1.0").look.tint, 0.);
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
