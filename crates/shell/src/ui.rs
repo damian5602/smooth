@@ -446,21 +446,24 @@ pub fn download_ring(p: &Painter, c: &Palette, r: Rect, progress: Option<f32>, c
     }
 }
 
+pub fn draw_count(p: &Painter, c: &Palette, r: Rect, n: u32) {
+    let text = if n > 99 { "99+".into() } else { n.to_string() };
+    let width = 13. + (text.len() - 1) as f32 * 4.;
+    let corner = rect(r.right() - width, r.bottom() - 13., width, 13.);
+    p.fill(corner, 6.5, c.bad);
+    p.text(&text, corner, Ui::style(9., 700, Color::WHITE, Align::Center));
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Decorated(icon, pic, count, mic, cam) => {
             draw_sprite(p, c, icon, r);
-            let mut corner = rect(r.right() - 13., r.bottom() - 13., 13., 13.);
-            if let Some(b) = pic {
-                p.image_fit(b, corner, 1.);
-            } else if let Some(n) = count {
-                let s = if *n > 99 { "99+".into() } else { n.to_string() };
-                corner.w += (s.len() - 1) as f32 * 4.;
-                corner.x = r.right() - corner.w;
-                p.fill(corner, 6.5, c.bad);
-                p.text(&s, corner, Ui::style(9., 700, Color::WHITE, Align::Center));
+            if let Some(n) = count {
+                draw_count(p, c, r, *n);
+            } else if let Some(b) = pic {
+                p.image_fit(b, rect(r.right() - 13., r.bottom() - 13., 13., 13.), 1.);
             }
             for (show, glyph, x, col) in [(*mic, g::MIC, r.x, c.warn), (*cam, g::CAMERA, r.right() - 12., c.good)] {
                 if show {

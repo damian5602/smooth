@@ -630,12 +630,21 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         return LRESULT(at);
                     }
                 }
-                let through = if c.dwData == 0 { forward_appbar(w, c) } else { forward(m, w, l) };
+                if c.dwData == 0 {
+                    return forward_appbar(w, c);
+                }
                 if c.dwData != 1 || c.lpData.is_null() {
-                    return through;
+                    return forward(m, w, l);
                 }
                 let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
-                let Some(r) = parse(bytes) else { return through };
+                let Some(r) = parse(bytes) else { return forward(m, w, l) };
+                // Deliver the balloon before waiting for Explorer to acknowledge it.
+                if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
+                    if let Some(post) = HOST.with_borrow(|host| host.as_ref().map(|h| h.post.clone())) {
+                        post(Event::Balloon { hwnd: r.hwnd, title: r.title.clone(), body: r.info.clone() });
+                    }
+                }
+                let through = forward(m, w, l);
                 let mut ok = through;
                 let mut events = vec![];
                 let mut ask = vec![];
@@ -659,9 +668,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                             ok = LRESULT(0);
                         }
                         None => {}
-                    }
-                    if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
-                        events.push((host.post.clone(), Event::Balloon { hwnd: r.hwnd, title: r.title.clone(), body: r.info.clone() }));
                     }
                 });
                 for (p, e) in events {

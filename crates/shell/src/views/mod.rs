@@ -103,7 +103,7 @@ pub fn topics(w: &What) -> u32 {
         What::Widget(I::Batteries) => status | VIEW,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
-        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS | DOWNLOADS | PRIVACY,
+        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS | DOWNLOADS | PRIVACY | NOTES,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Disk) => STATS | ICONS,
         What::Widget(I::Cpu | I::Network) => STATS | ICONS | HISTORY_CURSOR,

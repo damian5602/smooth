@@ -659,6 +659,7 @@ pub struct State {
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
+    pub chat_badges: crate::chat::Badges,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -829,6 +830,7 @@ impl State {
             top: vec![],
             notes: vec![],
             notes_denied: false,
+            chat_badges: Default::default(),
             toast: None,
             code: None,
             shot: None,

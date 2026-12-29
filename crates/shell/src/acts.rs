@@ -401,6 +401,7 @@ impl App {
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.chat_badges = Default::default();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
@@ -803,6 +804,9 @@ impl App {
         }
     }
     fn dismiss(&mut self, id: u32) {
+        if let Some(note) = self.st.notes.iter().find(|n| n.id == id).or_else(|| self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == id)) {
+            self.st.chat_badges.dismiss(note);
+        }
         if id != 0 {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);

@@ -1121,6 +1121,9 @@ impl App {
             return;
         }
         if code == FLASH {
+            if self.st.owner.get(&h).and_then(|id| crate::chat::client(id)).is_some() {
+                self.to.notes(notify::Cmd::Changed);
+            }
             if h != self.st.active && self.st.attention.insert(h) {
                 self.dirty |= topic::APPS;
                 if let Some(id) = self.st.owner.get(&h).cloned() {
@@ -1204,6 +1207,12 @@ impl App {
             self.screen_time();
             self.st.active = h;
             self.st.attention.remove(&h);
+            if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == h) {
+                self.st.chat_badges.opened(&w.exe);
+            }
+            if let Some(id) = self.st.owner.get(&h) {
+                self.st.chat_badges.opened(id);
+            }
             self.dirty |= topic::APPS;
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
@@ -2691,12 +2700,17 @@ impl App {
             return;
         }
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
-            notify::Event::All(mut v, new) => {
+            notify::Event::Denied => {
+                self.st.notes_denied = true;
+                self.st.notes.clear();
+                self.st.chat_badges = Default::default();
+            }
+            notify::Event::All(mut v, mut new) => {
                 for n in &mut v {
                     self.st.fix_rustcord_sender(n);
                 }
                 self.st.notes_denied = false;
+                self.st.chat_badges.sync(&self.st.notes, &v, &mut new);
                 self.st.notes = v;
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
@@ -2719,7 +2733,9 @@ impl App {
         let text = format!("{}\n{}", n.title, n.body);
         let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
         self.said = (text, Instant::now());
-        if again || self.told_by_shot(&n.aumid) {
+        // The chat badge already paired tray copies. Distinct Windows alerts can have identical text.
+        let chat = n.id != 0 && crate::chat::client(&n.aumid).or_else(|| crate::chat::client(&n.app)).is_some();
+        if (again && !chat) || self.told_by_shot(&n.aumid) {
             return;
         }
         // The agents of T3 Code are told about by `agents`, which knows the thread.
@@ -2873,10 +2889,14 @@ impl App {
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Balloon { hwnd, title, body } => {
-                let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
+                // A balloon can arrive with the very first registration of its icon.
+                let exe = util::process_path(wins::pid(util::hwnd(hwnd))).unwrap_or_default();
                 let id = self.st.apps.iter().find(|a| !exe.is_empty() && a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 let mut n = notify::Note { id: 0, app: self.st.app_name(&id), aumid: id, title, body, at: util::now(), face: None, link: None };
                 self.st.fix_rustcord_sender(&mut n);
+                if self.to.notes.is_some() && self.st.chat_badges.balloon(&n) {
+                    self.dirty |= topic::APPS;
+                }
                 if !self.st.cfg.alerts.muted.contains(&n.aumid) {
                     self.toast(n);
                 }
@@ -3193,6 +3213,8 @@ impl App {
             self.to.notes(notify::Cmd::Stop);
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
+            self.st.chat_badges = Default::default();
+            self.dirty |= topic::NOTES;
             self.st.notes_denied = false;
         }
         if was.alerts.downloads != now.alerts.downloads {

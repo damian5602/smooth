@@ -143,13 +143,28 @@ fn detail(st: &State, i: Island) -> String {
 }
 
 fn unread(exe: &str, title: &str) -> Option<u32> {
-    if !matches!(exe.rsplit(['\\', '/']).next()?.to_ascii_lowercase().as_str(), "discord.exe" | "discordcanary.exe" | "discordptb.exe" | "rustcord.exe" | "rustcord.old" | "telegram.exe") {
+    if crate::chat::client(exe).is_none() && !exe.rsplit(['\\', '/']).next()?.eq_ignore_ascii_case("telegram.exe") {
         return None;
     }
     let s = title.trim();
     let n = s.strip_prefix('(').and_then(|s| s.split_once(')')).map(|x| x.0).or_else(|| s.strip_suffix(')').and_then(|s| s.rsplit_once('(')).map(|x| x.1))?;
     n.trim_end_matches('+').parse().ok().filter(|n| *n > 0)
 }
+
+pub(super) fn task_count(st: &State, t: &smooth_core::tasks::Task) -> Option<u32> {
+    let windows = || st.wins.iter().filter(|w| t.windows.contains(&w.hwnd));
+    if let Some(n) = windows().filter_map(|w| unread(&w.exe, &w.title)).max() {
+        return Some(n);
+    }
+    if st.chat_badges.is_empty() {
+        return None;
+    }
+    let client = crate::chat::client(&t.id)
+        .or_else(|| windows().find_map(|w| crate::chat::client(&w.exe)))
+        .or_else(|| st.app(&t.id).and_then(|a| crate::chat::client(&a.target).or_else(|| crate::chat::client(&a.name))))?;
+    st.chat_badges.count(client)
+}
+
 pub(super) fn task_ring(st: &State, t: &smooth_core::tasks::Task) -> Option<(Option<f32>, Color)> {
     use smooth_platform::tray::Pace;
     let native = t.windows.iter().filter_map(|h| st.native.get(h)).min_by_key(|p| p.percent);
@@ -842,8 +857,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 !paths.is_empty() && st.app_paths(&t.id).any(|a| paths.iter().any(|b| a.eq_ignore_ascii_case(b) || a.split_once('!').is_some_and(|(family, _)| family.eq_ignore_ascii_case(b))))
             };
             let (mic, cam) = (access(&st.in_use.microphone), access(&st.in_use.camera));
+            let count = task_count(st, t);
             let badge = t.windows.iter().find_map(|h| st.badges.get(h)).cloned();
-            let count = st.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).filter_map(|w| unread(&w.exe, &w.title)).max();
             let draw = if mic || cam || badge.is_some() || count.is_some() { Drawn::Decorated(Box::new(draw), badge, count, mic, cam) } else { draw };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
@@ -1465,6 +1480,21 @@ mod tests {
         assert_eq!(super::unread("Telegram.exe", "Telegram (4)"), Some(4));
         assert_eq!(super::unread("RustCord.exe", "(99+) Chat"), Some(99));
         assert_eq!(super::unread("editor.exe", "(12) Notes"), None);
+    }
+    #[test]
+    fn discord_pin_uses_windows_notifications_until_the_window_has_a_count() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let mut task = smooth_core::tasks::Task { id: "com.squirrel.Discord.Discord".into(), pinned: true, windows: vec![] };
+        let n = smooth_platform::notify::Note { id: 8, aumid: task.id.clone(), app: String::new(), title: "Test".into(), body: "Hi".into(), at: 42, face: None, link: None };
+        st.chat_badges.sync(&[], &[n], &mut vec![]);
+        assert_eq!(task_count(&st, &task), Some(1));
+        task.windows.push(10);
+        st.wins.push(smooth_platform::wins::Win { hwnd: 10, title: "Chat | Discord".into(), aumid: task.id.clone(), exe: r"C:\Apps\Discord.exe".into(), pid: 12, minimized: true, monitor: 1 });
+        assert_eq!(task_count(&st, &task), Some(1));
+        st.wins[0].title = "(12) Chat | Discord".into();
+        assert_eq!(task_count(&st, &task), Some(12));
     }
     #[test]
     fn explorer_progress_targets_the_copy_dialog() {

@@ -374,6 +374,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 if let Some((progress, col)) = task_ring(st, t) {
                     download_ring(ui.p, &c, icon.inset(-3., -3.), progress, col);
                 }
+                if let Some(count) = task_count(st, t) {
+                    draw_count(ui.p, &c, icon, count);
+                }
                 ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
                 if !t.windows.is_empty() {
                     let col = if st.alert(t) { c.warn } else { c.accent };

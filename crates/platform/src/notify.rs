@@ -49,6 +49,7 @@ pub enum Cmd {
 
 /// How long to wait before looking again when there is something to wait for, and when there is not.
 const TURN: Duration = Duration::from_millis(1500);
+const FOLLOW_UP: Duration = Duration::from_millis(150);
 const IDLE: Duration = Duration::from_secs(60);
 
 /// Windows counts tenths of a microsecond since 1601.
@@ -146,7 +147,7 @@ fn watch(tx: Sender<Cmd>) {
         let mut h = database().and_then(|p| FindFirstChangeNotificationW(&HSTRING::from(p.parent()?.as_os_str()), false, what).ok());
         loop {
             let told = h.is_some_and(|h| WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 && FindNextChangeNotification(h).is_ok());
-            if tx.send(Cmd::Changed).is_err() {
+            if tx.send(if told { Cmd::Changed } else { Cmd::Look }).is_err() {
                 break;
             }
             if !told {
@@ -155,12 +156,24 @@ fn watch(tx: Sender<Cmd>) {
                 }
             }
             // One notification is dozens of writes within a second.
-            std::thread::sleep(if told { Duration::from_millis(250) } else { TURN });
+            std::thread::sleep(if told { Duration::from_millis(80) } else { TURN });
         }
         if let Some(h) = h {
             let _ = FindCloseChangeNotification(h);
         }
     });
+}
+
+// A directory event may precede the SQLite commit. The WAL can also be reused
+// without changing the file size or visible timestamp.
+fn poll_delay(changed: bool, busy: Option<Duration>, quiet: bool, win10: bool) -> Duration {
+    if changed || busy.is_some_and(|elapsed| elapsed < TURN) {
+        FOLLOW_UP
+    } else if quiet && (!win10 || busy.is_some()) {
+        IDLE
+    } else {
+        TURN
+    }
 }
 
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
@@ -180,33 +193,27 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut seen: Option<HashSet<u32>> = None;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
-        let (mut looks, mut before) = (Looks::default(), Instant::now());
+        let mut looks = Looks::default();
+        let mut follow_up = false;
+        let win10 = !crate::util::win11();
         loop {
-            // The change event only works for packaged apps, so see whether something was written. Now and then look
-            // anyway: some run out.
-            match rx.recv_timeout(if looks.quiet() { IDLE.saturating_sub(before.elapsed()) } else { TURN }) {
+            // Windows 10 can miss the directory signal entirely. Keep the expensive WinRT fallback throttled.
+            let delay = poll_delay(std::mem::take(&mut follow_up), late.map(|at| at.elapsed()), looks.quiet(), win10 && !denied);
+            match rx.recv_timeout(delay) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
-                    looks.again();
                 }
                 Ok(Cmd::Clear) => {
                     let _ = l.ClearNotifications();
                     gone.extend(last.iter().map(|n| n.id));
-                    looks.again();
                 }
-                Ok(Cmd::Look) => looks.again(),
-                Ok(Cmd::Changed) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Cmd::Changed) => follow_up = true,
                 Ok(Cmd::Stop) | Err(_) => break,
             }
-            if before.elapsed() >= IDLE {
-                looks.again();
-            }
-            // Before the look: what is written during it counts for the next one.
-            if !looks.due(stamp()) {
-                continue;
-            }
-            before = Instant::now();
+            // Track writes during a read for extra retries, but never let a stale stamp suppress a signal.
+            looks.due(stamp());
             let access = l.GetAccessStatus();
             if !allowed(access.clone()) {
                 // It can be taken back at any time. No answer is not a no.
@@ -222,7 +229,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     (v.iter().map(|n| n.id).collect(), v)
                 }
                 // Windows may be busy with it.
-                None if late.get_or_insert_with(Instant::now).elapsed() < 5 * TURN => {
+                None if late.get_or_insert_with(Instant::now).elapsed() < TURN => {
                     looks.again();
                     continue;
                 }
@@ -269,6 +276,16 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_or_busy_database_gets_a_fast_second_look_without_idle_polling() {
+        assert_eq!(poll_delay(true, None, true, false), FOLLOW_UP);
+        assert_eq!(poll_delay(false, Some(Duration::ZERO), false, true), FOLLOW_UP);
+        assert_eq!(poll_delay(false, Some(TURN), false, false), TURN);
+        assert_eq!(poll_delay(false, None, true, false), IDLE);
+        assert_eq!(poll_delay(false, None, true, true), TURN);
+        assert_eq!(poll_delay(false, Some(TURN), true, true), IDLE);
+    }
 
     #[test]
     fn only_current_toasts_are_read() {
