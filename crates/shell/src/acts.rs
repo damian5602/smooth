@@ -108,7 +108,9 @@ impl App {
                 }
                 Err(e) => self.say(tr("That did not work"), &e.to_string()),
             },
+            Act::SettingsNav(page, first) => self.scroll_settings_nav(page, first),
             Act::FindSetting(page, island, y) => {
+                self.st.settings_nav = None;
                 self.st.island_options = island;
                 self.st.setting_scroll.set(Some(y));
                 self.open(What::Settings(page), Some(at.monitor), None);

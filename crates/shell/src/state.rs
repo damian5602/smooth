@@ -280,6 +280,7 @@ pub enum Claude {
 #[derive(Clone)]
 pub enum Act {
     FindSetting(Page, Option<Island>, f32),
+    SettingsNav(Page, usize),
     BrowserDownloads(bool),
     None,
     Open(What),
@@ -638,6 +639,7 @@ pub struct State {
     pub pill_choice: Option<Activity>,
     pub pill_transition: Option<(Instant, f32, f32)>,
     pub setting_scroll: std::cell::Cell<Option<f32>>,
+    pub settings_nav: Option<(Page, usize)>,
     pub downloads: Vec<os::downloads::Download>,
     pub local_notices: VecDeque<(String, String, To)>,
     pub download_notices: VecDeque<(os::downloads::Download, bool)>,
@@ -664,6 +666,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub app_volume: Option<(String, Option<f32>)>,
+    /// Width before the first wheel step on each monitor.
+    pub app_volume_widths: HashMap<isize, f32>,
     pub badges: HashMap<isize, Rc<Bitmap>>,
     pub native: HashMap<isize, os::tray::Progress>,
     pub tray: Vec<os::tray::Icon>,
@@ -806,6 +810,7 @@ impl State {
             pill_choice: None,
             pill_transition: None,
             setting_scroll: Default::default(),
+            settings_nav: None,
             downloads: vec![],
             local_notices: Default::default(),
             download_notices: VecDeque::new(),
@@ -829,6 +834,7 @@ impl State {
             shot: None,
             volume_until: None,
             app_volume: None,
+            app_volume_widths: HashMap::new(),
             badges: HashMap::new(),
             native: HashMap::new(),
             tray: vec![],

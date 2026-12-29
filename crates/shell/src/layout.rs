@@ -16,7 +16,12 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let placed = if st.cfg.bar.free_layout { free_placed(st, sh, ctx, grown) } else { classic_placed(st, sh, ctx, grown) };
+    let mut placed = if st.cfg.bar.free_layout { free_placed(st, sh, ctx, grown) } else { classic_placed(st, sh, ctx, grown) };
+    // With an expanded panel the meter must fit the existing slot. In particular,
+    // the tray would otherwise move the whole row back to keep its switches still.
+    if grown.is_none() && volume_slot(st, *ctx).is_some() {
+        fit_volume(&mut placed, bar::size(st, sh, *ctx, Island::Pill).0, ctx.w);
+    }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
@@ -32,6 +37,38 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+fn volume_slot(st: &State, ctx: Ctx) -> Option<f32> {
+    let width = *st.app_volume_widths.get(&ctx.monitor)?;
+    (st.app_volume.is_some() && st.volume_until.is_some_and(|t| t > std::time::Instant::now()) && !st.update.busy()).then_some(width)
+}
+
+// Keep the edge facing the app icons fixed. Only push neighbours on the far side,
+// using up custom gaps first and shortening the meter before losing any island.
+fn fit_volume(row: &mut [Placed<Island>], desired: f32, width: f32) {
+    let Some(at) = row.iter().position(|p| p.kind == Island::Pill) else { return };
+    let Some(apps) = row.iter().position(|p| p.kind == Island::Apps) else { return };
+    let (left, rest) = row.split_at_mut(at);
+    let (pill, right) = rest.split_first_mut().unwrap();
+    let occupied = |items: &[Placed<Island>]| MARGIN + items.iter().map(|p| p.w + GAP).sum::<f32>();
+    if at < apps {
+        let end = pill.x + pill.w;
+        pill.w = desired.min((end - occupied(left)).max(pill.w));
+        pill.x = end - pill.w;
+        let mut limit = pill.x;
+        for p in left.iter_mut().rev() {
+            p.x = p.x.min(limit - GAP - p.w);
+            limit = p.x;
+        }
+    } else {
+        pill.w = desired.min((width - occupied(right) - pill.x).floor().max(pill.w));
+        let mut limit = pill.x + pill.w;
+        for p in right {
+            p.x = p.x.max(limit + GAP);
+            limit = p.x + p.w;
+        }
+    }
+}
+
 fn app_padding(st: &State) -> f32 {
     10.0 + st.game_status.width() + st.cs2.map_or(0., |_| st.cs2_status.width()) + bar::SLOT * if st.cfg.bar.task_view { 2.0 } else { 1.0 }
 }
@@ -42,6 +79,11 @@ fn island_width(st: &State, sh: &Shared, ctx: Ctx, kind: Island, open: Option<Is
     }
     if kind == Island::Printers && open != Some(kind) && st.cfg.bar.hide_offline_printers && !st.printers.connected(st.cfg.bar.printers.len()) {
         return None;
+    }
+    if kind == Island::Pill {
+        if let Some(width) = volume_slot(st, ctx) {
+            return Some(width);
+        }
     }
     let w = bar::size(st, sh, ctx, kind).0;
     (kind != Island::Tray || w > 0.0).then_some(w)
@@ -268,6 +310,85 @@ mod tests {
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }
+    #[test]
+    fn app_volume_keeps_the_same_icons_under_the_pointer() {
+        use smooth_core::config::Island::*;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        st.tasks = (0..20).map(|id| smooth_core::tasks::Task { id: id.to_string(), pinned: true, windows: vec![] }).collect();
+        let find = |row: &[(Island, Rect)], k| row.iter().find(|p| p.0 == k).unwrap().1;
+        for (free, edge, order) in [
+            (false, Edge::Bottom, vec![Cpu, Pill, Apps, Status, ShowDesktop]),
+            (false, Edge::Top, vec![Status, Apps, Cpu, Pill, Memory]),
+            (true, Edge::Top, vec![Pill, Cpu, Apps, Status]),
+            (true, Edge::Bottom, vec![Apps, Status, Pill, Cpu]),
+        ] {
+            st.cfg.bar.order = order;
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.free_layout = free;
+            for w in [800., 1366., 2560.] {
+                ctx.w = w;
+                let before = islands(&st, &sh, &mut ctx, None);
+                let slots = ctx.apps;
+                let panel = Some((Status, (360., 420.)));
+                let expanded = islands(&st, &sh, &mut ctx, panel);
+                let pill = find(&before, Pill);
+                let apps = find(&before, Apps);
+                st.app_volume_widths.insert(ctx.monitor, pill.w);
+                st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
+                for (name, level) in [("A long program name with many words", Some(0.01)), ("X", Some(1.)), ("Player", None)] {
+                    st.app_volume = Some((name.into(), level));
+                    let after = islands(&st, &sh, &mut ctx, None);
+                    assert_eq!(find(&after, Apps), apps);
+                    assert_eq!(ctx.apps, slots);
+                    assert_eq!(before.len(), after.len());
+                    let shown = find(&after, Pill);
+                    if pill.x < apps.x {
+                        assert_eq!(shown.right(), pill.right());
+                    } else {
+                        assert_eq!(shown.x, pill.x);
+                    }
+                    if w == 2560. && level.is_some() {
+                        assert_eq!(shown.w, bar::size(&st, &sh, ctx, Pill).0);
+                        assert!(shown.w > pill.w);
+                    }
+                    assert!(after.iter().all(|(_, r)| r.x >= MARGIN && r.right() <= w - MARGIN), "{after:?}");
+                    assert!(after.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x), "{after:?}");
+                }
+                assert_eq!(islands(&st, &sh, &mut ctx, panel), expanded);
+                st.volume_until = None;
+                assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+            }
+        }
+    }
+
+    #[test]
+    fn app_volume_uses_the_actual_side_and_available_gaps_on_each_monitor() {
+        use smooth_core::config::Island::*;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1600., 900.);
+        st.cfg.bar.free_layout = true;
+        st.cfg.bar.order = vec![Pill, Apps, Status];
+        st.cfg.bar.positions.insert(Pill, 0.9);
+        st.cfg.bar.positions.insert(Status, 0.1);
+        let before = islands(&st, &sh, &mut ctx, None);
+        let old = before.last().unwrap().1;
+        assert_eq!(before[2].0, Pill);
+        st.app_volume_widths.insert(0, old.w);
+        st.app_volume_widths.insert(1, old.w + 40.);
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
+        st.app_volume = Some(("Player with a long name".into(), Some(0.9)));
+        let after = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(before[..2], after[..2]);
+        assert_eq!(after[2].1.x, old.x);
+        assert_eq!(after[2].1.right(), ctx.w - MARGIN);
+        ctx.monitor = 1;
+        let other = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(other[2].1.x, pos_to_x(0.9, old.w + 40., ctx.w, MARGIN));
+        let opened = islands(&st, &sh, &mut ctx, Some((Pill, (460., 440.))));
+        assert_eq!(opened.iter().find(|p| p.0 == Pill).unwrap().1.w, 460.);
+    }
+
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
         let sh = shared();

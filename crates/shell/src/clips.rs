@@ -153,6 +153,14 @@ impl App {
         self.dirty |= topic::LISTS;
     }
     pub fn open_clips(&mut self) {
+        // Catch a missed WM_CLIPBOARDUPDATE without importing pre-existing clipboard contents.
+        if self.st.cfg.feeds.clipboard {
+            let current = clipboard::sequence();
+            if current != 0 && current != self.clip_sequence {
+                self.clip_sequence = current;
+                let _ = self.to.clips.send(());
+            }
+        }
         self.st.drafts.insert(Field::Clips, TextBox::default());
         self.st.now = util::local_now();
         self.sort_clips(Sort::All);

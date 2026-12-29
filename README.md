@@ -9,12 +9,11 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 **Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-## [What's new in 0.7.28](docs/releases/0.7.28.md)
+## [What's new in 0.7.29](docs/releases/0.7.29.md)
 
-Click a Codex or Claude alert to return to its window. Hold **Ctrl** and scroll over an app icon to see its volume in the pill. Smooth now tracks Opera and Opera GX downloads, measures app speeds in the background when enabled and retries missing Windows tray icons.
+Smooth retries clipboard reads when another app is busy. On smaller screens, scroll the settings sidebar with the wheel or the arrows below the list. Hold **Ctrl** and scroll over an app icon to adjust its volume without moving the icon under the pointer.
 
-![Codex CLI permission request](docs/releases/0.7.28/pill-codex.png)
-![App volume in the pill](docs/releases/0.7.28/preview.png)
+![Privacy settings with a scrollable sidebar on a short screen](docs/releases/0.7.29/preview.png)
 
 ## Windows and Linux features
 
@@ -101,7 +100,7 @@ Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you w
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
 closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
 
-![Clipboard history with search](docs/releases/0.6.22/clips.png)
+![Clipboard history with search](docs/releases/0.7.29/clipboard.png)
 
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
@@ -231,7 +230,7 @@ The version shown above is an example. Click the version to read the release not
 **Dismiss** skips that version across restarts. You can still install it from **Settings → About**.
 Smooth can restore its previous executable if startup fails.
 
-![The release notes window](docs/releases/0.7.28/news.png)
+![The release notes window](docs/releases/0.7.29/news.png)
 
 ## Optional integrations
 

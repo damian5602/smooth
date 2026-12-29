@@ -1,5 +1,6 @@
 //! Reading and writing the clipboard. Anything a password manager marks as secret is ignored.
 use crate::image::Pixels;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -7,6 +8,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HWND_MESSAGE};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Clip {
@@ -20,14 +22,19 @@ pub enum Clip {
 struct Open;
 impl Open {
     fn new(owner: isize) -> Option<Open> {
-        // Another program may be holding it for a moment.
-        for _ in 0..8 {
+        Self::within(owner, Duration::from_millis(40))
+    }
+    fn within(owner: isize, timeout: Duration) -> Option<Open> {
+        let start = Instant::now();
+        loop {
             if unsafe { OpenClipboard(Some(crate::util::hwnd(owner))) }.is_ok() {
                 return Some(Open);
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            if start.elapsed() >= timeout {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
-        None
     }
 }
 impl Drop for Open {
@@ -39,7 +46,7 @@ impl Drop for Open {
 }
 
 /// The window that last put something in.
-pub fn owner() -> isize {
+fn owner() -> isize {
     unsafe { GetClipboardOwner() }.map_or(0, crate::util::id)
 }
 /// The program that window belongs to, if it can be told.
@@ -90,23 +97,28 @@ pub fn read(owner: isize) -> Option<Clip> {
     read_open()
 }
 
+/// A distinct handle keeps other readers using NULL from closing our clipboard.
+pub fn reader() -> isize {
+    unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) }.map_or(0, crate::util::id)
+}
+
+pub fn sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
+}
+
 /// For keeping, so secrets are left out.
 /// Several notifications may refer to the same clipboard contents. Check while
 /// open, before copying or decoding a potentially large bitmap. Zero is unknown.
-pub fn read_changed(owner: isize, last: &mut u32) -> Option<Clip> {
-    unsafe {
-        let _open = Open::new(owner)?;
-        let sequence = GetClipboardSequenceNumber();
-        if sequence != 0 && sequence == *last {
-            return None;
-        }
-        if secret() {
-            return None;
-        }
-        let clip = read_open()?;
-        *last = GetClipboardSequenceNumber();
-        Some(clip)
+pub fn read_changed(reader: isize, host: isize, last: &mut u32) -> Option<Clip> {
+    // Background thread only. The owner might change while we wait.
+    let _open = Open::within(reader, Duration::from_secs(2))?;
+    let current = sequence();
+    if (current != 0 && current == *last) || owner() == host || secret() {
+        return None;
     }
+    let clip = read_open()?;
+    *last = sequence();
+    Some(clip)
 }
 
 fn has(format: u32) -> bool {
@@ -274,6 +286,37 @@ fn write_as(owner: isize, c: &Clip, secret: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clipboard_text_handles_unicode_and_null_padding() {
+        let data: Vec<u16> = "Zażółć 📋".encode_utf16().chain([0, 0, 0]).collect();
+        unsafe {
+            let g = GlobalAlloc(GMEM_FIXED, data.len() * 2).unwrap();
+            std::ptr::copy_nonoverlapping(data.as_ptr(), g.0 as *mut u16, data.len());
+            assert_eq!(text_in(g).as_deref(), Some("Zażółć 📋"));
+            let _ = GlobalFree(Some(g));
+        }
+    }
+
+    #[test]
+    #[ignore = "briefly locks the Windows clipboard without reading or writing it"]
+    fn history_can_wait_out_a_busy_clipboard() {
+        let holder = reader();
+        assert_ne!(holder, 0);
+        let lock = Open::new(holder).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let window = reader();
+            assert!(window != 0 && window != holder);
+            assert!(Open::new(window).is_none());
+            tx.send(()).unwrap();
+            assert!(Open::within(window, Duration::from_secs(2)).is_some());
+        });
+        rx.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(120));
+        drop(lock);
+        worker.join().unwrap();
+    }
+
     #[test]
     fn pages_with_passwords_are_told_apart() {
         assert!(from_passwords(b"https://passwords.google.com/entry/1?x=2\0"));

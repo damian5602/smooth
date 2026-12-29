@@ -276,6 +276,7 @@ pub struct App {
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
     // What was copied; see `clips`.
+    pub clip_sequence: u32,
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
     pub shots: smooth_core::stash::ShotOffers,
@@ -397,6 +398,7 @@ impl App {
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
+            clip_sequence: os::clipboard::sequence(),
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -1018,6 +1020,7 @@ impl App {
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
+                    self.clip_sequence = os::clipboard::sequence();
                     let _ = self.to.clips.send(());
                 }
             }
@@ -1262,6 +1265,15 @@ impl App {
                 }
             }
             Msg::AppVolume(result) => {
+                // Repeated steps must keep the original footprint, even if a toast expires.
+                if st.app_volume.is_none() || st.pill() != Pill::Volume {
+                    st.app_volume_widths.clear();
+                    for screen in self.screens.iter().filter(|s| s.island(Island::Apps).is_some()) {
+                        if let Some(pill) = screen.surface(Slot::Bar(Island::Pill)).filter(|s| s.what == What::Island(Island::Pill)) {
+                            st.app_volume_widths.insert(screen.m.id, pill.rect.w);
+                        }
+                    }
+                }
                 self.volume_shown();
                 self.st.app_volume = Some(result);
             }
@@ -2623,6 +2635,7 @@ impl App {
         }
         self.st.drafts.remove(&Field::SettingsSearch);
         self.shown.settings = None;
+        self.st.settings_nav = None;
         if self.st.update.newer().is_none() {
             self.st.preview = None;
         }
@@ -3145,6 +3158,9 @@ impl App {
             self.look_around();
         } else if was.bar.changes != now.bar.changes {
             self.take_keys();
+        }
+        if was.feeds.clipboard != now.feeds.clipboard {
+            self.clip_sequence = os::clipboard::sequence();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

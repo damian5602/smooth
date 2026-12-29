@@ -44,7 +44,7 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 
 ## Pasek i skróty
 
-- Przypięte aplikacje można grupować w foldery. Ikony pokazują nakładki Windows, licznik z tytułów komunikatorów Discord, RustCord i Telegram, aktywność mikrofonu i kamery oraz natywny postęp ITaskbarList3. Operacje Eksploratora widać też w pill. Ctrl i kółko myszy regulują sesje dźwiękowe aplikacji. Pill przez 1,5 s pokazuje jej nazwę i najwyższą odczytaną głośność sesji.
+- Przypięte aplikacje można grupować w foldery. Ikony pokazują nakładki Windows, licznik z tytułów komunikatorów Discord, RustCord i Telegram, aktywność mikrofonu i kamery oraz natywny postęp ITaskbarList3. Operacje Eksploratora widać też w pill. Ctrl i kółko myszy regulują sesje dźwiękowe aplikacji. Pill przez 1,5 s pokazuje nazwę aplikacji i najwyższą odczytaną głośność sesji. Rozszerza się w stronę przeciwną do ikon aplikacji, a przy braku miejsca zachowuje widoczny procent.
 - Przy ikonach gier Smooth pokazuje zabójstwa drużyn i czas odrodzenia w LoL z Live Client Data API oraz wynik CT/T i oczekiwanie na rundę w CS2 z opcjonalnego Game State Integration. Przy ikonie CS2 widać też stan połączenia i menu gry. Diagnostyka zapisuje stan odbiornika bez informacji o graczach.
 - Próbkowanie zasobów zależy od aktywności i widoczności. Podczas gry tryb oszczędzania ogranicza pracę w tle. Obsługiwane są odczyty mocy AMD Zen przez PawnIO oraz GPU przez ADL i NVML, ostrzeżenia temperatur i skoków użycia CPU lub RAM przez aplikacje.
 
@@ -58,7 +58,7 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 - Pigułka pokazuje pobieranie gier, procent i szacowany czas do końca, gdy są dostępne. Smooth sprawdza aktywne pobierania Steam co 2 s, pozostałe aktywne źródła co 750 ms, a przy braku pobrań co 5 s lub co 10 s podczas oszczędzania w grze. Epic 0.139.0 korzysta z kolejki i dziennika eglv2 oraz UI Automation. Moduł pobierania czyta lokalne manifesty i dzienniki Steam, Epic Games oraz Heroic, a dla wybranych innych klientów procent w tytule okna. Pasek pomija wspólny pakiet Steamworks. Postęp gry w Steam wynika z dziennika pobierania i manifestów. Przy jednej grze między zapisami dziennika Smooth oznacza szacunek na podstawie zapisów procesu Steam znakiem „≈”. Kliknięcie pigułki otwiera panel główny. Kliknięcie alertu przywołuje dostępne okno klienta. Alerty o ukończeniu i błędzie współdzielą kolejkę z drukarkami i respektują wyciszenie. Monitor można wyłączyć w sekcji Powiadomienia.
 - Panel powiadomień śledzi zmiany bazy powiadomień Windows i czyta ją w trybie tylko do odczytu. W razie problemu pobiera listę przez systemowe API.
 - Panel multimediów obsługuje sesje odtwarzania Windows, w tym Spotify. Pozwala wybrać sesję lub śledzić domyślną, sterować odtwarzaniem i przewijać, gdy aplikacja to umożliwia.
-- Ustawienia działają w osobnym oknie Windows z zaokrąglonymi rogami bez cienia. Można je przesuwać i minimalizować. Zmiana aktywnego okna oraz otwarcie Startu lub widgetu pozostawiają ustawienia otwarte.
+- Ustawienia działają w osobnym oknie Windows z zaokrąglonymi rogami bez cienia. Można je przesuwać i minimalizować. Wysokość dopasowuje się do dostępnego miejsca. Na niskim ekranie boczne menu ma własne przewijanie kółkiem i przyciski góra/dół. Zmiana aktywnego okna oraz otwarcie Startu lub widgetu pozostawiają ustawienia otwarte.
 - Postęp indeksowania jest widoczny wyłącznie w ustawieniach wyszukiwarki.
 - Menu Start i wyszukiwarka rozwijają się z paska ikon aplikacji, także przy otwieraniu klawiaturą.
 - Widgety paska i pogoda rozwijają się w miejscu kliknięcia w stronę środka ekranu. Opcja „Pływające panele” pozwala wyświetlać je osobno.
@@ -68,7 +68,7 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 
 ## Dane i integracje
 
-- Historia schowka obsługuje rozpoznawanie tekstu przez Windows OCR, kody QR dla linków i wygaszanie nieprzypiętych pozycji. W standardowej lokalizacji nowe zapisy zabezpiecza DPAPI. Własny katalog SMOOTH_HOME pozostaje przenośny. Udostępniony obraz pozostaje zwykłym plikiem PNG.
+- Czytnik historii schowka czeka w tle na zwolnienie schowka przez inne aplikacje. Przy otwieraniu historii Smooth sprawdza też, czy Windows pominął powiadomienie o zmianie. Historia schowka obsługuje rozpoznawanie tekstu przez Windows OCR, kody QR dla linków i wygaszanie nieprzypiętych pozycji. W standardowej lokalizacji nowe zapisy zabezpiecza DPAPI. Własny katalog SMOOTH_HOME pozostaje przenośny. Udostępniony obraz pozostaje zwykłym plikiem PNG.
 - Ustawienia prywatności umożliwiają eksport i import TOML. Połączenia kalendarzy, Home Assistant, drukarek, źródła AI i ustawienia czytników sprzętowych pozostają lokalne.
 
 - Opcjonalne hooki Codex CLI i Claude Code przekazują do pill zakończenie tury i prośbę o zgodę, a w Claude także oczekiwanie na odpowiedź. Kliknięcie aktywuje rozpoznane okno terminala lub aplikacji. Hook przekazuje typ zdarzenia i uchwyt okna. Treść sesji pozostaje poza paskiem.

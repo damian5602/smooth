@@ -7,11 +7,12 @@ Smooth rendered the screenshots with sample data. The game icons use initials in
 ![App icons, League of Legends and Counter-Strike 2](images/game-status.png)
 
 - Right-click a pinned app, choose **Folder**, then choose another pin. Open the folder to launch or switch apps, add more pins or dissolve the folder. Removing a folder keeps the pins.
-- Hold **Ctrl** and scroll over an app icon to adjust matching sessions on the active sound device by two percentage points per wheel step. The pill shows the app name and the highest level Windows reports for those sessions for 1.5 seconds. If no session responds, it shows **Not available**.
+- Hold **Ctrl** and scroll over an app icon to adjust matching sessions on the active sound device by two percentage points per wheel step. The pill shows the app name and the highest level Windows reports for those sessions for 1.5 seconds. The pill expands away from the app icons to keep the same icon under the pointer. On crowded bars it shortens the meter or hides the name to keep the percentage visible. If no session responds, it shows **Not available**.
 - Microphone and camera indicators use Windows activity reports. Discord, RustCord and Telegram show a count when the title includes one. Smooth can also display an app's own overlay badge. Some clients supply only a dot.
 - When Smooth replaces the Windows taskbar, the ring prefers [native app progress](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-itaskbarlist3). Explorer operations such as copying files also appear in the pill. Click the pill to return to the window. An app has to report progress for this to work.
 
-![Per-app volume feedback](releases/0.7.28/preview.png)
+![Before changing the volume](releases/0.7.29/before.png)
+![App icons stay in place during the volume change](releases/0.7.29/volume.png)
 
 ## Bar and quick settings
 

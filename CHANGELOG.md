@@ -2,6 +2,10 @@
 
 Each fork release has its own English notes and screenshots. The same notes appear in Smooth and on GitHub.
 
+## 0.7.29
+
+[Clipboard retries, a scrollable settings sidebar and stable app icons during volume changes](docs/releases/0.7.29.md)
+
 ## 0.7.28
 
 [Clickable alerts, app volume, Opera downloads, background network speeds and Windows 10 tray fixes](docs/releases/0.7.28.md)

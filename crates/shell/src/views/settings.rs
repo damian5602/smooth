@@ -12,8 +12,29 @@ use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
 pub const W: f32 = 880.0;
-pub const H: f32 = 620.0;
-const NAV: f32 = 216.0;
+const NAV_FIXED: f32 = 2. * 14. + 46. + 6. + 42. + 4.;
+const NAV_ROW: f32 = 37.;
+const NAV_MIN: f32 = 32.;
+pub const H: f32 = NAV_FIXED + NAV_ROW * Page::ALL.len() as f32;
+pub const NAV: f32 = 216.0;
+
+// Keep search and the page controls fixed. Only whole rows receive clicks.
+pub fn nav_range(height: f32, page: Page, scroll: Option<(Page, usize)>) -> std::ops::Range<usize> {
+    let n = Page::ALL.len();
+    let rows = ((height - NAV_FIXED) / NAV_MIN).floor() as usize;
+    if rows >= n {
+        return 0..n;
+    }
+    let count = rows.saturating_sub(1).max(1);
+    let mut first = scroll.map_or(0, |(_, i)| i.min(n - count));
+    if scroll.is_none_or(|(old, _)| old != page) {
+        let active = if page == Page::Assistant { Page::Feeds } else { page };
+        let index = Page::ALL.iter().position(|&p| p == active).unwrap_or(0);
+        first = first.clamp((index + 1).saturating_sub(count), index);
+    }
+    first..first + count
+}
+
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
@@ -54,8 +75,22 @@ pub fn draw(ui: &mut Ui, p: Page) {
     }
     ui.field(field, Field::SettingsSearch, tr("Search"), Some(g::SEARCH), 13.);
     nav.cut_top(4.);
-    for x in Page::ALL {
-        let r = nav.cut_top(37.0).inset(0.0, 1.5);
+    let range = nav_range(a.h, p, ui.st.settings_nav);
+    if range.len() < Page::ALL.len() {
+        let mut footer = nav.cut_bottom(NAV_MIN);
+        let up = footer.cut_left(34.);
+        let down = footer.cut_right(34.);
+        if range.start > 0 {
+            ui.icon_button(up, g::UP, tr("Move up"), Act::SettingsNav(p, range.start.saturating_sub(range.len())));
+        }
+        if range.end < Page::ALL.len() {
+            ui.icon_button(down, g::DOWN, tr("Move down"), Act::SettingsNav(p, range.end.min(Page::ALL.len() - range.len())));
+        }
+        ui.center(&format!("{}–{} / {}", range.start + 1, range.end, Page::ALL.len()), footer, 12., 400, c.dim);
+    }
+    let row = (nav.h / range.len() as f32).min(NAV_ROW);
+    for &x in &Page::ALL[range] {
+        let r = nav.cut_top(row).inset(0.0, 1.5);
         let on = x == p || (p == Page::Assistant && x == Page::Feeds);
         let (gl, name) = page(x);
         if on {
@@ -1273,4 +1308,29 @@ fn calendar_card(l: &mut List, i: usize, calendar: &Calendar) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_shows_all_pages_or_scrolls_to_them_at_high_dpi() {
+        let n = Page::ALL.len();
+        for height in [H, 620., 768. / 1.25 - 90., 720. / 1.5 - 90., 768. / 2. - 90.] {
+            let first = nav_range(height, Page::General, None);
+            assert_eq!(first.start, 0);
+            assert_eq!(first.len() == n, height >= NAV_FIXED + n as f32 * NAV_MIN);
+            let controls = if first.len() < n { NAV_MIN } else { 0. };
+            assert!(first.len() as f32 * NAV_MIN + controls <= height - NAV_FIXED);
+            let last = nav_range(height, Page::General, Some((Page::General, usize::MAX)));
+            assert_eq!(last.end, n);
+            assert_eq!(last.len(), first.len());
+            for (i, &page) in Page::ALL.iter().enumerate() {
+                assert!(nav_range(height, page, None).contains(&i));
+                assert!(nav_range(height, page, Some((Page::General, 0))).contains(&i));
+            }
+            assert_eq!(nav_range(height, Page::Assistant, None), nav_range(height, Page::Feeds, None));
+        }
+    }
 }

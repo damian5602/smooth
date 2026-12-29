@@ -1288,31 +1288,50 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
         }
         Pill::Volume => {
             f.gap(16.0);
+            let mut meter = 130.0;
             let v = if let Some((name, level)) = &st.app_volume {
-                let w = f.sh.measure(name, 13., 600, None).0.ceil().min(144.) + 1.;
-                f.add(w, |ui, r| ui.text(name, r, 13., 600, c.text));
-                f.gap(10.);
+                let room = f.ui.as_ref().map_or(f32::INFINITY, |ui| (ui.p.area().w - 32.).max(0.));
+                let name_w = f.sh.measure(name, 13., 600, None).0.ceil().min(144.) + 1.;
                 let Some(level) = level else {
-                    f.text(tr("Not available"), 12., 400, c.dim);
+                    let label = tr("Not available");
+                    let label_w = f.sh.measure(label, 12., 400, None).0.ceil() + 1.;
+                    let w = name_w.min(room - label_w - 10.);
+                    if w >= 24. {
+                        f.add(w, |ui, r| ui.text(name, r, 13., 600, c.text));
+                        f.gap(10.);
+                    }
+                    f.add(label_w.min(room), |ui, r| ui.text(label, r, 12., 400, c.dim));
                     f.gap(16.);
                     return;
                 };
+                // Reserve the percentage first, including on a fully occupied bar.
+                let available = room - f.sh.measure("100%", 13., 600, None).0.ceil() - 1. - 12.;
+                let w = name_w.min(available - 22. - 32.);
+                if w >= 24. || w == name_w {
+                    f.add(w, |ui, r| ui.text(name, r, 13., 600, c.text));
+                    f.gap(22.);
+                    meter = (available - w - 22.).min(meter);
+                } else {
+                    meter = available.min(meter);
+                }
                 *level
             } else {
                 f.icon(volume_glyph(st), 16.0, c.text);
+                f.gap(12.0);
                 if st.sound.muted {
                     0.0
                 } else {
                     st.sound.volume
                 }
             };
-            f.gap(12.0);
-            f.add(130.0, |ui, r| {
-                let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
-                ui.p.fill(b, 3.0, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
-            });
-            f.gap(12.0);
+            if meter >= 6. {
+                f.add(meter, |ui, r| {
+                    let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+                    ui.p.fill(b, 3.0, c.track);
+                    ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+                });
+                f.gap(12.0);
+            }
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }

@@ -740,10 +740,31 @@ impl App {
         self.after(Tick::Save, 400);
     }
 
+    pub fn scroll_settings_nav(&mut self, page: Page, first: usize) {
+        self.st.settings_nav = Some((page, first));
+        self.show_focus(None);
+        self.hover = None;
+        self.dirty |= topic::VIEW;
+    }
+
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if slot == Slot::Settings {
+            use crate::views::settings;
+            let surface = self.screens[n].surface(slot).unwrap();
+            if let What::Settings(page) = surface.what {
+                if x < surface.rect.x + settings::NAV {
+                    let range = settings::nav_range(surface.rect.h, page, self.st.settings_nav);
+                    let first = range.start.saturating_add_signed(-delta.signum() as isize).min(Page::ALL.len() - range.len());
+                    if first != range.start {
+                        self.scroll_settings_nav(page, first);
+                    }
+                    return;
+                }
+            }
+        }
         let action = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, _)| &s.act);
         if let Some(Act::Ha(crate::ha::Action::Light(id))) = action {
             self.ha_light(&id.clone(), Some(delta));
