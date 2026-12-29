@@ -190,7 +190,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         body: (*body).into(),
                         at: st.now,
                         face: None,
-                        link: None,
+                        click: None,
                     });
                 }
             }
@@ -634,7 +634,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                             body: if failed { "K1 Max · Heater error" } else { "K1 Max · spool_holder.gcode" }.into(),
                             at: st.now,
                             face: None,
-                            link: None,
+                            click: None,
                         };
                         st.toast = Some(Toast { note, until: soon, to: To::Printer { index: 0, failed } });
                     }
@@ -1119,7 +1119,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         body: body.into(),
         at: utc - ago,
         face: None,
-        link: None,
+        click: None,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

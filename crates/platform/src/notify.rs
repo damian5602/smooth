@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{click, face, lines, Click, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -12,7 +12,9 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+use windows::Win32::UI::Notifications::INotificationActivationCallback;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -26,8 +28,7 @@ pub struct Note {
     /// Seconds since 1970, UTC.
     pub at: i64,
     pub face: Option<Face>,
-    /// Where a click leads, when the notification says so itself.
-    pub link: Option<String>,
+    pub click: Option<Click>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -50,7 +51,6 @@ pub enum Cmd {
 /// How long to wait before looking again when there is something to wait for, and when there is not.
 const TURN: Duration = Duration::from_millis(1500);
 const FOLLOW_UP: Duration = Duration::from_millis(150);
-const IDLE: Duration = Duration::from_secs(60);
 
 /// Windows counts tenths of a microsecond since 1601.
 const SECOND: i64 = 10_000_000;
@@ -82,10 +82,10 @@ fn read(known: &[Note]) -> Option<Vec<Note>> {
 }
 fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
     // One that has run out stays there for a while. Some are only good until Windows starts anew.
-    const ALL: &CStr = c"SELECT n.Id, n.Payload, h.PrimaryId, n.ArrivalTime, CASE WHEN n.ExpiresOnReboot IN (1, 'TRUE') THEN n.BootId END FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'toast' AND (coalesce(n.ExpiryTime, 0) = 0 OR n.ExpiryTime > ?1)";
+    const ALL: &CStr = c"SELECT n.Id, n.Payload, h.PrimaryId, n.ArrivalTime, CASE WHEN n.ExpiresOnReboot IN (1, 'TRUE') THEN n.BootId END, n.Tag FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'toast' AND (coalesce(n.ExpiryTime, 0) = 0 OR n.ExpiryTime > ?1)";
     let mut out = vec![];
     for row in db.rows(ALL, (now + EPOCH) * SECOND)? {
-        let [id, xml, sender, at, boot] = <[String; 5]>::try_from(row).ok()?;
+        let [id, xml, sender, at, boot, tag] = <[String; 6]>::try_from(row).ok()?;
         // The clock may have been set a little since then.
         if boot.parse::<i64>().is_ok_and(|b| b != 0 && b.saturating_add(300 * SECOND) < booted) {
             continue;
@@ -100,7 +100,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             body: lines.join("\n"),
             at: at.parse::<i64>().unwrap_or(0) / SECOND - EPOCH,
             face: face(&xml),
-            link: link(&xml),
+            click: click(&xml, &tag),
         });
     }
     Some(out)
@@ -127,8 +127,18 @@ fn ask(n: &UserNotification) -> Result<Note> {
         body: lines.join("\n"),
         at: n.CreationTime()?.UniversalTime / SECOND - EPOCH,
         face: None,
-        link: None,
+        click: None,
     })
+}
+
+/// Only the original sender knows which chat belongs to a Windows notification tag.
+pub fn click_electron(aumid: &str, words: &str) -> bool {
+    let Some(class) = crate::apps::electron_listener(aumid) else { return false };
+    unsafe {
+        let Ok(who) = CoCreateInstance::<_, INotificationActivationCallback>(&class, None, CLSCTX_LOCAL_SERVER) else { return false };
+        let _ = CoAllowSetForegroundWindow(&who, None);
+        who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &[]).is_ok()
+    }
 }
 
 /// Removing or clearing a notification through the listener does not always take: Windows keeps handing
@@ -139,38 +149,23 @@ fn still_gone(gone: &mut HashSet<u32>, present: &[u32]) {
     gone.retain(|id| present.contains(id));
 }
 
-/// Windows tells when something is written to the folder of the list, so nobody has to go and see. If it does not, this
-/// is a clock.
+/// A signal wakes the reader early. The regular metadata check works even without a watcher.
 fn watch(tx: Sender<Cmd>) {
     crate::util::thread("notifications-watch", move || unsafe {
         let what = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_FILE_NAME;
-        let mut h = database().and_then(|p| FindFirstChangeNotificationW(&HSTRING::from(p.parent()?.as_os_str()), false, what).ok());
-        loop {
-            let told = h.is_some_and(|h| WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 && FindNextChangeNotification(h).is_ok());
-            if tx.send(if told { Cmd::Changed } else { Cmd::Look }).is_err() {
-                break;
-            }
-            if !told {
-                if let Some(h) = h.take() {
-                    let _ = FindCloseChangeNotification(h);
-                }
-            }
+        let Some(h) = database().and_then(|p| FindFirstChangeNotificationW(&HSTRING::from(p.parent()?.as_os_str()), false, what).ok()) else { return };
+        while WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 && FindNextChangeNotification(h).is_ok() && tx.send(Cmd::Changed).is_ok() {
             // One notification is dozens of writes within a second.
-            std::thread::sleep(if told { Duration::from_millis(80) } else { TURN });
+            std::thread::sleep(Duration::from_millis(80));
         }
-        if let Some(h) = h {
-            let _ = FindCloseChangeNotification(h);
-        }
+        let _ = FindCloseChangeNotification(h);
     });
 }
 
-// A directory event may precede the SQLite commit. The WAL can also be reused
-// without changing the file size or visible timestamp.
-fn poll_delay(changed: bool, busy: Option<Duration>, quiet: bool, win10: bool) -> Duration {
+// A directory signal can precede the commit, even if the visible WAL timestamp never changes.
+fn poll_delay(changed: bool, busy: Option<Duration>) -> Duration {
     if changed || busy.is_some_and(|elapsed| elapsed < TURN) {
         FOLLOW_UP
-    } else if quiet && (!win10 || busy.is_some()) {
-        IDLE
     } else {
         TURN
     }
@@ -195,11 +190,14 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut gone: HashSet<u32> = HashSet::new();
         let mut looks = Looks::default();
         let mut follow_up = false;
-        let win10 = !crate::util::win11();
         loop {
-            // Windows 10 can miss the directory signal entirely. Keep the expensive WinRT fallback throttled.
-            let delay = poll_delay(std::mem::take(&mut follow_up), late.map(|at| at.elapsed()), looks.quiet(), win10 && !denied);
-            match rx.recv_timeout(delay) {
+            let delay = poll_delay(follow_up, late.map(|at| at.elapsed()));
+            let cmd = rx.recv_timeout(delay);
+            if follow_up || cmd.is_ok() {
+                looks.again();
+            }
+            follow_up = false;
+            match cmd {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
@@ -212,8 +210,10 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 Ok(Cmd::Changed) => follow_up = true,
                 Ok(Cmd::Stop) | Err(_) => break,
             }
-            // Track writes during a read for extra retries, but never let a stale stamp suppress a signal.
-            looks.due(stamp());
+            // Check both the database and its WAL every turn, even when Windows sends no signal.
+            if !looks.due(stamp()) {
+                continue;
+            }
             let access = l.GetAccessStatus();
             if !allowed(access.clone()) {
                 // It can be taken back at any time. No answer is not a no.
@@ -278,13 +278,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_write_or_busy_database_gets_a_fast_second_look_without_idle_polling() {
-        assert_eq!(poll_delay(true, None, true, false), FOLLOW_UP);
-        assert_eq!(poll_delay(false, Some(Duration::ZERO), false, true), FOLLOW_UP);
-        assert_eq!(poll_delay(false, Some(TURN), false, false), TURN);
-        assert_eq!(poll_delay(false, None, true, false), IDLE);
-        assert_eq!(poll_delay(false, None, true, true), TURN);
-        assert_eq!(poll_delay(false, Some(TURN), true, true), IDLE);
+    fn regular_checks_continue_between_signals_and_busy_reads_retry_early() {
+        assert_eq!(poll_delay(true, None), FOLLOW_UP);
+        assert_eq!(poll_delay(false, Some(Duration::ZERO)), FOLLOW_UP);
+        assert_eq!(poll_delay(false, Some(TURN)), TURN);
+        assert_eq!(poll_delay(false, None), Duration::from_millis(1500));
     }
 
     #[test]
@@ -293,17 +291,18 @@ mod tests {
         assert!(notes(&db, 0, 0, &[]).is_none(), "a list that looks different is not an empty one");
         for sql in [
             c"CREATE TEMP TABLE NotificationHandler (RecordId, PrimaryId)",
-            c"CREATE TEMP TABLE Notification (Id, HandlerId, Type, Payload, ExpiryTime, ArrivalTime, ExpiresOnReboot, BootId)",
+            c"CREATE TEMP TABLE Notification (Id, HandlerId, Type, Payload, ExpiryTime, ArrivalTime, ExpiresOnReboot, BootId, Tag)",
             c"INSERT INTO NotificationHandler VALUES (1, 'Some.App')",
-            c"INSERT INTO Notification SELECT column1, 1, column2, '<toast><visual><binding><text>Hi</text><text>there</text></binding></visual></toast>', (column3 + 11644473600) * 10000000, (900 + 11644473600) * 10000000, column4, column5 * 10000000
+            c"INSERT INTO Notification SELECT column1, 1, column2, '<toast><visual><binding><text>Hi</text><text>there</text></binding></visual></toast>', (column3 + 11644473600) * 10000000, (900 + 11644473600) * 10000000, column4, column5 * 10000000, CASE WHEN column1 = 3 THEN 'chat-7' END
               FROM (VALUES (1, 'toast', 1001, 0, 100), (2, 'toast', 1000, 0, 500), (3, 'toast', -11644473600, 1, 500), (4, 'toast', NULL, 'TRUE', 0), (5, 'badge', 1001, 0, 500),
                             (6, 'toast', NULL, 1, 100), (7, 'toast', NULL, 'TRUE', 100), (8, 'toast', NULL, 1, 450))",
         ] {
             db.rows(sql, 0).unwrap();
         }
-        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, link: None };
+        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None };
         let all = notes(&db, 1000, 500 * SECOND, std::slice::from_ref(&known)).unwrap();
         assert_eq!(all.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 4, 8], "2 has run out, 5 is no toast, 6 and 7 are from before the restart");
+        assert_eq!(all[1].click, Some(Click::Electron("type=click&tag=chat-7".into())));
         assert_eq!(all[0], Note { id: 1, title: "Hi".into(), body: "there".into(), at: 900, ..known });
     }
 

@@ -10,6 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::toast::Click;
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -389,11 +390,33 @@ impl App {
                 }
             }
             Act::NoteOpen(id) => {
-                let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
+                let note = self.st.notes.iter().find(|n| n.id == id).or_else(|| self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == id)).cloned();
                 self.dismiss(id);
-                match note {
-                    Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
-                    Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
+                let Some(mut n) = note else { return };
+                match n.click.take() {
+                    Some(Click::Open(l)) => self.act(Act::Url(l), at),
+                    Some(Click::Electron(words)) if !n.aumid.is_empty() => {
+                        let id = self.st.sender(&n);
+                        self.expect();
+                        self.close(false);
+                        let link = self.link.clone();
+                        let front = wins::foreground();
+                        let open = self.st.owner.values().any(|owner| owner == &id);
+                        util::thread("notification-click", move || {
+                            if notify::click_electron(&n.aumid, &words) {
+                                // A running client may accept a click but stay minimized. Never launch it twice.
+                                if !open {
+                                    return;
+                                }
+                                std::thread::sleep(Duration::from_secs(1));
+                                if wins::foreground() != front {
+                                    return;
+                                }
+                            }
+                            link.send(jobs::Msg::Unheard(id));
+                        });
+                    }
+                    _ if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
                     _ => {}
                 }
             }
@@ -764,7 +787,7 @@ impl App {
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
-    fn show(&mut self, id: &str) {
+    pub fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {

@@ -1326,7 +1326,7 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let exe = r"C:\Apps\RustCord\rustcord.exe";
         st.apps.push(os::apps::App { id: exe.into(), name: "RustCord".into(), ..Default::default() });
-        let mut n = os::notify::Note { id: 1, app: "rustcord.old".into(), aumid: r"C:\Apps\RustCord\rustcord.old2".into(), title: "hello".into(), body: String::new(), at: 0, face: None, link: None };
+        let mut n = os::notify::Note { id: 1, app: "rustcord.old".into(), aumid: r"C:\Apps\RustCord\rustcord.old2".into(), title: "hello".into(), body: String::new(), at: 0, face: None, click: None };
         st.fix_rustcord_sender(&mut n);
         assert_eq!((n.aumid.as_str(), n.app.as_str(), n.title.as_str()), (exe, "RustCord", "hello"));
         assert_eq!(st.sender(&n), exe);

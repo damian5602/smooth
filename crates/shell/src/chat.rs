@@ -116,7 +116,7 @@ mod tests {
     use super::*;
 
     fn note(id: u32, sender: &str, body: &str) -> Note {
-        Note { id, app: String::new(), aumid: sender.into(), title: "Test".into(), body: body.into(), at: 123, face: None, link: None }
+        Note { id, app: String::new(), aumid: sender.into(), title: "Test".into(), body: body.into(), at: 123, face: None, click: None }
     }
 
     #[test]

@@ -41,6 +41,7 @@ pub enum Msg {
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>, bool)),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
+    Unheard(String),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Printer(usize, Instant, os::web::printer::Report),

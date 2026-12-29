@@ -1466,7 +1466,7 @@ mod tests {
         use super::*;
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
-        let note = smooth_platform::notify::Note { id: 0, app: "Smooth".into(), aumid: String::new(), title: "Codex CLI".into(), body: "Finished".into(), at: 0, face: None, link: None };
+        let note = smooth_platform::notify::Note { id: 0, app: "Smooth".into(), aumid: String::new(), title: "Codex CLI".into(), body: "Finished".into(), at: 0, face: None, click: None };
         st.toast = Some(Toast { note, until: std::time::Instant::now() + std::time::Duration::from_secs(5), to: To::Cli(37, 42) });
         assert!(matches!(whole(&st, Island::Pill), Some((_, Act::OpenCli(37, 42)))));
         st.toast.as_mut().unwrap().to = To::Event(None);
@@ -1487,7 +1487,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let mut task = smooth_core::tasks::Task { id: "com.squirrel.Discord.Discord".into(), pinned: true, windows: vec![] };
-        let n = smooth_platform::notify::Note { id: 8, aumid: task.id.clone(), app: String::new(), title: "Test".into(), body: "Hi".into(), at: 42, face: None, link: None };
+        let n = smooth_platform::notify::Note { id: 8, aumid: task.id.clone(), app: String::new(), title: "Test".into(), body: "Hi".into(), at: 42, face: None, click: None };
         st.chat_badges.sync(&[], &[n], &mut vec![]);
         assert_eq!(task_count(&st, &task), Some(1));
         task.windows.push(10);

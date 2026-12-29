@@ -61,15 +61,28 @@ pub fn face(xml: &str) -> Option<Face> {
     None
 }
 
-/// Where a click on it leads, if that is an address anybody can open. Everything else in `launch` is
-/// for the program that sent it.
-pub fn link(xml: &str) -> Option<String> {
+#[derive(Clone, Debug, PartialEq)]
+pub enum Click {
+    Open(String),
+    /// Arguments understood only by the sender's registered Electron activator.
+    Electron(String),
+}
+
+/// Electron remembers which conversation belongs to a notification by its Windows tag.
+pub fn click(xml: &str, tag: &str) -> Option<Click> {
     let rest = &xml[xml.find("<toast")? + 6..];
-    let tag = &rest[..end_of_tag(rest)?];
-    if !tag.starts_with(char::is_whitespace) || !attr(tag, "activationType")?.eq_ignore_ascii_case("protocol") {
+    let head = &rest[..end_of_tag(rest)?];
+    if !head.is_empty() && head != "/" && !head.starts_with(char::is_whitespace) {
         return None;
     }
-    attr(tag, "launch").filter(|l| is_link(l))
+    let launch = attr(head, "launch").filter(|s| !s.is_empty() && !s.contains('\0'));
+    match attr(head, "activationType").as_deref() {
+        Some(kind) if kind.eq_ignore_ascii_case("protocol") => launch.filter(|s| is_link(s)).map(Click::Open),
+        Some(kind) if kind.eq_ignore_ascii_case("foreground") || kind.eq_ignore_ascii_case("background") => launch.map(Click::Electron),
+        None if launch.is_some() => launch.map(Click::Electron),
+        None if !tag.is_empty() && !tag.contains(['&', '=', '\0']) => Some(Click::Electron(format!("type=click&tag={tag}"))),
+        _ => None,
+    }
 }
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
 fn is_link(s: &str) -> bool {
@@ -166,7 +179,8 @@ mod tests {
     }
     #[test]
     fn finds_where_a_click_leads() {
-        let to = |l: &str| Some(l.to_string());
+        let to = |l: &str| Some(Click::Open(l.to_string()));
+        let link = |xml: &str| click(xml, "");
         assert_eq!(link(r#"<toast activationType="protocol" launch="ms-settings:printers"><visual/></toast>"#), to("ms-settings:printers"));
         assert_eq!(link("<?xml version='1.0'?><toast launch='https://example.com/?a=1&amp;b=>' scenario='reminder' activationType = 'Protocol'/>"), to("https://example.com/?a=1&b=>"));
         for x in [
@@ -174,9 +188,6 @@ mod tests {
             "<toast",
             "<toast>",
             "<toasts activationType=\"protocol\" launch=\"a-b:c\"/>",
-            // Only the program itself knows what this means.
-            r#"<toast launch="ms-settings:printers"/>"#,
-            r#"<toast activationType="foreground" launch="ms-settings:printers"/>"#,
             r#"<toast activationType="protocol"/>"#,
             // A button leads somewhere else than the notification.
             r#"<toast><actions><action activationType="protocol" launch="ms-settings:printers"/></actions></toast>"#,
@@ -191,6 +202,21 @@ mod tests {
             r#"<toast activationType="protocol" launch="1a:b"/>"#,
         ] {
             assert_eq!(link(x), None, "{x}");
+        }
+    }
+    #[test]
+    fn electron_receives_the_tag_only_when_no_action_is_given() {
+        let named = Some(Click::Electron("type=click&tag=chat-7".into()));
+        assert_eq!(click("<toast><visual/></toast>", "chat-7"), named);
+        assert_eq!(click("<toast launch=''/>", "chat-7"), named);
+        assert_eq!(click("<toast launch='chat=8'/>", "chat-7"), Some(Click::Electron("chat=8".into())));
+        assert_eq!(click("<toast activationType='foreground' launch='ms-settings:printers'/>", "7"), Some(Click::Electron("ms-settings:printers".into())));
+        assert_eq!(click("<toast activationType='protocol' launch='https://example.com'/>", "7"), Some(Click::Open("https://example.com".into())));
+        for tag in ["", "x&action=reply", "x=y", "x\0y"] {
+            assert_eq!(click("<toast/>", tag), None);
+        }
+        for xml in ["", "<toasts/>", "<toast activationType='background'/>", "<toast activationType='protocol' launch='calc.exe'/>"] {
+            assert_eq!(click(xml, "7"), None);
         }
     }
     #[test]

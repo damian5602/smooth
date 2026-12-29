@@ -375,6 +375,47 @@ pub fn sender_name(id: &str) -> String {
     let own = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &key, "DisplayName"));
     own.filter(|n| !n.is_empty() && !n.starts_with("ms-resource:") && !n.starts_with('@')).or_else(|| unsafe { item(id).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take) }).unwrap_or_default()
 }
+/// Desktop apps register their notification callback in the registry or on a Start menu shortcut.
+pub(crate) fn electron_listener(id: &str) -> Option<GUID> {
+    if id.is_empty() || id.contains(['!', '\\', '/', '\0']) {
+        return None;
+    }
+    let key = format!(r"Software\Classes\AppUserModelId\{id}");
+    let registered = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| {
+        let value = reg_text(root, &key, "CustomActivator")?;
+        GUID::try_from(value.trim().trim_matches(['{', '}'])).ok()
+    });
+    fn find(at: &Path, id: &str, name: &[u8], depth: u8) -> Option<GUID> {
+        for entry in std::fs::read_dir(at).ok()?.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() && depth > 0 {
+                if let Some(class) = find(&path, id, name, depth - 1) {
+                    return Some(class);
+                }
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk")) {
+                // Avoid invoking the shell for unrelated shortcuts.
+                if !std::fs::read(&path).is_ok_and(|bytes| bytes.windows(name.len()).any(|b| b == name)) {
+                    continue;
+                }
+                let Some(i) = item(&path.to_string_lossy()).ok().and_then(|i| i.cast::<IShellItem2>().ok()) else { continue };
+                if prop(&i, &PKEY_AppUserModel_ID) == id {
+                    if let Ok(class) = unsafe { i.GetCLSID(&PKEY_AppUserModel_ToastActivatorCLSID) } {
+                        return Some(class);
+                    }
+                }
+            }
+        }
+        None
+    }
+    let class = registered.or_else(|| {
+        let name: Vec<_> = id.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        [&FOLDERID_Programs, &FOLDERID_CommonPrograms].into_iter().filter_map(known_dir).find_map(|d| find(&d, id, &name, 5))
+    })?;
+    let name = reg_text(HKEY_CURRENT_USER, &format!(r"Software\Classes\CLSID\{{{class:?}}}"), "")?;
+    (name == "Electron Notification Activator").then_some(class)
+}
+
 /// The picture a program registered for its notifications, when it is no app Windows knows.
 pub fn sender_icon(id: &str) -> Option<Pixels> {
     let key = format!(r"Software\Classes\AppUserModelId\{id}");
@@ -774,6 +815,13 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    #[ignore = "requires an installed desktop Discord client"]
+    fn discord_notification_activator() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        assert!(electron_listener("com.squirrel.Discord.Discord").is_some());
+    }
+
     #[test]
     fn a_shortcut_keeps_its_arguments() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };

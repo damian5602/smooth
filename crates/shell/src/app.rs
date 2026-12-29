@@ -1346,6 +1346,7 @@ impl App {
                 self.dirty |= topic::PRIVACY;
             }
             Msg::Notes(e) => self.notes(e),
+            Msg::Unheard(id) => self.show(&id),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground(h)) => {
@@ -2806,7 +2807,7 @@ impl App {
 
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, click: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2892,7 +2893,7 @@ impl App {
                 // A balloon can arrive with the very first registration of its icon.
                 let exe = util::process_path(wins::pid(util::hwnd(hwnd))).unwrap_or_default();
                 let id = self.st.apps.iter().find(|a| !exe.is_empty() && a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
-                let mut n = notify::Note { id: 0, app: self.st.app_name(&id), aumid: id, title, body, at: util::now(), face: None, link: None };
+                let mut n = notify::Note { id: 0, app: self.st.app_name(&id), aumid: id, title, body, at: util::now(), face: None, click: None };
                 self.st.fix_rustcord_sender(&mut n);
                 if self.to.notes.is_some() && self.st.chat_badges.balloon(&n) {
                     self.dirty |= topic::APPS;

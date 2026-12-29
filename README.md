@@ -9,11 +9,11 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 **Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-## [What's new in 0.7.30](docs/releases/0.7.30.md)
+## [What's new in 0.7.31](docs/releases/0.7.31.md)
 
-Discord and RustCord icons now count desktop alerts when the window title has no number. Smooth checks for new alerts as soon as Windows signals a change. On Windows 10, a second check catches missed signals.
+Click a Discord alert in the pill or Home to open the matching conversation. Smooth also checks for missed alerts every 1.5 seconds on Windows 10 and 11.
 
-![Discord and RustCord icons with sample notification counts](docs/releases/0.7.30/preview.png)
+![A sample Discord notification in the pill](docs/releases/0.7.31/preview.png)
 
 ## Windows and Linux features
 
@@ -54,7 +54,7 @@ For code changes, see [Contributing](CONTRIBUTING.md).
 | Installation | [Setup and update checks](#getting-it) |
 | Performance | [RAM, CPU, indexing and local diagnostics](#what-it-costs) |
 
-This fork includes selected features and fixes from [Smooth 0.7.0](https://github.com/fursonek/smooth/releases/tag/v0.7.0). [Configure alerts and quick settings](docs/windows-features.md).
+This fork includes selected features and fixes from [Smooth 0.7.0](https://github.com/fursonek/smooth/releases/tag/v0.7.0) and the notification fixes from [0.7.1](https://github.com/fursonek/smooth/releases/tag/v0.7.1). [Configure alerts and quick settings](docs/windows-features.md).
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
 activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
@@ -230,7 +230,7 @@ The version shown above is an example. Click the version to read the release not
 **Dismiss** skips that version across restarts. You can still install it from **Settings → About**.
 Smooth can restore its previous executable if startup fails.
 
-![The release notes window](docs/releases/0.7.30/news.png)
+![The release notes window](docs/releases/0.7.31/news.png)
 
 ## Optional integrations
 
