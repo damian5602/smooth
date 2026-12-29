@@ -2,6 +2,10 @@
 
 Each fork release has its own English notes and screenshots. The same notes appear in Smooth and on GitHub.
 
+## Smooth Task View for Linux 0.6.25
+
+[Standalone launcher for GNOME, KDE Plasma, Cinnamon and Xfce](docs/releases/linux-task-view-0.6.25.md)
+
 ## 0.6.25
 
 [Browser downloads without extensions](docs/releases/0.6.25.md)

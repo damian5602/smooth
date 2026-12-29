@@ -7,6 +7,10 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/damian5602/smooth/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="https://discord.gg/CBC4t98Etr">Join the Smooth Discord</a></p>
 
+**Linux** · [Download Smooth Task View](https://github.com/damian5602/smooth/releases/tag/linux-task-view-v0.6.25) · [Setup guide](linux/task-view/README.md)
+
+Smooth Task View is a standalone launcher for GNOME, KDE Plasma, Cinnamon and Xfce. The full Smooth bar runs on Windows 11.
+
 ## [What's new in 0.6.25](docs/releases/0.6.25.md)
 
 Track [Chrome, Edge, Brave and Firefox downloads](#browser-downloads-without-extensions) without installing an extension.

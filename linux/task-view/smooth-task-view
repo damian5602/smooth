@@ -1,0 +1,48 @@
+#!/bin/sh
+# Use the desktop's own overview. No background service or synthetic keystrokes.
+set -eu
+
+fail() {
+    printf '%s\n' "$1" >&2
+    if command -v notify-send >/dev/null; then
+        notify-send -a Smooth -i smooth-task-view "Smooth Task View" "$1" || :
+    fi
+    exit 1
+}
+
+call() {
+    dbus-send --session --print-reply --reply-timeout=2000 "$@" ||
+        fail "The desktop did not respond. Check the current session and its D-Bus service."
+}
+
+kwin() {
+    method=$1
+    shift
+    call --dest=org.kde.kglobalaccel /component/kwin "org.kde.kglobalaccel.Component.$method" "$@"
+}
+
+desktop=${XDG_CURRENT_DESKTOP:-${XDG_SESSION_DESKTOP:-${DESKTOP_SESSION:-}}}
+case ":$(printf '%s' "$desktop" | LC_ALL=C tr '[:upper:]' '[:lower:]'):" in
+    *:kde:*|*:plasma:*|*:plasmawayland:*|*:plasmax11:*)
+        # invokeShortcut also returns success when the effect is missing.
+        actions=$(kwin shortcutNames)
+        case "$actions" in
+            *'"Overview"'*) kwin invokeShortcut string:Overview >/dev/null ;;
+            *'"ExposeAll"'*) kwin invokeShortcut string:ExposeAll >/dev/null ;;
+            *) fail "Enable Overview or Present Windows in KDE Desktop Effects." ;;
+        esac ;;
+    *:x-cinnamon:*|*:cinnamon:*)
+        call --dest=org.Cinnamon /org/Cinnamon org.Cinnamon.ShowOverview >/dev/null ;;
+    *:gnome:*|*:gnome-classic:*|*:ubuntu:*|*:ubuntu-wayland:*|*:ubuntu-xorg:*)
+        set -- --dest=org.gnome.Shell /org/gnome/Shell
+        state=$(call "$@" org.freedesktop.DBus.Properties.Get string:org.gnome.Shell string:OverviewActive)
+        case "$state" in
+            *'boolean true'*) show=false ;;
+            *'boolean false'*) show=true ;;
+            *) fail "GNOME Shell did not report the overview state." ;;
+        esac
+        call "$@" org.freedesktop.DBus.Properties.Set string:org.gnome.Shell string:OverviewActive variant:boolean:$show >/dev/null ;;
+    *:xfce:*|*:xfce4:*|*:xubuntu:*)
+        xfce4-popup-windowmenu --pointer || fail "Add the Window Menu plugin to the Xfce panel." ;;
+    *) fail "Smooth Task View supports GNOME, KDE Plasma, Cinnamon and Xfce." ;;
+esac

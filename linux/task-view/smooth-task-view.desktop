@@ -1,0 +1,25 @@
+[Desktop Entry]
+Type=Application
+Name=Smooth Task View
+Name[cs]=Smooth · Zobrazení úloh
+Name[de]=Smooth · Taskansicht
+Name[es]=Smooth · Vista de tareas
+Name[fr]=Smooth · Affichage des tâches
+Name[hu]=Smooth · Feladatnézet
+Name[it]=Smooth · Visualizzazione attività
+Name[ja]=Smooth · タスク ビュー
+Name[ko]=Smooth · 작업 보기
+Name[pl]=Smooth · Widok zadań
+Name[pt]=Smooth · Visão de tarefas
+Name[ru]=Smooth · Представление задач
+Name[tr]=Smooth · Görev görünümü
+Name[vi]=Smooth · Chế độ xem tác vụ
+Name[zh_CN]=Smooth · 任务视图
+Name[zh_TW]=Smooth · 工作檢視
+Comment=Open the desktop's window overview
+Comment[pl]=Otwórz systemowy przegląd okien
+Icon=smooth-task-view
+Terminal=false
+StartupNotify=false
+Categories=Utility;
+Exec=smooth-task-view

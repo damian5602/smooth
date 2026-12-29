@@ -31,6 +31,10 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 - **platform** udostępnia funkcje Windows przez Win32 i WinRT, w tym okna, aplikacje, dźwięk, sieć, powiadomienia i indeksy plików.
 - **compose** rysuje interfejs i podglądy okien. **shapes** definiuje kształty i kolory, a **motion** oblicza animacje.
 
+## Linux
+
+- `linux/task-view/` zawiera samodzielny przycisk „Smooth · Widok zadań” do przypięcia do panelu. GNOME, KDE Plasma i Cinnamon udostępniają przegląd okien przez D-Bus. Xfce otwiera menu okien panelu. Uruchomienie przycisku nie wymaga działającego paska Windows ani procesu w tle.
+
 ## Pasek i skróty
 
 - Rozwinięta wyspa stanu zachowuje nawigację między pogodą, szybkimi ustawieniami, dźwiękiem, zasilaniem i kalendarzem. Zaznaczenie przesuwa się między ikonami, a treść zmienia się z animacją. W trybie pływającym do nawigacji służy wyspa na pasku.
