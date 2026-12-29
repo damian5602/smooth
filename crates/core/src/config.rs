@@ -1,5 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
-use crate::color::Color;
+use crate::color::{Color, Palette};
 use crate::feeds::Town;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -209,6 +209,10 @@ pub struct General {
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
+    pub glass_theme: bool,
+    pub live_refraction: bool,
+    pub glass_fps: u16,
+    pub reflections: u8,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
@@ -524,10 +528,42 @@ impl Default for General {
         }
     }
 }
+impl Look {
+    pub fn palette(&self, dark: bool, accent: Color) -> Palette {
+        let mut p = Palette::new(dark, accent, self.tint);
+        if !self.glass_theme {
+            return p;
+        }
+        let k = self.reflections.min(100) as f32 / 100.;
+        p.reflections = k;
+        let white = Color::WHITE;
+        if dark {
+            p.dim = white.alpha(0.78);
+            p.card = white.alpha(0.088);
+            p.track = white.alpha(0.165);
+            p.rim = white.alpha(0.16 + 0.34 * k);
+            p.tint.0 = p.tint.0.mix(accent, 0.12).mix(white, 0.13 * k).alpha(p.tint.0.a);
+            p.tint.1 = p.tint.1.mix(accent, 0.055).alpha(p.tint.1.a);
+        } else {
+            p.card = white.alpha(0.56);
+            p.dim = Color::BLACK.alpha(0.72);
+            p.rim = white.alpha(0.7 + 0.3 * k);
+            p.tint.0 = p.tint.0.mix(white, 0.55 * k).alpha(p.tint.0.a);
+            p.tint.1 = p.tint.1.mix(p.accent, 0.075).alpha(p.tint.1.a);
+        }
+        p.glow = p.glow.alpha(p.glow.a + 0.04 * k);
+        p
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            glass_theme: false,
+            live_refraction: false,
+            glass_fps: 60,
+            reflections: 60,
             glass: Glass::Live,
             tint: 0.62,
             blur: 45,
@@ -842,6 +878,8 @@ impl Config {
         }
         self.bar.priorities = order;
         self.look.blur = self.look.blur.min(100);
+        self.look.glass_fps = self.look.glass_fps.clamp(30, 265);
+        self.look.reflections = self.look.reflections.min(100);
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
@@ -880,6 +918,7 @@ impl Config {
     /// Keep account data, private URLs and machine-specific permissions out of settings transfers.
     pub fn use_local(&mut self, local: &Self) {
         self.general.welcomed = local.general.welcomed;
+        self.look.live_refraction = local.look.live_refraction;
         self.bar.printers.clone_from(&local.bar.printers);
         self.bar.pawnio = local.bar.pawnio;
         self.bar.network_reader = local.bar.network_reader;
@@ -904,6 +943,30 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glass_preserves_the_colour_mode_accent_and_existing_transparency() {
+        let mut c = Config::parse("[look]\ntheme='light'\naccent='#4ade80'\ntint=0.47\nreflections=150");
+        assert!(!c.look.glass_theme);
+        assert_eq!(c.look.glass_fps, 60);
+        assert_eq!(Config::parse("[look]\nglass_fps = 0").look.glass_fps, 30);
+        assert_eq!(Config::parse("[look]\nglass_fps = 500").look.glass_fps, 265);
+        let accent = Color::parse(&c.look.accent).unwrap();
+        assert_eq!(c.look.palette(true, accent).reflections, 0.);
+        c.look.glass_theme = true;
+        let look = Config::parse(&toml::to_string(&c).unwrap()).look;
+        assert_eq!(look, c.look);
+        assert_eq!(look.reflections, 100);
+        for dark in [true, false] {
+            let p = look.palette(dark, accent);
+            let classic = Palette::new(dark, accent, look.tint);
+            assert_eq!(p.accent, classic.accent);
+            assert_eq!((p.tint.0.a, p.tint.1.a), (classic.tint.0.a, classic.tint.1.a));
+            assert_eq!(p.reflections, 1.);
+            assert!(p.rim.a > classic.rim.a);
+            assert!(p.text.contrast(p.solid) >= 4.5);
+        }
+    }
+
     #[test]
     fn task_view_is_visible_until_disabled() {
         let mut c = Config::parse("[bar]\nmagnify = false");
@@ -931,8 +994,10 @@ mod tests {
         current.feeds.calendars.push("private".into());
         current.ai.sources.push("private".into());
         current.bar.pawnio = true;
+        current.look.live_refraction = true;
         let mut copy = current.clone();
         copy.use_local(&Config::default());
+        assert!(!copy.look.live_refraction);
         let serialized = toml::to_string(&copy).unwrap();
         assert!(!serialized.contains("private"));
         let mut imported = Config::given(&serialized).unwrap();

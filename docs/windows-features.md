@@ -20,7 +20,7 @@ Smooth rendered the screenshots with sample data. The game icons use initials in
 
 Under **Settings → Bar**, choose which islands appear on each screen and whether the mouse wheel switches desktops. Drop files onto app icons to open them. Rearrange tiles in **Settings → Quick settings** or use one brightness slider for supported screens. The Bluetooth panel can connect and disconnect supported headphones.
 
-![Quick settings with fixed navigation](releases/0.7.28/quick-tiles.png)
+![Quick settings with brightness and volume sliders](releases/0.7.32/quick.png)
 
 Under **Settings → Home**, choose a reminder interval for calendar events and configure song progress, lyrics and hover controls. Click a reminder to open the calendar or use **Join** for a meeting link. A timer alert opens Home and a resource alert opens the CPU panel.
 
@@ -31,7 +31,15 @@ Under **Settings → Home**, choose a reminder interval for calendar events and 
 Under **Settings → General**, turn on the games you use. The full-screen visibility setting still applies. The information stays next to the game icon when you switch out of a match.
 
 - **League of Legends** shows your team's kills first and seconds to respawn while your champion is dead. Smooth reads the active player name and player list from [Riot's Live Client Data API](https://developer.riotgames.com/docs/lol#game-client-api_live-client-data-api) at `127.0.0.1:2999` while the match window exists. It accepts Riot's self-signed certificate only on these two local requests. No account key is needed.
-- **Counter-Strike 2** is opt-in. Enable it before starting the game or restart CS2. Smooth creates `game/csgo/cfg/gamestate_integration_smooth.cfg` in the Steam installation. The [Game State Integration](https://github.com/Counter-Strike-HUD/gsi-documentation/blob/main/STRUCTURE.md) receiver listens on `127.0.0.1:47632` while the CS2 task is present. It checks a per-installation token, displays CT and T round scores, and shows **Next round** after a reported death in round-based modes. There is no predicted respawn time. Disabling the option removes only the unchanged Smooth file.
+- **Counter-Strike 2** is opt-in. Enable it before starting the game or restart CS2. Smooth creates `game/csgo/cfg/gamestate_integration_smooth.cfg` in the Steam installation. The [Game State Integration](https://github.com/Counter-Strike-HUD/gsi-documentation/blob/main/STRUCTURE.md) receiver listens on `127.0.0.1:47632` while the CS2 task is present. It checks a per-installation token, displays CT and T round scores, and shows **Next round** for four seconds when the new round starts or the local player respawns. A death alone never triggers the notice. Click the desktop notification to return to the game. The person icon and underline mark your own team (blue CT, gold T), even when you spectate someone else after dying. The bar shows the round number when available. C4 events appear in amber when planted, red-orange on explosion and green on defusal. There is no predicted respawn time. Disabling the option removes only the unchanged Smooth file.
+
+![CT player after a defusal](images/cs2-defused.png)
+
+![C4 explosion in the CS2 score display](images/cs2-exploded.png)
+
+While a full-screen game is in the foreground and automatic game mode is active, Smooth shows notifications as a single silent island centred along the bottom of the game display, even when the bar is at the top. Clicks pass through to the game. With Liquid Glass GPU enabled, only the notification island renders refraction during gameplay. Capture pauses when the island closes. HDR notifications use a stronger tint for readability. Opening Start from a game gives the search field focus immediately. With Liquid Glass GPU enabled, the bar and Start appear together when the first frame arrives, with a 200 ms fallback. Switching to another app restores regular notifications. Do Not Disturb still applies.
+
+![Next round notification during a game](images/cs2-round.png)
 
 **CS2 connection check.** Next to the game icon, **GSI…** means Smooth is waiting for its first update. **GSI !** appears after ten seconds without data or when the receiver cannot start. Check the switch in **Settings → General**, then restart CS2 if the configuration was just created. **Menu** means the game is connected without a scoreboard. Smooth also displays scores during warmup and at the end of the match when the game supplies them.
 

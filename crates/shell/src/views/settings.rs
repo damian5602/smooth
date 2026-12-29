@@ -206,7 +206,7 @@ impl List<'_, '_, '_> {
             return None;
         }
         let c = self.ui.c;
-        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        self.ui.control(r, ROW_RADIUS, c.card);
         let q = r.inset(ROW_PAD, 0.0);
         let w = q.w - ctl - 14.0;
         if sub.is_empty() {
@@ -397,36 +397,61 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Look => {
             l.section(tr("Glass"));
-            l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+            l.record("Glass");
+            l.pick(tr("Theme"), "", picks!(cfg.look.glass_theme, look.glass_theme; tr("Classic") => false, "Glass" => true));
+            l.pick(tr("Colours"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
                 tr("Background"),
-                tr("Live blurs what is behind; wallpaper costs less"),
+                if cfg.look.glass_theme && cfg.look.glass == Glass::Wallpaper {
+                    tr("Wallpaper bends at the edges")
+                } else if cfg.look.glass_theme {
+                    ""
+                } else {
+                    tr("Live blurs what is behind; wallpaper costs less")
+                },
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
+            if cfg.look.glass_theme && cfg.look.glass == Glass::Live && smooth_platform::util::win11() {
+                l.toggle("Liquid Glass GPU", tr("Captures this display locally. Hides Smooth from recordings."), cfg.look.live_refraction, |c| c.look.live_refraction ^= true);
+                if cfg.look.live_refraction {
+                    let fps = cfg.look.glass_fps;
+                    if let Some(mut q) = l.row("FPS", "30 – 265", 350.) {
+                        l.ui.right(&fps.to_string(), q.cut_right(48.), 13., 600, l.ui.c.text);
+                        l.ui.slider(q.cut_right(300.).center(300., 28.), (fps as f32 - 30.) / 235., "FPS", Slide::GlassFps);
+                    }
+                }
+            }
             let preview = l.a.cut_top(84.).inset(0., 4.);
             if !l.dry {
                 let c = l.ui.c;
-                l.ui.p.fill_gradient(preview, 16., &[(0.49, c.accent), (0.51, c.good)], true);
+                let other = if (c.accent.hsl().0 - c.good.hsl().0).abs() < 55. { smooth_core::color::rgb(0x9586ef) } else { c.good };
+                l.ui.p.fill_gradient(preview, 16., &[(0.49, c.accent), (0.51, other)], true);
                 let mut sample = preview.inset(18., 12.);
                 if cfg.look.glass == Glass::Solid || !st.look.transparency {
                     l.ui.p.fill(sample, 22., c.solid);
                 } else {
                     let spread = 0.01 + cfg.look.blur as f32 * 0.0025;
-                    l.ui.p.fill_gradient(sample, 22., &[(0.5 - spread, c.accent), (0.5 + spread, c.good)], true);
+                    l.ui.p.fill_gradient(sample, 22., &[(0.5 - spread, c.accent), (0.5 + spread, other)], true);
                     l.ui.p.fill_gradient(sample, 22., &[(0., c.tint.0), (1., c.tint.1)], false);
                 }
+                l.ui.p.stroke(sample, 22., 1., c.rim);
                 sample = sample.inset(18., 0.);
                 l.ui.p.icon(g::BRUSH, sample.cut_left(26.), 17., c.text);
                 l.ui.text(tr("Live preview"), sample, 14., 600, c.text);
                 l.ui.right(&st.clock(minutes(st.now)), sample, 14., 600, c.text);
             }
-            for (name, value, label, act) in
-                [(tr("Transparency"), (0.95 - cfg.look.tint) / 0.65, (100. * (1. - cfg.look.tint)).round() as u8, Slide::Tint), (tr("Blur"), cfg.look.blur as f32 / 100., cfg.look.blur, Slide::Blur)]
-            {
+            for (name, value, label, act) in [
+                (tr("Transparency"), (0.95 - cfg.look.tint) / 0.65, (100. * (1. - cfg.look.tint)).round() as u8, Slide::Tint),
+                (tr("Blur"), cfg.look.blur as f32 / 100., cfg.look.blur, Slide::Blur),
+                (tr("Reflections"), cfg.look.reflections as f32 / 100., cfg.look.reflections, Slide::Reflections),
+            ] {
+                if act == Slide::Reflections && !cfg.look.glass_theme {
+                    continue;
+                }
                 if let Some(mut q) = l.row(name, "", 267.) {
                     let c = l.ui.c;
                     l.ui.right(&smooth_core::i18n::percent(label), q.cut_right(58.), 13., 600, c.text);
-                    l.ui.slider(q.cut_right(200.).center(200., 28.), value, None, name, act);
+                    l.ui.slider(q.cut_right(200.).center(200., 28.), value, name, act);
                 }
             }
             if !st.look.transparency || cfg.look.glass == Glass::Solid {
@@ -577,7 +602,7 @@ fn rows(l: &mut List, p: Page) {
                 let size = cfg.bar.icon_size;
                 let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
                 let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
-                l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
+                l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, tr("App icon size"), Slide::IconSize);
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }

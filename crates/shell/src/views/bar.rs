@@ -250,7 +250,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
-                        To::Cli(h, pid) => Act::OpenCli(*h, *pid),
+                        To::Window(h, pid) => Act::OpenNoticeWindow(*h, *pid),
                         To::Stats => Act::Open(What::Widget(Island::Cpu)),
                         To::Timer(_) => Act::Open(What::Home),
                         To::Event(_) => Act::Open(What::Calendar),
@@ -896,13 +896,59 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                         return;
                     }
                 };
-                let text = format!("CT {}–{} T", score.ct, score.t);
-                let label = if score.waiting { format!("{text} · {}", tr("Next round")) } else { text.clone() };
-                ui.spot(r.center(r.w, 34.), &label, 10., Act::App(t.id.clone()));
-                ui.center(&text, r.cut_left(96.), 13.5, 600, c.text);
-                if score.waiting {
+                use smooth_core::color::rgb;
+                use smooth_platform::web::cs2::{Bomb, Team};
+                let mut label = format!("CT {}–{} T", score.ct, score.t);
+                let full = r;
+                for (side, team, points, tint) in
+                    [(Team::Ct, "CT", score.ct, if c.dark { rgb(0x89c7ff) } else { rgb(0x12528b) }), (Team::T, "T", score.t, if c.dark { rgb(0xffcc79) } else { rgb(0x834500) })]
+                {
+                    let mut cell = r.cut_left(52.).center(50., 26.);
+                    if score.team == Some(side) {
+                        label.push_str(&format!(" · {} {team}", tr("Your team")));
+                        ui.p.fill(cell, 9., tint.alpha(0.18));
+                        ui.p.fill(rect(cell.cx() - 9., cell.bottom() - 2., 18., 2.), 1., tint);
+                        ui.p.icon(g::PERSON, cell.cut_left(13.), 10., tint);
+                    }
+                    ui.center(&format!("{team} {points}"), cell, 12., 700, tint);
+                }
+                let round = r.cut_left(30.);
+                if let Some(n) = score.round {
+                    ui.center(&format!("#{n}"), round, 11.5, 600, c.dim);
+                    label.push_str(&format!(" · #{n}"));
+                }
+                if let Some(bomb) = score.bomb {
+                    let (name, glyph, tint) = match bomb {
+                        Bomb::Planted => (tr("Planted"), g::TIMER, c.warn),
+                        Bomb::Defused => (tr("Defused"), g::CHECK, if c.dark { rgb(0x6cebb5) } else { rgb(0x006642) }),
+                        Bomb::Exploded => (tr("Exploded"), g::BOLT, if c.dark { rgb(0xff9276) } else { rgb(0xab290e) }),
+                    };
+                    let phase = st.cs2_fx.map_or(1., |t| (t.elapsed().as_secs_f32() / 0.85).min(1.));
+                    let mut cell = r.cut_left(106.).center(104., 28.);
+                    ui.p.fill(cell, 10., tint.alpha(0.13 + 0.20 * (1. - phase)));
+                    let icon = cell.cut_left(28.);
+                    if phase < 1. {
+                        let (x, y) = (icon.cx(), icon.cy());
+                        if bomb == Bomb::Exploded {
+                            for n in 0..9 {
+                                let angle = n as f32 * std::f32::consts::TAU / 9.;
+                                let d = 5. + phase.sqrt() * 10.;
+                                ui.p.circle(x + angle.cos() * d, y + angle.sin() * d, 1.8 - phase, tint.alpha(1. - phase));
+                            }
+                        } else {
+                            ui.p.arc(x, y, 10., 1.7, 0., phase, tint.alpha(1. - phase * phase));
+                        }
+                    }
+                    ui.p.icon(glyph, icon, 14., tint);
+                    ui.center(name, cell, 11.5, 650, tint);
+                    label.push_str(&format!(" · C4 · {name}"));
+                }
+                if st.cs2_status.next_round() {
+                    label.push_str(&format!(" · {}", tr("Next round")));
                     ui.center(tr("Next round"), r, 12., 600, c.warn);
                 }
+                let spot = ui.spot(full.center(full.w, 34.), &label, 10., Act::App(t.id.clone()));
+                spot.tip = Some(label);
             });
         }
         if st.league.is_some_and(|h| t.windows.contains(&h)) {
@@ -1259,6 +1305,10 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
             f.gap(8.0);
+            if st.game_monitor == Some(ctx.monitor) {
+                f.gap(12.);
+                return;
+            }
             if let Some((label, name, act, w)) = extra(f.sh, t) {
                 f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name.into());
                 f.gap(6.0);
@@ -1467,12 +1517,39 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let note = smooth_platform::notify::Note { id: 0, app: "Smooth".into(), aumid: String::new(), title: "Codex CLI".into(), body: "Finished".into(), at: 0, face: None, click: None };
-        st.toast = Some(Toast { note, until: std::time::Instant::now() + std::time::Duration::from_secs(5), to: To::Cli(37, 42) });
-        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::OpenCli(37, 42)))));
+        st.toast = Some(Toast { note, until: std::time::Instant::now() + std::time::Duration::from_secs(5), to: To::Window(37, 42) });
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::OpenNoticeWindow(37, 42)))));
+        st.game_monitor = Some(1);
+        st.cfg.alerts.in_pill = true;
+        assert!(st.show_game_notice(false));
+        st.cfg.alerts.do_not_disturb = true;
+        assert!(!st.show_game_notice(false));
+        st.cfg.alerts.do_not_disturb = false;
         st.toast.as_mut().unwrap().to = To::Event(None);
         assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Open(What::Calendar)))));
         st.toast.as_mut().unwrap().to = To::Stats;
         assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Open(What::Widget(Island::Cpu))))));
+    }
+    #[test]
+    fn notice_waits_for_the_pill_and_never_replays_after_quiet_mode() {
+        use super::*;
+        let mut st = crate::ui::tests::state();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        st.code = Some(Code { digits: "1234".into(), from: "Test".into(), copied: false, until });
+        st.notice_pending = Some(Pill::Code);
+        st.cfg.alerts.in_pill = true;
+        assert!(st.show_game_notice(true));
+        assert!(!st.show_game_notice(false));
+        st.volume_until = Some(until);
+        assert!(!st.take_notice());
+        st.volume_until = None;
+        assert!(st.take_notice());
+        assert!(!st.take_notice());
+        st.notice_pending = Some(Pill::Code);
+        st.cfg.alerts.do_not_disturb = true;
+        assert!(!st.take_notice());
+        st.cfg.alerts.do_not_disturb = false;
+        assert!(!st.take_notice());
     }
     #[test]
     fn chat_numbers_only() {

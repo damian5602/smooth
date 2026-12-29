@@ -71,10 +71,35 @@ fn change(file: &Path, on: bool) -> io::Result<()> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Team {
+    Ct,
+    T,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bomb {
+    Planted,
+    Defused,
+    Exploded,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Life {
+    #[default]
+    Playing,
+    Dead,
+    BetweenRounds,
+    Returned(Instant),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Score {
+    pub team: Option<Team>,
+    pub bomb: Option<Bomb>,
+    pub round: Option<u32>,
     pub ct: u32,
     pub t: u32,
-    pub waiting: bool,
+    pub life: Life,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Status {
@@ -89,6 +114,16 @@ impl Status {
         let old = if let Self::Match(s) = last { Some(s) } else { None };
         score(v, old).map_or(Self::Menu, Self::Match)
     }
+    pub fn next_round(self) -> bool {
+        matches!(self, Self::Match(Score { life: Life::Returned(_), .. }))
+    }
+    fn expire(&mut self, now: Instant) {
+        if let Self::Match(s) = self {
+            if matches!(s.life, Life::Returned(until) if until <= now) {
+                s.life = Life::Playing;
+            }
+        }
+    }
     pub fn width(self) -> f32 {
         match self {
             Self::Match(s) => s.width(),
@@ -99,11 +134,7 @@ impl Status {
 }
 impl Score {
     pub fn width(self) -> f32 {
-        if self.waiting {
-            234.
-        } else {
-            96.
-        }
+        134. + if matches!(self.life, Life::Returned(_)) { 138. } else { 0. } + if self.bomb.is_some() { 106. } else { 0. }
     }
 }
 fn score(v: &Value, old: Option<Score>) -> Option<Score> {
@@ -112,12 +143,50 @@ fn score(v: &Value, old: Option<Score>) -> Option<Score> {
         return None;
     }
     let points = |team: &str| map[team]["score"].as_u64().filter(|n| *n <= 999).map(|n| n as u32);
+    let (ct, t) = (points("team_ct")?, points("team_t")?);
     let player = &v["player"];
     let own = player["steamid"].is_string() && player["steamid"] == v["provider"]["steamid"];
-    let dead = if own { player["state"]["health"].as_i64() == Some(0) } else { old.is_some_and(|s| s.waiting) };
+    let team = if own {
+        match player["team"].as_str() {
+            Some("CT") => Some(Team::Ct),
+            Some("T") => Some(Team::T),
+            _ => None,
+        }
+    } else {
+        old.and_then(|s| s.team)
+    };
+    let round = map["round"].as_u64().filter(|n| *n < 999).map(|n| n as u32 + 1);
+    let same = old.filter(|s| s.round == round);
+    let health = player["state"]["health"].as_u64().filter(|_| own);
+    let bomb = match v["round"]["bomb"].as_str().or_else(|| v["bomb"]["state"].as_str()) {
+        Some("planted" | "defusing") => Some(Bomb::Planted),
+        Some("exploded") => Some(Bomb::Exploded),
+        Some("defused") => Some(Bomb::Defused),
+        _ if v["round"]["phase"] == "over" => match map["round_wins"][round.unwrap_or(ct + t).to_string()].as_str() {
+            Some("ct_win_defuse") => Some(Bomb::Defused),
+            Some("t_win_bomb") => Some(Bomb::Exploded),
+            _ => same.and_then(|s| s.bomb).filter(|b| *b != Bomb::Planted),
+        },
+        _ => None,
+    };
     let rounds = matches!(map["mode"].as_str(), Some("competitive" | "casual" | "scrimcomp2v2" | "premier"));
-    let waiting = map["phase"] == "live" && dead && rounds && matches!(v["round"]["phase"].as_str(), Some("live" | "over"));
-    Some(Score { ct: points("team_ct")?, t: points("team_t")?, waiting })
+    let phase = v["round"]["phase"].as_str();
+    let previous = old.map(|s| s.life).unwrap_or_default();
+    let advanced = old.and_then(|s| s.round).zip(round).is_some_and(|(a, b)| b > a);
+    let life = if map["phase"] != "live" {
+        Life::Playing
+    } else if rounds && phase == Some("over") {
+        Life::BetweenRounds
+    } else if matches!(previous, Life::Dead | Life::BetweenRounds)
+        && ((rounds && phase == Some("freezetime")) || (phase == Some("live") && (health.is_some_and(|hp| hp > 0) || advanced || previous == Life::BetweenRounds)))
+    {
+        Life::Returned(Instant::now() + Duration::from_secs(4))
+    } else if phase == Some("live") && health == Some(0) {
+        Life::Dead
+    } else {
+        previous
+    };
+    Some(Score { ct, t, team, round, bomb, life })
 }
 fn receive(stream: &mut TcpStream, token: &str) -> Option<Value> {
     stream.set_read_timeout(Some(Duration::from_millis(500))).ok()?;
@@ -171,7 +240,7 @@ pub fn listen(stop: Receiver<()>, notify: impl Fn(Status)) -> io::Result<()> {
     let mut last = Instant::now();
     let mut current = Status::Connecting;
     while matches!(stop.recv_timeout(Duration::from_millis(125)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
-        let next = match server.accept() {
+        let mut next = match server.accept() {
             Ok((mut stream, _)) => {
                 stream.set_nonblocking(false)?;
                 let Some(v) = receive(&mut stream, &token) else { continue };
@@ -180,12 +249,14 @@ pub fn listen(stop: Receiver<()>, notify: impl Fn(Status)) -> io::Result<()> {
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 if last.elapsed().as_secs() < 10 {
-                    continue;
+                    current
+                } else {
+                    Status::Disconnected
                 }
-                Status::Disconnected
             }
             Err(e) => return Err(e),
         };
+        next.expire(Instant::now());
         if next != current {
             current = next;
             notify(next);
@@ -222,6 +293,50 @@ mod tests {
         assert!(receive(&mut listener.accept().unwrap().0, "test").is_none());
     }
     #[test]
+    fn bomb_and_own_team_follow_the_round_while_spectating() {
+        let mut v = serde_json::json!({"provider":{"steamid":"me"},"map":{"mode":"competitive","phase":"live","round":4,"team_ct":{"score":1},"team_t":{"score":3}},"player":{"steamid":"me","team":"T","state":{"health":0}},"round":{"phase":"live","bomb":"planted"}});
+        let first = score(&v, None).unwrap();
+        assert_eq!((first.team, first.round, first.bomb), (Some(Team::T), Some(5), Some(Bomb::Planted)));
+        v["player"] = serde_json::json!({"steamid":"other","team":"CT","state":{"health":100}});
+        for (event, bomb) in [("defused", Bomb::Defused), ("exploded", Bomb::Exploded)] {
+            v["round"] = serde_json::json!({"phase":"over","bomb":event});
+            let end = score(&v, Some(first)).unwrap();
+            assert_eq!(end.life, Life::BetweenRounds);
+            assert_eq!((end.team, end.bomb), (Some(Team::T), Some(bomb)));
+        }
+        v["round"] = serde_json::json!({"phase":"freezetime"});
+        v["map"]["round"] = 5.into();
+        let next = score(&v, Some(first)).unwrap();
+        assert_eq!((next.round, next.bomb), (Some(6), None));
+        assert!(Status::Match(next).next_round());
+        v["player"] = serde_json::json!({"steamid":"me","team":"CT"});
+        assert_eq!(score(&v, Some(next)).unwrap().team, Some(Team::Ct));
+    }
+    #[test]
+    fn next_round_only_on_return_and_expires_without_another_packet() {
+        let mut v = serde_json::json!({"provider":{"steamid":"me"},"map":{"mode":"competitive","phase":"live","round":4,"team_ct":{"score":1},"team_t":{"score":3}},"player":{"steamid":"me","team":"T","state":{"health":0}},"round":{"phase":"live"}});
+        let dead = Status::from_packet(&v, Status::Connecting);
+        assert!(!dead.next_round());
+        v["player"]["steamid"] = "spectated".into();
+        v["player"]["state"]["health"] = 100.into();
+        let watching = Status::from_packet(&v, dead);
+        assert!(!watching.next_round());
+        v["round"]["phase"] = "over".into();
+        let end = Status::from_packet(&v, watching);
+        assert!(!end.next_round());
+        v["round"]["phase"] = "live".into();
+        v["map"]["round"] = 5.into();
+        let mut next = Status::from_packet(&v, end);
+        assert!(next.next_round());
+        assert_eq!(Status::from_packet(&v, next), next);
+        next.expire(Instant::now() + Duration::from_secs(5));
+        assert!(!Status::from_packet(&v, next).next_round());
+        v["player"]["steamid"] = "me".into();
+        v["map"]["mode"] = "deathmatch".into();
+        assert!(Status::from_packet(&v, dead).next_round());
+        assert!(!Status::from_packet(&v, Status::Connecting).next_round());
+    }
+    #[test]
     fn game_posts_score() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -236,11 +351,11 @@ mod tests {
         let mut v = receive(&mut listener.accept().unwrap().0, "test").unwrap();
         client.join().unwrap();
         let result = score(&v, None);
-        assert_eq!(result, Some(Score { ct: 8, t: 5, waiting: true }));
+        assert_eq!(result, Some(Score { ct: 8, t: 5, life: Life::Dead, ..Default::default() }));
         v["round"]["phase"] = "freezetime".into();
-        assert!(!score(&v, result).unwrap().waiting);
+        assert!(matches!(score(&v, result).unwrap().life, Life::Returned(_)));
         v["map"]["phase"] = "warmup".into();
-        assert_eq!(Status::from_packet(&v, Status::Connecting), Status::Match(Score { ct: 8, t: 5, waiting: false }));
+        assert_eq!(Status::from_packet(&v, Status::Connecting), Status::Match(Score { ct: 8, t: 5, ..Default::default() }));
         assert_eq!(Status::from_packet(&serde_json::json!({"provider":{"appid":730}}), Status::Disconnected), Status::Menu);
     }
 }

@@ -3,9 +3,11 @@
 pub mod effect;
 pub mod gfx;
 pub mod glass;
+pub mod live;
 pub mod painter;
 pub mod parts;
 pub mod play;
+pub mod refraction;
 pub mod thumbs;
 
 pub use gfx::{Gfx, Layer};

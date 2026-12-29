@@ -103,6 +103,13 @@ impl Side {
             _ => Side::Gone,
         }
     }
+    fn needs_capture(self, game: bool, settings: bool) -> bool {
+        if game {
+            self == Side::Pill
+        } else {
+            settings || self != Side::Gone
+        }
+    }
     pub fn shows(self, i: Island) -> bool {
         match self {
             Side::Here => true,
@@ -162,6 +169,9 @@ pub struct Overlay {
     panels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
+    capture_failed: bool,
+    pub start_from_game: bool,
+    pub hdr: bool,
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
@@ -190,7 +200,7 @@ pub struct Overlay {
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
     pub side: Side,
-    /// The pill is out without the others, so it takes the middle of the screen.
+    /// A lone pill is centred horizontally along the edge.
     alone: bool,
     /// What was out of sight goes to its new place unseen.
     unseen: bool,
@@ -232,6 +242,9 @@ impl Overlay {
             bars,
             panels,
             touch,
+            capture_failed: false,
+            start_from_game: false,
+            hdr: smooth_platform::power::hdr_active(&m.name),
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
@@ -283,8 +296,10 @@ impl Overlay {
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+        self.wall = None;
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
+            Some(b) if st.cfg.look.glass_theme => Backdrop::Liquid { wall: b.clone(), screen: rect(0., 0., self.m.w as f32, self.m.h as f32) },
             Some(b) => {
                 let l = self.gfx.layer()?;
                 l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
@@ -295,14 +310,79 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
-        self.style.blur = st.cfg.look.blur as f32 * 0.35 * self.scale;
+        let mut style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        style.capture = self.style.capture.take();
+        self.style = style;
+        // Preserve contours behind Glass, especially at the low end of the blur slider.
+        let blur = st.cfg.look.blur as f32;
+        self.style.blur = if st.cfg.look.glass_theme { blur * blur * 0.0025 } else { blur * 0.35 } * self.scale;
+        self.redo(st, motion)
+    }
+
+    fn redo(&mut self, st: &State, motion: Motion) -> Result<()> {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.settings, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
         Ok(())
+    }
+
+    pub fn check_hdr(&mut self) -> bool {
+        let hdr = smooth_platform::power::hdr_active(&self.m.name);
+        if self.hdr == hdr {
+            return false;
+        }
+        self.hdr = hdr;
+        self.capture_failed = false;
+        self.style.capture = None;
+        true
+    }
+
+    pub fn glass_border_required(&self) -> Option<bool> {
+        self.style.capture.as_ref()?.border_required().ok()
+    }
+
+    pub fn glass_frames(&self) -> Option<u64> {
+        self.style.capture.as_ref().map(|c| c.frames.get())
+    }
+
+    pub fn sync_capture(&mut self, st: &State, motion: Motion, visible: bool, settings: bool) -> Result<()> {
+        let look = &st.cfg.look;
+        let game = st.game_monitor == Some(self.m.id);
+        let changed = self.style.hdr_game != (game && self.hdr);
+        self.style.hdr_game = game && self.hdr;
+        let active = visible
+            && self.side.needs_capture(game, settings)
+            && st.look.transparency
+            && look.glass_theme
+            && look.live_refraction
+            && look.glass == smooth_core::config::Glass::Live
+            && smooth_platform::util::win11();
+        if !active {
+            self.capture_failed = false;
+        } else if let Some(cap) = &self.style.capture {
+            self.capture_failed |= cap.failed.get();
+            cap.limit(look.glass_fps);
+        }
+        let wanted = active && !self.capture_failed;
+        if wanted == self.style.capture.is_some() {
+            return if changed { self.redo(st, motion) } else { Ok(()) };
+        }
+        if wanted {
+            let Ok(capture) = smooth_compose::live::Capture::start(&self.gfx, self.m.id, (self.m.x, self.m.y), self.show, self.settings_hwnd(), self.hdr) else {
+                self.capture_failed = true;
+                return self.redo(st, motion);
+            };
+            capture.limit(look.glass_fps);
+            if game && !motion.reduced {
+                capture.reveal_on_frame(self._target.Root()?, motion.content_out())?;
+            }
+            self.style.capture = Some(capture);
+        } else {
+            self.style.capture = None;
+        }
+        self.redo(st, motion)
     }
 
     /// Keep maximised windows off the bar.
@@ -359,6 +439,10 @@ impl Overlay {
         }
     }
 
+    fn at_bottom(&self, st: &State, island: Island) -> bool {
+        st.cfg.bar.edge == Edge::Bottom || (self.alone && island == Island::Pill && st.game_monitor == Some(self.m.id))
+    }
+
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
@@ -382,6 +466,9 @@ impl Overlay {
         if self.alone {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
+                if self.at_bottom(st, Island::Pill) {
+                    p.1.y = self.ctx.h - layout::MARGIN - p.1.h;
+                }
             }
         }
         if let Some((i, x)) = shown.held {
@@ -389,8 +476,6 @@ impl Overlay {
                 p.1.x = x;
             }
         }
-        let bottom = st.cfg.bar.edge == Edge::Bottom;
-        let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
         let first = self.bar.is_empty();
@@ -398,15 +483,20 @@ impl Overlay {
 
         let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
+            let edge = if self.at_bottom(st, *i) { (0.5, 1.0) } else { (0.5, 0.0) };
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
+                    let changed_edge = s.glass.anchor() != edge;
+                    if changed_edge {
+                        s.glass.set_anchor(edge.0, edge.1)?;
+                    }
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {
-                        _ if held || unseen => None,
+                        _ if held || unseen || changed_edge => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -464,6 +554,10 @@ impl Overlay {
                 let window = SettingsWindow { hwnd: h, _target: target };
                 window._target.SetRoot(&s.glass.root)?;
                 s.glass.show()?;
+                if let Some(capture) = &self.style.capture {
+                    // A failed exclusion stops capture before the window becomes visible.
+                    let _ = capture.settings(Some(h));
+                }
                 self.settings = Some(s);
                 self.window = Some(window);
                 win::visible(h, true);
@@ -472,6 +566,9 @@ impl Overlay {
                 }
             }
             (None, _) => {
+                if let Some(cap) = &self.style.capture {
+                    cap.settings(None)?;
+                }
                 self.settings = None;
                 self.window = None;
             }
@@ -491,6 +588,8 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
+        let bottom = st.cfg.bar.edge == Edge::Bottom;
+        let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
@@ -529,6 +628,15 @@ impl Overlay {
             self.pictures(motion);
         }
         self.mask(st);
+        if std::mem::take(&mut self.start_from_game) && panel.is_some_and(|p| p.what == What::Start) && matches!(self.style.backdrop, Backdrop::Live) && !motion.reduced {
+            let root = self._target.Root()?;
+            if let Some(capture) = &self.style.capture {
+                capture.reveal_on_frame(root, motion.content_out())?;
+            } else {
+                // Keep the backdrop composited while Windows leaves the full-screen game.
+                smooth_compose::glass::fade(&root, Some(0.01), 1., motion.content_out(), Duration::from_millis(80))?;
+            }
+        }
         Ok(())
     }
 
@@ -681,6 +789,10 @@ impl Overlay {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
+        // The game must retain both focus and mouse clicks under the notice.
+        if self.side == Side::Pill && st.game_monitor == Some(self.m.id) {
+            v.clear();
+        }
         if v != self.region {
             let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);
             if bounds != self.input_bounds {
@@ -800,13 +912,13 @@ impl Overlay {
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
-        let dy = if st.cfg.bar.edge == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
         // The pill alone comes out from below itself.
         let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
         let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
         for (i, s, c, on) in list {
+            let dy = if self.at_bottom(st, i) { 76.0 } else { -76.0 } * self.scale;
             let f = far(s.rect);
             // Gathered under the pointer, from where they spread out.
             let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
@@ -1010,6 +1122,7 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.style.capture = None;
         self.thumbs.clear();
         self.strip = None;
         crate::uia::forget(self.input);
@@ -1097,6 +1210,61 @@ mod tests {
             assert_eq!(detail.agenda_back(), Some(root));
         }
     }
+    #[test]
+    fn only_a_visible_notice_needs_capture_during_a_game() {
+        for settings in [false, true] {
+            assert!(Side::Pill.needs_capture(true, settings));
+            for side in [Side::Gone, Side::Here, Side::Panel] {
+                assert!(!side.needs_capture(true, settings));
+            }
+            assert_eq!(Side::Gone.needs_capture(false, settings), settings);
+            assert!(Side::Here.needs_capture(false, settings));
+        }
+    }
+
+    #[test]
+    fn hdr_game_notice_uses_the_bottom_even_with_a_top_bar() {
+        let e = crate::ui::tests::Easel::new();
+        win::register().unwrap();
+        let m = Monitor { id: 1, name: "test".into(), x: -30000, y: -30000, w: 2560, h: 1440, scale: 1.5, primary: true };
+        let mut st = crate::ui::tests::state();
+        st.cfg.bar.edge = Edge::Top;
+        st.cfg.look.glass_theme = true;
+        st.cfg.look.live_refraction = false;
+        st.cfg.look.tint = 0.3;
+        st.pal = st.cfg.look.palette(true, st.accent);
+        st.cfg.alerts.in_pill = true;
+        let note = smooth_platform::notify::Note { id: 0, app: "Smooth".into(), aumid: String::new(), title: "CS2".into(), body: "Next round".into(), at: 0, face: None, click: None };
+        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(5), to: To::Window(0, 0) });
+        st.main = m.id;
+        st.bars = vec![m.id];
+        st.game_monitor = Some(m.id);
+        let mut o = Overlay::new(&e.gfx, &st, &m).unwrap();
+        o.hdr = true;
+        let motion = Motion::default();
+        o.restyle(&st, motion, false, None).unwrap();
+        o.step_aside(&st, motion, Side::Pill, None);
+        o.sync_capture(&st, motion, true, true).unwrap();
+        o.refresh(&st, motion, &Shown::default(), views::topic::ALL).unwrap();
+        let r = o.island(Island::Pill).unwrap();
+        assert!(o.style.hdr_game && o.style.capture.is_none() && o.region.is_empty());
+        let glass = &o.surface(Slot::Bar(Island::Pill)).unwrap().glass;
+        let brushes: Vec<_> = glass.content.Parent().unwrap().Children().unwrap().into_iter().filter_map(|v| v.cast::<SpriteVisual>().ok()?.Brush().ok()).collect();
+        assert!(brushes.iter().any(|b| b.cast::<CompositionEffectBrush>().is_ok()), "live blur must remain on the HDR notice");
+        let tint = brushes.iter().find_map(|b| b.cast::<CompositionLinearGradientBrush>().ok()).unwrap();
+        let alpha = tint.ColorStops().unwrap().GetAt(0).unwrap().Color().unwrap().A;
+        assert!(alpha > (st.pal.tint.0.a * 255.) as u8 && alpha < 255);
+        assert!((r.cx() - o.ctx.w / 2.).abs() <= 0.5 && (o.ctx.h - r.bottom() - layout::MARGIN).abs() < 0.01);
+        st.game_monitor = None;
+        o.start_from_game = true;
+        o.step_aside(&st, motion, Side::Here, None);
+        o.sync_capture(&st, motion, true, false).unwrap();
+        let start = Panel { what: What::Start, monitor: m.id, from: r };
+        o.refresh(&st, motion, &Shown { panel: Some(start), ..Default::default() }, views::topic::ALL).unwrap();
+        assert!(!o.start_from_game && !o.style.hdr_game && !o.region.is_empty());
+        assert_eq!(o.island(Island::Pill).unwrap().y, layout::MARGIN);
+    }
+
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {
         let away = Scene { away: true, ..Default::default() };

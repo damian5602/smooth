@@ -220,6 +220,12 @@ impl Ears {
         out
     }
 }
+/// Static memory stays valid while Windows plays the cue. Leave an active alarm alone.
+pub fn chime() {
+    let wave = include_bytes!("notification.wav");
+    let _ = unsafe { PlaySoundW(PCWSTR(wave.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP | SND_SYSTEM) };
+}
+
 /// Ring like the alarm clock of Windows, for a few seconds or until told to stop.
 pub fn ring(on: bool) {
     let file = HSTRING::from(crate::util::system("..\\Media\\Alarm01.wav"));

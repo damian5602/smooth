@@ -146,6 +146,7 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    Thumb(bool),
     Folder,
     TaskView(Color),
     /// The mark of Start.
@@ -156,6 +157,7 @@ impl PartialEq for Drawn {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            (Drawn::Thumb(a), Drawn::Thumb(b)) => a == b,
             (Drawn::Download(a, x, c), Drawn::Download(b, y, d)) => a == b && x == y && c == d,
             (Drawn::Decorated(a, x, n, m, c), Drawn::Decorated(b, y, o, p, d)) => {
                 a == b
@@ -245,8 +247,16 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.text(s, rect(r.x, r.y, r.w, h.min(r.h) + 1.0), TextStyle { size, weight: 400, align: Align::Left, color, wrap: true });
         h
     }
+    pub fn control(&self, r: Rect, radius: f32, fill: Color) {
+        self.p.fill(r, radius, fill);
+        let k = self.c.reflections;
+        if k > 0. && fill.a > 0. && self.p.sees(r) {
+            self.p.fill_gradient(r, radius, &[(0., Color::WHITE.alpha(0.13 * k)), (0.58, Color::WHITE.alpha(0.))], false);
+            self.p.stroke(r, radius, 0.8, Color::WHITE.alpha(0.26 * k));
+        }
+    }
     pub fn card(&self, r: Rect) {
-        self.p.fill(r, 16.0, self.c.card);
+        self.control(r, 16.0, self.c.card);
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
@@ -277,7 +287,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
         };
         let q = (r.h / 2.0).min(14.0);
-        self.p.fill(r, q, bg);
+        self.control(r, q, bg);
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
@@ -298,21 +308,42 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     fn draw_toggle(&self, r: Rect, pad: f32, on: bool) {
         let t = rect(r.right() - pad - 42.0, r.cy() - 12.0, 42.0, 24.0);
-        self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.track });
+        self.control(t, 12.0, if on { self.c.accent } else { self.c.track });
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
-    /// A thick slider with an icon inside.
-    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) -> &mut Spot {
-        let v = value.clamp(0.0, 1.0);
-        let q = r.h / 2.0;
-        self.p.fill(r, q, self.c.track);
-        let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
-        self.p.fill(fill, q, self.c.accent);
-        if let Some(gl) = glyph {
-            self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
-        }
-        let s = self.spot(r, label, q, Act::Slide(slide));
+    pub fn slider(&mut self, line: Rect, value: f32, label: &str, slide: Slide) -> &mut Spot {
+        let v = value.clamp(0., 1.);
+        let hit = if slide.has_thumb(self.st.cfg.look.glass_theme) {
+            let hit = line.inset(11., 0.);
+            let track = hit.center(hit.w, 8.);
+            let travel = slide.travel(hit, self.st.cfg.look.glass_theme);
+            let x = travel.x + travel.w * v;
+            self.p.fill(track, 4., self.c.track);
+            if v > 0. {
+                self.p.fill(rect(track.x, track.y, if v == 1. { track.w } else { x - track.x }, track.h), 4., self.c.accent);
+            }
+            let held = self.st.adjusting.as_ref() == Some(&slide);
+            let width = if held { 54. } else { Slide::THUMB };
+            self.out.sprites.push(Sprite {
+                key: match &slide {
+                    Slide::App(exe) => format!("mixer:{exe}"),
+                    Slide::Volume => "volume-thumb".into(),
+                    Slide::Brightness(_) => "brightness-thumb".into(),
+                    _ => format!("setting:{slide:?}"),
+                },
+                r: rect(x - width / 2., hit.cy() - width / 4., width, width / 2.),
+                draw: Drawn::Thumb(held),
+                magnify: false,
+            });
+            hit
+        } else {
+            let q = line.h / 2.;
+            self.p.fill(line, q, self.c.track);
+            self.p.fill(rect(line.x, line.y, line.h + (line.w - line.h) * v, line.h), q, self.c.accent);
+            line
+        };
+        let s = self.spot(hit, label, hit.h / 2., Act::Slide(slide));
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
@@ -330,7 +361,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             let cell = area.cut_left(if fit { need + spare / items.len() as f32 } else { equal });
             area.cut_left(3.);
             if *on {
-                self.p.fill(cell, 9.5, self.c.raised);
+                self.control(cell, 9.5, self.c.raised);
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
             let s = self.spot(cell, label, 9.5, act.clone());
@@ -478,6 +509,20 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
             download_ring(p, c, r, *progress, *col);
         }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Thumb(held) => {
+            let white = Color::WHITE;
+            let radius = r.h * 0.5;
+            if *held {
+                p.fill_gradient(r, radius, &[(0., white.alpha(0.31)), (0.42, white.alpha(0.12)), (1., white.alpha(0.23))], false);
+                p.stroke(r, radius, 0.9, white.alpha(0.52));
+                if !c.dark {
+                    p.stroke(r.inset(0.8, 0.8), radius, 0.8, Color::BLACK.alpha(0.22));
+                }
+            } else {
+                p.fill_gradient(r, radius, &[(0., white), (1., white.mix(Color::BLACK, 0.06))], false);
+                p.stroke(r, radius, 0.8, Color::BLACK.alpha(0.13));
+            }
+        }
         Drawn::Folder => p.icon(g::FOLDER, r, r.h * 0.94, c.warn),
         Drawn::TaskView(col) => p.icon(g::TASK_VIEW, r, r.h * 0.8, *col),
         // Four drops around a point.
@@ -513,7 +558,7 @@ pub mod tests {
 
     /// Draws views out of sight, to see what they record.
     pub struct Easel {
-        gfx: Rc<smooth_compose::Gfx>,
+        pub gfx: Rc<smooth_compose::Gfx>,
         _queue: DispatcherQueueController,
     }
     impl Easel {

@@ -35,8 +35,8 @@ pub enum Grab {
         drag: Option<String>,
         take: Option<u64>,
     },
-    /// The slider and its box, and whether it is one of the thick ones.
-    Slide(Slide, Rect, bool),
+    /// The slider and its travel, offset by the point where it was grabbed.
+    Slide(Slide, Rect, Option<f32>, Instant),
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
@@ -206,9 +206,13 @@ impl App {
                     _ => {}
                 }
             }
-            Grab::Slide(s, r, thick) => {
-                let (s, r, thick) = (s.clone(), *r, *thick);
-                self.slide(&s, r, thick, x);
+            Grab::Slide(s, r, ..) if self.st.adjusting.is_none() => self.slide(&s.clone(), *r, x),
+            Grab::Slide(_, _, _, next) => {
+                // Use the latest mouse report per frame, without a timer running at rest.
+                self.at(Tick::Slider, *next);
+                if let Grab::Slide(_, _, pending, _) = &mut self.grab {
+                    *pending = Some(x);
+                }
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
@@ -281,6 +285,15 @@ impl App {
             self.st.history_cursor = cursor;
             self.dirty |= topic::HISTORY_CURSOR;
         }
+        if self.st.pal.reflections > 0. && !self.motion.hop().is_zero() {
+            if let (Some((_, slot, _)), Some((x, y))) = (hit, at) {
+                let screen = &self.screens[n];
+                if let Some(s) = screen.surface(slot) {
+                    let pos = if slot == Slot::Settings { s.local(x, y) } else { Some((x, y)) };
+                    let _ = s.glass.illuminate(pos, screen.scale, self.motion.content_in());
+                }
+            }
+        }
         let over_apps = matches!(hit, Some((_, slot @ Slot::Bar(Island::Apps), _)) if self.is_island(n, slot));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
@@ -293,7 +306,10 @@ impl App {
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
-                let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
+                let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| {
+                    let _ = s.glass.illuminate(None, cx.scale, cx.motion.content_out());
+                    s.page.hover(cx, None)
+                });
                 if let Slot::Bar(i) = slot {
                     self.screens[k].lift(&self.st, i, false, self.motion);
                 }
@@ -435,6 +451,9 @@ impl App {
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         self.dropping = false;
+        if matches!(self.grab, Grab::Slide(..)) {
+            return;
+        }
         if matches!(self.grab, Grab::Window) {
             // Any other button means "never mind".
             win::capture(None);
@@ -476,9 +495,21 @@ impl App {
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
-                let thick = spot.r.h > 26.0;
-                self.slide(s, r, thick, x);
-                Grab::Slide(s.clone(), r, thick)
+                let glass = self.st.cfg.look.glass_theme;
+                let mut travel = s.travel(r, glass);
+                if s.has_thumb(glass) {
+                    self.st.adjusting = Some(s.clone());
+                    self.dirty |= if slot == Slot::Settings { topic::VIEW } else { topic::SOUND };
+                    let grip = x - (travel.x + travel.w * spot.value);
+                    if grip.abs() <= Slide::THUMB / 2. {
+                        travel.x += grip;
+                    } else {
+                        self.slide(s, travel, x);
+                    }
+                } else {
+                    self.slide(s, travel, x);
+                }
+                Grab::Slide(s.clone(), travel, None, Instant::now())
             }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
@@ -520,6 +551,9 @@ impl App {
 
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
+        if matches!(self.grab, Grab::Slide(..)) && button != Button::Left {
+            return;
+        }
         if matches!(self.grab, Grab::Window) {
             self.moved(h, sx, sy);
         }
@@ -570,7 +604,7 @@ impl App {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
             }
-            Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Slide(s, r, pending, _) => self.finish_slide(s, r, pending),
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Island(i, _, _) => self.drop_island(n, i),
             Grab::Window => self.drop_window(),
@@ -591,7 +625,7 @@ impl App {
                     self.feel(n, slot, place, None);
                 }
             }
-            Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Slide(s, r, pending, _) => self.finish_slide(s, r, pending),
             Grab::App(id, win) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
@@ -613,9 +647,27 @@ impl App {
         }
     }
 
-    fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
-        let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
-        self.slide_to(s, v.clamp(0.0, 1.0));
+    pub fn slide_frame(&mut self) {
+        let Grab::Slide(s, r, pending, next) = &mut self.grab else { return };
+        let Some(x) = pending.take() else { return };
+        let frame = Duration::from_secs_f64(1. / 60.);
+        let now = Instant::now();
+        *next = if now.saturating_duration_since(*next) >= frame { now + frame } else { *next + frame };
+        let (s, r) = (s.clone(), *r);
+        self.slide(&s, r, x);
+    }
+
+    fn finish_slide(&mut self, s: Slide, r: Rect, pending: Option<f32>) {
+        self.cancel(Tick::Slider);
+        if let Some(x) = pending {
+            self.slide(&s, r, x);
+        }
+        self.slide_end(&s);
+    }
+
+    fn slide(&mut self, s: &Slide, r: Rect, x: f32) {
+        let v = ((x - r.x) / r.w.max(1.)).clamp(0., 1.);
+        self.slide_to(s, v);
     }
     pub fn slide_to(&mut self, s: &Slide, v: f32) {
         match s {
@@ -630,6 +682,7 @@ impl App {
             Slide::App(exe) => {
                 for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
                     x.volume = v;
+                    x.muted = false;
                 }
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
                 self.dirty |= topic::SOUND;
@@ -650,10 +703,18 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.95 - 0.65 * v),
             Slide::Blur => self.set(|c| c.look.blur = (v * 100.).round() as u8),
+            Slide::GlassFps => self.set(|c| c.look.glass_fps = 30 + (v * 235.).round() as u16),
+            Slide::Reflections => self.set(|c| c.look.reflections = (v * 100.).round() as u8),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
+        if let Some(slide) = self.st.adjusting.take() {
+            self.dirty |= match slide {
+                Slide::Brightness(_) | Slide::Volume | Slide::App(_) => topic::SOUND,
+                _ => topic::VIEW,
+            };
+        }
         // A song is moved once, when the finger lifts.
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
             let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));

@@ -9,15 +9,15 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 **Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-## [What's new in 0.7.31](docs/releases/0.7.31.md)
+## [What's new in 0.7.32](docs/releases/0.7.32.md)
 
-Click a Discord alert in the pill or Home to open the matching conversation. Smooth also checks for missed alerts every 1.5 seconds on Windows 10 and 11.
+Try Liquid Glass in **Settings → Appearance**. In full-screen games, alerts appear silently at the bottom centre. Counter-Strike 2 now marks your team and shows round changes, explosions and defusals.
 
-![A sample Discord notification in the pill](docs/releases/0.7.31/preview.png)
+![A desktop notification with Liquid Glass refraction](docs/releases/0.7.32/preview.png)
 
 ## Windows and Linux features
 
-On Windows, group pins, adjust app volume with Ctrl and the mouse wheel, and follow transfers, game scores and respawn times on app icons. [See the setup guide](docs/windows-features.md) for CS2, League of Legends, Epic, Home Assistant, Codex CLI, Claude Code, printers and hardware monitoring.
+On Windows, group pins, adjust app volume with Ctrl and the mouse wheel, and follow transfers, game scores and respawn times on app icons. In game mode, new notifications appear silently in a single, click-through island at the bottom centre of the active full-screen game. [See the setup guide](docs/windows-features.md) for CS2, League of Legends, Epic, Home Assistant, Codex CLI, Claude Code, printers and hardware monitoring.
 
 ![Windows app bar with sample badges, microphone activity, respawn timer and game scores](docs/images/game-status.png)
 
@@ -140,15 +140,24 @@ permission, and a click opens that thread. Off until you switch it on under *Not
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
+![Quick settings and the per-app volume mixer](docs/releases/0.7.32/mixer.png)
+
 ### Appearance and settings
 
-Use the search field in the settings window to jump to a control. In *Appearance*, adjust transparency and blur
-while watching the live preview. The settings window stays open when you click another app.
+Choose **Classic** or **Glass** in *Settings → Appearance → Theme*. Glass adds soft highlights to islands and controls.
+Adjust **Reflections** to change their intensity. A subtle glow follows the pointer unless you choose *Calm* or disable Windows animations.
+Both themes support light, dark and automatic colours. Keep your accent or choose *Automatic* to match the wallpaper.
 
-![Live transparency and blur preview](docs/releases/0.6.22/settings-look.png)
+![Glass theme, live GPU refraction and FPS controls](docs/images/glass-settings.png)
 
-Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
-and no movement when Windows is told to show no animations.
+On Windows 11, choose **Glass → Live** and enable **Liquid Glass GPU** to bend the actual background along the edges of the bar and panels. Set the frame limit from **30 to 265 FPS** (default 60). The actual rate depends on new frames from Windows, display refresh and GPU load. On HDR displays, Liquid Glass uses 16-bit floating-point colours. In automatic game mode, Liquid Glass GPU runs only while the notification island is visible. Smooth uses system blur if GPU capture is unavailable.
+
+This optional mode captures the display locally. Smooth processes frames on the GPU without saving or sending them. While Liquid Glass GPU is active, Windows excludes the bar, Start, the tray and settings from screen captures to prevent visual feedback. To include Smooth in screenshots and recordings, turn off **Liquid Glass GPU**. Smooth asks Windows for permission to hide the capture border. The border remains if access is denied or another app requires it. Select **Wallpaper** to refract just the wallpaper without capturing the display.
+
+![A white line on the wallpaper bends at the edges of a Smooth notification](docs/images/liquid-glass.png)
+
+Use the search field to jump to a control. The settings window stays open when you click another app, so you can
+check the effect of transparency and blur against different backgrounds. Controls support keyboard navigation and screen readers.
 
 The Windows build offers **40 languages** under *Settings → General*. Some fork-specific labels use English in the 24 additional languages. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
 or another language is [a small change](CONTRIBUTING.md#languages).
@@ -230,7 +239,7 @@ The version shown above is an example. Click the version to read the release not
 **Dismiss** skips that version across restarts. You can still install it from **Settings → About**.
 Smooth can restore its previous executable if startup fails.
 
-![The release notes window](docs/releases/0.7.31/news.png)
+![The release notes window](docs/releases/0.7.32/news.png)
 
 ## Optional integrations
 

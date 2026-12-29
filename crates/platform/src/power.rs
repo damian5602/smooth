@@ -317,9 +317,12 @@ fn shows_hdr(t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> bool {
         DisplayConfigGetDeviceInfo(&mut c.header) == 0 && c.Anonymous.value & 2 != 0
     }
 }
-/// The targets behind a screen on a cable that shows HDR; more than one when it is duplicated.
-fn hdr_targets(m: isize) -> Vec<DISPLAYCONFIG_PATH_TARGET_INFO> {
-    let Some(screen) = crate::util::monitors().into_iter().find(|s| s.id == m) else { return vec![] };
+pub fn hdr_active(screen: &str) -> bool {
+    !hdr_targets(screen).is_empty()
+}
+
+/// A duplicated screen can have multiple HDR targets.
+fn hdr_targets(screen: &str) -> Vec<DISPLAYCONFIG_PATH_TARGET_INFO> {
     unsafe {
         let (mut n, mut k) = (0, 0);
         if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n, &mut k) != ERROR_SUCCESS {
@@ -338,10 +341,9 @@ fn hdr_targets(m: isize) -> Vec<DISPLAYCONFIG_PATH_TARGET_INFO> {
                 id: p.sourceInfo.id,
             };
             let mut s = DISPLAYCONFIG_SOURCE_DEVICE_NAME { header, ..Default::default() };
-            DisplayConfigGetDeviceInfo(&mut s.header) == 0 && crate::util::text(&s.viewGdiDeviceName) == screen.name
+            DisplayConfigGetDeviceInfo(&mut s.header) == 0 && crate::util::text(&s.viewGdiDeviceName) == screen
         };
-        // The panel of a laptop keeps its own brightness, with HDR too.
-        paths.iter().filter(|p| here(p)).map(|p| p.targetInfo).filter(|t| !built_in(t.outputTechnology) && shows_hdr(t)).collect()
+        paths.iter().filter(|p| here(p)).map(|p| p.targetInfo).filter(shows_hdr).collect()
     }
 }
 /// A screen that shows HDR. Some of them take a brightness over the cable and then do nothing with it, so
@@ -351,7 +353,9 @@ fn hdr(m: isize, set: Option<f32>) -> Option<f32> {
         return None;
     }
     let mut out = None;
-    for t in hdr_targets(m) {
+    let screen = crate::util::monitors().into_iter().find(|s| s.id == m)?;
+    // The panel of a laptop keeps its own brightness, with HDR too.
+    for t in hdr_targets(&screen.name).into_iter().filter(|t| !built_in(t.outputTechnology)) {
         unsafe {
             if let Some(v) = set {
                 let s = SetWhite { header: header::<SetWhite>(SET_WHITE, &t), white: white_of(v), last: 1 };

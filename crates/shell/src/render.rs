@@ -5,7 +5,7 @@ use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::color::{rgb, Color};
 use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [theme=glass|liquid]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -39,7 +39,16 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
-        let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        let make = |wall| {
+            let mut st = demo(!has("light"), wall, val("accent").and_then(Color::parse));
+            if matches!(val("theme"), Some("glass" | "liquid")) {
+                st.cfg.look.live_refraction = val("theme") == Some("liquid");
+                st.cfg.look.glass_theme = true;
+                st.pal = st.cfg.look.palette(st.pal.dark, st.accent);
+            }
+            st
+        };
+        let mut st = make(val("wall"));
         let name = args.first().map_or("bar", |s| s.as_str());
         if has("top") {
             st.cfg.bar.edge = smooth_core::config::Edge::Top;
@@ -56,7 +65,7 @@ pub fn run(args: &[String]) -> Result<()> {
             let mut icons = std::collections::HashMap::from([("Notes".to_string(), picture("icon"))]);
             icons.insert(format!("{}{}", crate::icons::FACE, val("face").unwrap_or("")), picture("face"));
             let staged = || {
-                let mut st = demo(!has("light"), None, val("accent").and_then(Color::parse));
+                let mut st = make(None);
                 st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
                     let tint = smooth_core::color::accent(&p.rgba());
@@ -200,14 +209,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Island(Island::Apps)
         }
-        "apps-games" => {
+        "apps-games" | "apps-defused" | "apps-exploded" => {
             st.tasks.truncate(3);
             st.cfg.bar.folders = vec![vec![st.tasks[1].id.clone(), st.tasks[2].id.clone()]];
             st.native.insert(1, os::tray::Progress { percent: 62, pace: os::tray::Pace::Going });
             st.league = Some(121);
             st.game_status = os::web::league::Match { respawn: 10, score: Some([8, 3]) };
             st.cs2 = Some(122);
-            st.cs2_status = os::web::cs2::Status::Match(os::web::cs2::Score { ct: 8, t: 5, waiting: true });
+            use os::web::cs2::{Bomb, Score, Status, Team};
+            let bomb = match name {
+                "apps-defused" => Some(Bomb::Defused),
+                "apps-exploded" => Some(Bomb::Exploded),
+                _ => None,
+            };
+            let life = if bomb.is_some() { os::web::cs2::Life::BetweenRounds } else { os::web::cs2::Life::Returned(Instant::now() + Duration::from_secs(4)) };
+            st.cs2_status = Status::Match(Score { ct: 8, t: 5, life, team: Some(Team::Ct), round: Some(14), bomb });
             for (id, h) in [("Discord.exe", 120), ("League of Legends.exe", 121), ("CS2.exe", 122)] {
                 st.tasks.push(Task { id: id.into(), windows: vec![h], pinned: false });
                 st.owner.insert(h, id.into());
@@ -596,7 +612,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "over" => st.toast = Some(over(st)),
                     "codex" => {
                         let note = os::notify::Note { title: "Codex CLI".into(), body: tr("Waiting for your permission").into(), ..over(st).note };
-                        st.toast = Some(Toast { note, until: soon, to: To::Cli(0, 0) });
+                        st.toast = Some(Toast { note, until: soon, to: To::Window(0, 0) });
                     }
                     "soon" => {
                         let note = os::notify::Note { title: "Design review".into(), body: format!("{}  Small room", st.clock(990)), ..over(st).note };
@@ -637,6 +653,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                             click: None,
                         };
                         st.toast = Some(Toast { note, until: soon, to: To::Printer { index: 0, failed } });
+                    }
+                    "cs2" => {
+                        st.game_monitor = Some(1);
+                        let note = os::notify::Note {
+                            id: 0,
+                            app: smooth_core::APP.into(),
+                            aumid: String::new(),
+                            title: "Counter-Strike 2".into(),
+                            body: tr("Next round").into(),
+                            at: 0,
+                            face: None,
+                            click: None,
+                        };
+                        st.toast = Some(Toast { note, until: soon, to: To::Window(122, 1) });
                     }
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
@@ -848,6 +878,11 @@ fn glass(p: &mut Painter, st: &State, r: Rect, what: &What) {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
     }
+    if let Some(wall) = st.wallpaper.as_ref().filter(|_| st.cfg.look.glass_theme) {
+        let shape = smooth_compose::Shape { rect: crate::surface::px(r, p.scale), radius: radius * p.scale };
+        let b = smooth_compose::refraction::refract(wall, crate::surface::px(p.area(), p.scale), shape);
+        p.image(&b, r, radius, 1.);
+    }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
     p.stroke(r, radius, 1.0, st.pal.rim);
 }
@@ -890,6 +925,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
+                for s in &o.sprites {
+                    draw_sprite(p, &st.pal, &s.draw, s.r);
+                }
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
                 }
@@ -971,7 +1009,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    st.pal = st.cfg.look.palette(dark, st.accent);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),

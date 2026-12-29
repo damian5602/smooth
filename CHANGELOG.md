@@ -2,6 +2,10 @@
 
 Each fork release has its own English notes and screenshots. The same notes appear in Smooth and on GitHub.
 
+## 0.7.32
+
+[Liquid Glass, silent in-game notifications and Counter-Strike 2 round and bomb indicators](docs/releases/0.7.32.md)
+
 ## 0.7.31
 
 [Open Discord conversations from notifications and catch missed alerts on Windows 10 and 11](docs/releases/0.7.31.md)

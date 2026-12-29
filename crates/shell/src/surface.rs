@@ -60,6 +60,7 @@ struct Body {
     clip: ContainerVisual,
     scroller: ContainerVisual,
     strips: BTreeMap<i32, Layer>,
+    sprites: HashMap<String, Live>,
     hover: Frame,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -91,7 +92,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { centre: None, clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { centre: None, clip, scroller, strips: BTreeMap::new(), sprites: HashMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -383,7 +384,7 @@ impl Page {
         }
         self.out = out;
         self.parts(cx, soft)?;
-        self.sprites(cx)?;
+        self.sprites(cx, false)?;
         match self.out.body {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
@@ -414,6 +415,7 @@ impl Page {
                 }
                 b.paint(cx, w, true)?;
                 b.middle(cx, w)?;
+                self.sprites(cx, true)?;
             }
             None => {
                 if let Some(b) = self.body.take() {
@@ -560,13 +562,20 @@ impl Page {
     }
 
     /// Match the sprites on screen with the ones the view declared: move, change, add, remove.
-    fn sprites(&mut self, cx: &Cx) -> Result<()> {
+    fn sprites(&mut self, cx: &Cx, scrolled: bool) -> Result<()> {
         let k = cx.scale;
-        let kids = self.above.Children()?;
-        let list = std::mem::take(&mut self.out.sprites);
-        let first = self.sprites.is_empty();
-        let mut old = std::mem::take(&mut self.sprites);
-        for s in &list {
+        // Mixer thumbs must scroll and clip with their rows, independently of the master slider.
+        let (host, list, sprites, edges) = match self.body.as_mut().filter(|_| scrolled) {
+            Some(b) => (&b.scroller, &b.out.sprites, &mut b.sprites, (b.total > b.area.h).then_some((b.area.h, b.total))),
+            None => (&self.above, &self.out.sprites, &mut self.sprites, None),
+        };
+        if list.is_empty() && sprites.is_empty() {
+            return Ok(());
+        }
+        let kids = host.Children()?;
+        let first = sprites.is_empty();
+        let mut old = std::mem::take(sprites);
+        for s in list {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
@@ -607,26 +616,38 @@ impl Page {
                     }
                     if fresh || live.sprite.r.w != s.r.w {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Thumb(_)) { r.h / 2.0 } else { Self::ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                         if s.magnify {
-                            holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
+                            holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: Self::ground(cx, r.h), Z: 0.0 })?;
                         }
                     }
                     if fresh && s.magnify && cx.st.cfg.bar.magnify && !cx.motion.reduced {
                         cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
                     }
-                    if self.held.as_deref() != Some(&s.key) {
+                    if let Drawn::Thumb(held) = s.draw {
+                        if let Some((view, total)) = edges.filter(|_| fresh || live.sprite.r.y != s.r.y) {
+                            soft_edges(cx.gfx, l, &host.cast()?, r.y, view * k, total * k, 26. * k)?;
+                        }
+                        // Move with the pointer. Only the press and release animate on the compositor.
+                        if fresh || live.sprite.r != s.r {
+                            holder.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0. })?;
+                        }
+                        if !fresh && changed {
+                            let spring = if held { cx.motion.feedback() } else { cx.motion.follow() };
+                            scale(&l.visual, Some(live.sprite.r.w / s.r.w), 1., spring, Duration::ZERO)?;
+                        }
+                    } else if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
-                    if fresh && !first {
+                    if fresh && !first && !matches!(s.draw, Drawn::Thumb(_)) {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
                     }
                 }
             }
             live.sprite = s.clone();
-            self.sprites.insert(s.key.clone(), live);
+            sprites.insert(s.key.clone(), live);
         }
         let out = cx.motion.popover();
         for (_, l) in old {
@@ -639,9 +660,8 @@ impl Page {
                 _ => continue,
             };
             fade(&v, None, 0.0, out, Duration::ZERO)?;
-            self.gone.push((self.above.clone(), v, Instant::now() + out));
+            self.gone.push((host.clone(), v, Instant::now() + out));
         }
-        self.out.sprites = list;
         Ok(())
     }
     /// Put a held sprite under the pointer.
@@ -653,7 +673,7 @@ impl Page {
     }
 
     /// The side of a picture that is towards the edge of the screen.
-    fn ground(&self, cx: &Cx, h: f32) -> f32 {
+    fn ground(cx: &Cx, h: f32) -> f32 {
         if cx.st.cfg.bar.edge == Edge::Bottom {
             h
         } else {
@@ -921,17 +941,22 @@ impl Surface {
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
-        s.glass.move_to(s.shape(cx, r), None)?;
+        s.move_to(cx, r, None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
     }
-    fn shape(&self, cx: &Cx, r: Rect) -> Shape {
+    fn move_to(&self, cx: &Cx, r: Rect, spring: Option<Spring>) -> Result<()> {
         // Settings receive input in monitor coordinates but paint in their own client area.
         let mut bounds = px(r, cx.scale);
-        if matches!(self.what, What::Settings(_) | What::Update) {
+        let radius = views::radius(&self.what, r.h) * cx.scale;
+        let settings = matches!(self.what, What::Settings(_) | What::Update);
+        // The other islands stay mounted while a game notification is on screen.
+        let live = cx.st.game_monitor != Some(cx.ctx.monitor) || matches!(self.what, What::Island(smooth_core::config::Island::Pill));
+        self.glass.refract(Shape { rect: bounds, radius }, settings, live)?;
+        if settings {
             (bounds.x, bounds.y) = (0.0, 0.0);
         }
-        Shape { rect: bounds, radius: views::radius(&self.what, r.h) * cx.scale }
+        self.glass.move_to(Shape { rect: bounds, radius }, spring)
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -983,11 +1008,12 @@ impl Surface {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
         self.rect = r;
-        self.glass.move_to(self.shape(cx, r), spring)
+        self.move_to(cx, r, spring)
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
+        self.move_to(cx, self.rect, None)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
@@ -1020,6 +1046,87 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glass_theme_switches_on_a_live_settings_surface() {
+        use crate::state::{Page as Settings, Slide};
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx).unwrap();
+        let mut style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, 1., 1.).unwrap();
+        let wall = smooth_compose::Bitmap::new(2, 2, vec![255; 16]);
+        let ctx = screen(1080.);
+        let mut st = state();
+        let what = What::Settings(Settings::Look);
+        let (w, h) = easel.size(&st, ctx, &what);
+        let mut surface: Option<Surface> = None;
+        for (glass, dark, reflections) in [(false, true, 60), (true, true, 60), (true, false, 100), (true, false, 0), (false, false, 60)] {
+            st.cfg.look.glass_theme = glass;
+            st.cfg.look.reflections = reflections;
+            st.cfg.look.live_refraction = glass && reflections == 100;
+            st.pal = st.cfg.look.palette(dark, st.accent);
+            st.adjusting = glass.then_some(Slide::Reflections);
+            let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx, scale: 1., lens: &lens };
+            let s = surface.get_or_insert_with(|| Surface::new(&cx, &style, (w, h), &what, rect(120., 120., w, h), (0.5, 0.5)).unwrap());
+            style.backdrop = if glass { smooth_compose::Backdrop::Liquid { wall: wall.clone(), screen: rect(0., 0., 1920., 1080.) } } else { smooth_compose::Backdrop::Solid };
+            s.redo(&cx, &style).unwrap();
+            s.update(&cx, &what, rect(-10., 50., w, h), 0, None).unwrap();
+            let b = s.page.body.as_ref().unwrap();
+            let fps = st.cfg.look.live_refraction && smooth_platform::util::win11();
+            assert_eq!(b.sprites.len(), if glass { 3 + usize::from(fps) } else { 0 });
+            assert_eq!(b.sprites.contains_key("setting:GlassFps"), fps);
+            if glass {
+                assert!(b.sprites["setting:Reflections"].sprite.draw == Drawn::Thumb(true));
+            }
+            for at in [Some((30., 20.)), Some((140., 250.)), None] {
+                s.glass.illuminate(at, 1., cx.motion.content_in()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn mixer_thumbs_follow_the_scrolled_rows_and_only_the_grabbed_one_grows() {
+        use crate::state::{Act, Quick, Slide};
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx).unwrap();
+        let glass = Glass::new(gfx, (1920., 1080.)).unwrap();
+        let ctx = screen(1080.);
+        let mut st = state();
+        st.mixer = true;
+        st.sound.sessions = (0..12).map(|i| smooth_platform::audio::Session { exe: format!("app{i}"), volume: 0.4, muted: i == 0, playing: true }).collect();
+
+        for what in [What::Quick(Quick::Main), What::Quick(Quick::Sound)] {
+            let (w, h) = easel.size(&st, ctx, &what);
+            let area = rect(0., 0., w, h);
+            let mut page = None;
+            for held in [false, true, false] {
+                st.adjusting = held.then(|| Slide::App("app11".into()));
+                let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx, scale: 1.25, lens: &lens };
+                let page = page.get_or_insert_with(|| Page::new(&cx, &glass).unwrap());
+                page.paint(&cx, &glass, &what, area, false).unwrap();
+                let b = page.body.as_mut().unwrap();
+                b.go(&cx, &what, b.limit(), None).unwrap();
+                assert!(b.scroll > 0.);
+                assert_eq!(b.sprites.len(), 12);
+                assert!(page.sprites["volume-thumb"].sprite.draw == Drawn::Thumb(false));
+                for spot in &b.out.spots {
+                    let Act::Slide(slide @ Slide::App(exe)) = &spot.act else { continue };
+                    let thumb = &b.sprites[&format!("mixer:{exe}")].sprite;
+                    assert!(thumb.draw == Drawn::Thumb(held && exe == "app11"));
+                    let travel = slide.travel(spot.r, false);
+                    let value = if exe == "app0" { 0. } else { 0.4 };
+                    assert!((thumb.r.cx() - travel.x - value * travel.w).abs() < 0.001);
+                }
+                let last = b.sprites["mixer:app11"].sprite.r;
+                let (x, y) = (b.area.x + last.cx(), b.area.y + last.cy() - b.scroll);
+                let place = page.hit(x, y).unwrap();
+                assert!(matches!(&page.spot(place).unwrap().act, Act::Slide(Slide::App(id)) if id == "app11"));
+            }
+        }
+    }
+
     #[test]
     fn strips_meet_without_sharing_a_pixel() {
         for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {

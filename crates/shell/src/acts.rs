@@ -379,8 +379,8 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
-            Act::OpenCli(h, pid) => {
-                let Some(t) = self.st.toast.as_ref().filter(|t| t.to == To::Cli(h, pid)) else { return };
+            Act::OpenNoticeWindow(h, pid) => {
+                let Some(t) = self.st.toast.as_ref().filter(|t| t.to == To::Window(h, pid)) else { return };
                 if h != 0 && pid != 0 && wins::pid(util::hwnd(h)) == pid && self.st.wins.iter().any(|w| w.hwnd == h && w.pid == pid) {
                     self.dismiss(t.note.id);
                     self.close(false);

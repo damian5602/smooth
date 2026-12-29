@@ -14,6 +14,7 @@ use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
+use smooth_core::Rect;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::borrow::Cow;
@@ -253,7 +254,31 @@ pub enum Slide {
     Seek,
     Tint,
     Blur,
+    Reflections,
+    GlassFps,
     IconSize,
+}
+
+impl Slide {
+    pub const THUMB: f32 = 32.;
+
+    pub fn has_thumb(&self, glass: bool) -> bool {
+        match self {
+            Self::Volume | Self::Brightness(_) | Self::App(_) => true,
+            Self::Seek => false,
+            _ => glass,
+        }
+    }
+
+    /// Range of the centre of the thumb, shared by drawing and pointer input.
+    pub fn travel(&self, r: Rect, glass: bool) -> Rect {
+        let inset = match self {
+            Self::Seek => 0.,
+            _ if self.has_thumb(glass) => Self::THUMB / 2.,
+            _ => r.h / 2.,
+        };
+        r.inset(inset, 0.)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,7 +368,7 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
-    OpenCli(isize, u32),
+    OpenNoticeWindow(isize, u32),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -483,7 +508,7 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
-    Cli(isize, u32),
+    Window(isize, u32),
     Stats,
     /// A thread of T3 Code.
     Thread(String),
@@ -628,6 +653,7 @@ pub struct State {
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
+    pub adjusting: Option<Slide>,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
@@ -645,8 +671,10 @@ pub struct State {
     pub download_notices: VecDeque<(os::downloads::Download, bool)>,
     pub island_options: Option<Island>,
     pub league: Option<isize>,
+    pub game_monitor: Option<isize>,
     pub cs2: Option<isize>,
     pub cs2_status: os::web::cs2::Status,
+    pub cs2_fx: Option<Instant>,
     pub game_status: os::web::league::Match,
     pub stats: os::stats::Stats,
     pub network_apps: Option<Vec<(String, u64)>>,
@@ -661,6 +689,7 @@ pub struct State {
     pub notes_denied: bool,
     pub chat_badges: crate::chat::Badges,
     pub toast: Option<Toast>,
+    pub notice_pending: Option<Pill>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -773,7 +802,7 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         let mut st = State {
-            pal: Palette::new(true, accent, cfg.look.tint),
+            pal: cfg.look.palette(true, accent),
             cfg,
             look,
             accent,
@@ -801,6 +830,7 @@ impl State {
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
+            adjusting: None,
             net: Default::default(),
             battery: None,
             screens: vec![],
@@ -817,8 +847,10 @@ impl State {
             download_notices: VecDeque::new(),
             island_options: None,
             league: None,
+            game_monitor: None,
             cs2: None,
             cs2_status: Default::default(),
+            cs2_fx: None,
             game_status: Default::default(),
             stats: Default::default(),
             network_apps: Some(vec![]),
@@ -832,6 +864,7 @@ impl State {
             notes_denied: false,
             chat_badges: Default::default(),
             toast: None,
+            notice_pending: None,
             code: None,
             shot: None,
             volume_until: None,
@@ -1183,6 +1216,16 @@ impl State {
         self.cfg.alerts.do_not_disturb || self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
 
+    pub fn show_game_notice(&self, recent_code: bool) -> bool {
+        self.cfg.alerts.in_pill
+            && !self.quiet()
+            && match self.pill() {
+                Pill::Toast => true,
+                Pill::Code => recent_code,
+                _ => false,
+            }
+    }
+
     pub fn update_offer(&self) -> Option<Version> {
         if !self.cfg.general.updates || self.update.busy() || self.quiet() {
             return None;
@@ -1195,6 +1238,26 @@ impl State {
     pub fn line(&self) -> Option<usize> {
         lyrics::line_at(self.lyrics.as_ref()?, self.music()?.now())
     }
+    /// Consume once for all monitors, even if volume feedback briefly covers the message.
+    pub fn take_notice(&mut self) -> bool {
+        let Some(pending) = &self.notice_pending else { return false };
+        if self.quiet()
+            || match pending {
+                Pill::Toast => self.toast.is_none(),
+                Pill::Code => self.code.is_none(),
+                _ => true,
+            }
+        {
+            self.notice_pending = None;
+            return false;
+        }
+        if self.pill() != *pending {
+            return false;
+        }
+        self.notice_pending = None;
+        true
+    }
+
     pub fn pill(&self) -> Pill {
         if self.update.busy() {
             return Pill::Update;

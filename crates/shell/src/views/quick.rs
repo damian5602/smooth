@@ -12,6 +12,7 @@ use std::rc::Rc;
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+const SLIDER: f32 = 60.;
 /// Where Windows has its Bluetooth devices, and pairs new ones.
 const DEVICES: &str = "ms-settings:bluetooth";
 
@@ -124,11 +125,11 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + foot_height(st)
+            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * SLIDER + small_height(st) + foot_height(st)
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Sound => (PAD * 2.0 + 48.0 + SLIDER + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
@@ -154,8 +155,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             let mut a = a;
             head(ui, &mut a, tr("Sound"), None);
             let st = ui.st;
-            ui.slider(a.cut_top(38.), if st.sound.muted { 0. } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
-            a.cut_top(10.);
+            slider(ui, a.cut_top(SLIDER), if st.sound.muted { 0. } else { st.sound.volume }, volume_glyph(st), tr("Volume"), Slide::Volume);
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
@@ -177,7 +177,7 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
 #[allow(clippy::too_many_arguments)]
 fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
     let c = ui.c;
-    ui.p.fill(r, 17.0, if on { c.accent.alpha(0.24) } else { c.card });
+    ui.control(r, 17.0, if on { c.accent.alpha(0.24) } else { c.card });
     let s = ui.spot(r, &format!("{title}: {sub}"), 17.0, act);
     s.role = Role::Toggle(on);
     s.alt = page(t);
@@ -198,7 +198,7 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
 fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<bool>, act: Act) {
     let c = ui.c;
     let lit = on == Some(true);
-    ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
+    ui.control(r, 15.0, if lit { c.accent } else { c.card });
     ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
     ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
     let s = ui.spot(r, label, 15.0, act);
@@ -289,6 +289,16 @@ fn small_tiles(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+fn slider<'a>(ui: &'a mut Ui, mut r: Rect, value: f32, glyph: char, label: &str, slide: Slide) -> &'a mut Spot {
+    let v = value.clamp(0., 1.);
+    let mut header = r.cut_top(20.).inset(7., 0.);
+    ui.right(&percent(v), header.cut_right(58.), 12., 600, ui.c.dim);
+    ui.text(label, header, 12.5, 600, ui.c.text);
+    let mut line = r.cut_top(30.);
+    ui.p.icon(glyph, line.cut_left(32.), 16., ui.c.text);
+    ui.slider(line, v, label, slide)
+}
+
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let all = tiles(st, true);
@@ -301,14 +311,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
         area.cut_top(8.0);
     }
     if let Some(s) = brightness(st, ui.ctx) {
-        ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
-        a.cut_top(10.0);
+        slider(ui, a.cut_top(SLIDER), s.level, g::SUN, tr("Brightness"), Slide::Brightness(s.monitor));
     }
-    let mut volume = a.cut_top(38.0);
-    let button = volume.cut_right(38.0);
-    volume.cut_right(6.0);
-    ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume).alt = Act::Open(What::Quick(Quick::Sound));
-    a.cut_top(10.0);
+    let mut volume = a.cut_top(SLIDER);
+    let button = volume.cut_right(42.).center(36., 36.).offset(0., 5.);
+    slider(ui, volume, if st.sound.muted { 0.0 } else { st.sound.volume }, volume_glyph(st), tr("Volume"), Slide::Volume).alt = Act::Open(What::Quick(Quick::Sound));
 
     let label = tr("Volume mixer");
     let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
@@ -453,7 +460,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
 
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
-    ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
+    ui.control(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
     let mut a = r.inset(14.0, 0.0);
     if on {
         ui.p.icon(g::CHECK, a.cut_right(20.0), 13.0, c.accent);
@@ -586,22 +593,43 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         let mut top = r.cut_top(24.0);
         ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);
         ui.text(&name, top, 12.5, 600, c.text);
-        let line = r.cut_top(18.0);
-        let v = if s.muted { 0.0 } else { s.volume };
-        let b = rect(line.x, line.cy() - 3.0, line.w, 6.0);
-        ui.p.fill(b, 3.0, c.track);
-        ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent);
-        ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
-        let s = ui.spot(line, &name, 0.0, Act::Slide(Slide::App(s.exe.clone())));
-        s.role = Role::Slider;
-        s.glow = None;
-        s.value = v;
+        ui.slider(r, if s.muted { 0. } else { s.volume }, &name, Slide::App(s.exe.clone()));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_thumb_follows_the_input_range_without_moving_the_track() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let mut st = state();
+        let ctx = screen(1080.);
+        st.screens.push(smooth_platform::power::Screen { monitor: ctx.monitor, level: 0.25 });
+        for q in [Quick::Main, Quick::Sound] {
+            let area = easel.size(&st, ctx, &What::Quick(q));
+            for value in [0., 0.37, 1.] {
+                st.sound.volume = value;
+                st.sound.muted = false;
+                for held in [false, true] {
+                    st.adjusting = held.then_some(Slide::Volume);
+                    let out = easel.draw(&st, ctx, area, |ui| draw(ui, q));
+                    let spot = out.spots.iter().find(|p| matches!(p.act, Act::Slide(Slide::Volume))).unwrap();
+                    let range = Slide::Volume.travel(spot.r, false);
+                    let thumb = out.sprites.iter().find(|s| s.key == "volume-thumb").unwrap();
+                    assert!(thumb.draw == Drawn::Thumb(held));
+                    assert!((thumb.r.cx() - range.x - value * range.w).abs() < 0.001);
+                    assert!(thumb.r.x >= 0. && thumb.r.right() <= area.0);
+                    assert_eq!(spot.value, value);
+                    if q == Quick::Main {
+                        assert!(out.sprites.iter().any(|s| s.key == "brightness-thumb" && s.draw == Drawn::Thumb(false)));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn every_paired_device_answers_a_click() {

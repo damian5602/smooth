@@ -4,6 +4,7 @@
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
 use crate::gfx::Gfx;
+use crate::{Bitmap, Layer};
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -34,6 +35,10 @@ pub enum Backdrop {
     Live,
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
+    Liquid {
+        wall: Rc<Bitmap>,
+        screen: Rect,
+    },
     Solid,
 }
 
@@ -42,6 +47,8 @@ pub struct GlassStyle {
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
     pub blur: f32,
+    pub capture: Option<Rc<crate::live::Capture>>,
+    pub hdr_game: bool,
 }
 
 impl GlassStyle {
@@ -56,7 +63,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, blur: 0. })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, blur: 0., capture: None, hdr_game: false })
     }
 }
 
@@ -87,12 +94,22 @@ pub struct Shape {
     pub radius: f32,
 }
 
+struct Lens {
+    wall: Rc<Bitmap>,
+    screen: Rect,
+    layer: Layer,
+    last: Option<Shape>,
+}
+
 pub struct Glass {
+    lens: RefCell<Option<Lens>>,
+    live: RefCell<Option<Rc<crate::live::Pane>>>,
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
+    light: RefCell<Option<(SpriteVisual, bool)>>,
     shadow: SpriteVisual,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -166,11 +183,14 @@ impl Glass {
         kids.InsertAtTop(&above)?;
         root.SetIsVisible(false)?;
         Ok(Glass {
+            lens: RefCell::new(None),
+            live: RefCell::new(None),
             gfx: gfx.clone(),
             root,
             props,
             backdrop,
             tint,
+            light: RefCell::new(None),
             shadow,
             rim,
             content,
@@ -206,8 +226,27 @@ impl Glass {
         self.shadow.SetIsVisible(false)
     }
 
+    pub fn refract(&self, shape: Shape, settings: bool, live: bool) -> Result<()> {
+        if let Some(p) = self.live.borrow().as_ref() {
+            p.shape.set(live.then_some(shape));
+            p.settings.set(settings);
+        }
+        let mut slot = self.lens.borrow_mut();
+        let Some(lens) = slot.as_mut() else { return Ok(()) };
+        if lens.last == Some(shape) && !lens.layer.stale() {
+            return Ok(());
+        }
+        let b = crate::refraction::refract(&lens.wall, lens.screen, shape);
+        lens.layer.paint(b.w as f32, b.h as f32, 1., |p| p.image(&b, p.area(), 0., 1.))?;
+        lens.layer.stretch()?;
+        lens.last = Some(shape);
+        Ok(())
+    }
+
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
+        self.lens.take();
+        self.live.replace(s.capture.as_ref().map(|capture| capture.pane(&self.backdrop, s.blur)));
         match &s.backdrop {
             Backdrop::Live => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
@@ -224,6 +263,11 @@ impl Glass {
                 } else {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
+            }
+            Backdrop::Liquid { wall, screen } => {
+                let layer = self.gfx.layer()?;
+                self.backdrop.SetBrush(layer.brush())?;
+                self.lens.replace(Some(Lens { wall: wall.clone(), screen: *screen, layer, last: None }));
             }
             Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
@@ -252,9 +296,35 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        for (offset, mut color) in [(0., p.tint.0), (1., p.tint.1)] {
+            if s.hdr_game && matches!(s.backdrop, Backdrop::Live) {
+                // Attenuate bright scenes without replacing the live glass behind the notice.
+                color.a += (1. - color.a) * 0.3;
+            }
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(offset, ui_color(color))?)?;
+        }
         self.tint.SetBrush(&tint)?;
+
+        if let Some((old, _)) = self.light.take() {
+            self.tint.Parent()?.Children()?.Remove(&old)?;
+        }
+        // Older compositors can still use the static glass finish.
+        if p.reflections > 0. {
+            if let Ok(brush) = c.CreateRadialGradientBrush() {
+                let half = Vector2 { X: 0.5, Y: 0.5 };
+                brush.SetEllipseCenter(half)?;
+                brush.SetEllipseRadius(half)?;
+                let strength = if p.dark { 0.19 } else { 0.38 } * p.reflections;
+                for (offset, opacity) in [(0., strength), (0.5, strength * 0.35), (1., 0.)] {
+                    brush.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(offset, ui_color(Color::WHITE.alpha(opacity)))?)?;
+                }
+                let v = c.CreateSpriteVisual()?;
+                v.SetBrush(&brush)?;
+                v.SetOpacity(0.)?;
+                self.tint.Parent()?.Children()?.InsertAbove(&v, &self.tint)?;
+                self.light.replace(Some((v, false)));
+            }
+        }
 
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
@@ -267,6 +337,24 @@ impl Glass {
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// Only the offset changes on mouse movement. The glass already clips this visual.
+    pub fn illuminate(&self, at: Option<(f32, f32)>, scale: f32, time: Duration) -> Result<()> {
+        let mut light = self.light.borrow_mut();
+        let Some((v, on)) = light.as_mut() else { return Ok(()) };
+        if let Some((x, y)) = at {
+            let radius = 94. * scale;
+            if !*on {
+                v.SetSize(Vector2 { X: radius * 2., Y: radius * 2. })?;
+            }
+            v.SetOffset(Vector3 { X: x * scale - radius, Y: y * scale - radius, Z: 0. })?;
+        }
+        if *on != at.is_some() {
+            *on = at.is_some();
+            fade(v, None, if *on { 1. } else { 0. }, time, Duration::ZERO)?;
+        }
+        Ok(())
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -349,6 +437,20 @@ impl Glass {
         self.visible.set(false);
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
+    }
+    /// Pulse the glass and its contents together, without moving neighbouring islands.
+    pub fn pulse(&self, time: Duration) -> Result<()> {
+        if time.is_zero() || self.pressed.get() {
+            return Ok(());
+        }
+        let r = self.target().rect;
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0. })?;
+        let a = self.gfx.compositor.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrame(0., 1.)?;
+        a.InsertKeyFrame(0.35, 1.035)?;
+        a.InsertKeyFrame(1., 1.)?;
+        a.SetDuration(span(time))?;
+        SIDES.iter().try_for_each(|n| self.root.StartAnimation(n, &a))
     }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
