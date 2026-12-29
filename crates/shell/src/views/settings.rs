@@ -23,6 +23,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
+        Page::Quick => (g::SLIDERS, tr("Quick settings")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
@@ -204,7 +205,7 @@ impl List<'_, '_, '_> {
     }
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
-        let w = (widest + 52.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
+        let w = (widest + 68.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
         self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 20.0, r.h), 12.0, self.ui.c.dim);
@@ -260,6 +261,70 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+    }
+}
+
+/// The choice of the screen that the rest of the page is about, if it is one alone. What is looked for is found among the
+/// settings for all of them.
+fn only(l: &mut List) -> Option<String> {
+    let st = l.ui.st;
+    if st.choice().is_empty() {
+        return None;
+    }
+    let widest = st.choice().iter().map(|d| d.name.as_str()).chain([tr("All screens")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Settings for"), "", st.only().map_or(tr("All screens"), |d| &d.name), widest, Menu::Screens);
+    st.only().filter(|_| l.index.is_none()).map(|d| d.key.clone())
+}
+/// Whether that screen has a bar. Returns what it is now.
+fn has_bar(l: &mut List, key: &str) -> bool {
+    let st = l.ui.st;
+    let all: Vec<String> = st.displays.iter().map(|d| d.key.clone()).collect();
+    let bars = st.cfg.bar.bars(&all.iter().map(|k| k.as_str()).collect::<Vec<_>>());
+    let on = bars.iter().any(|n| all[*n] == key);
+    let screen = key.to_owned();
+    let toggle = Act::Set(Rc::new(move |c| c.bar.toggle_screen(&screen, &all.iter().map(|k| k.as_str()).collect::<Vec<_>>())));
+    l.switch(tr("Bar on this screen"), if on && bars.len() == 1 { tr("One screen always keeps its bar") } else { "" }, on, toggle);
+    on
+}
+fn hiding(l: &mut List, now: Hide, set: impl Fn(Hide) -> Change) {
+    let items = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
+    l.pick(tr("Hide by itself"), tr("Touch the screen edge to bring it back"), &items.map(|(name, h)| (name, now == h, set(h))));
+}
+fn hiding_note(l: &mut List, now: Hide) {
+    match now {
+        Hide::Never => {}
+        Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
+        Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+    }
+}
+
+fn quick(l: &mut List) {
+    let tiles = &l.ui.st.cfg.quick.tiles;
+    for (wide, title) in [(true, tr("Wide tiles")), (false, tr("Small tiles"))] {
+        l.section(title);
+        let shown: Vec<Tile> = tiles.iter().copied().filter(|t| t.wide() == wide).collect();
+        for (i, t) in shown.iter().enumerate() {
+            tile(l, *t, Some((i > 0, i + 1 < shown.len())));
+        }
+        for t in Tile::ALL.iter().filter(|t| t.wide() == wide && !shown.contains(t)) {
+            tile(l, *t, None);
+        }
+    }
+    l.toggle(tr("One brightness slider for all screens"), "", l.ui.st.cfg.quick.all_screens, |c| c.quick.all_screens ^= true);
+}
+
+/// `places`: whether there is another one before and after it, if it is shown.
+fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
+    let name = super::quick::tile(t).1;
+    let Some(r) = l.card(name, "", 120.0) else { return };
+    l.ui.toggle(r, ROW_PAD, ROW_RADIUS, places.is_some(), name, Act::Set(Rc::new(move |c| c.quick.toggle(t))));
+    let Some((before, after)) = places else { return };
+    let mut a = rect(r.right() - ROW_PAD - 122.0, r.cy() - 16.0, 68.0, 32.0);
+    for (there, back, glyph, label) in [(before, true, g::UP, tr("Move up")), (after, false, g::DOWN, tr("Move down"))] {
+        let b = a.cut_left(34.0).center(32.0, 32.0);
+        if there {
+            l.ui.icon_button(b, glyph, label, Act::Set(Rc::new(move |c| c.quick.step(t, back)))).detail = name.into();
+        }
     }
 }
 
@@ -344,6 +409,32 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
+            if let Some(key) = only(l) {
+                if has_bar(l, &key) {
+                    let (now, all) = (cfg.bar.hide_on(&key), cfg.bar.hide);
+                    // What is like on the other screens goes on following them.
+                    hiding(l, now, |h| {
+                        let key = key.clone();
+                        Rc::new(move |c: &mut Config| c.bar.on_screen(&key, |s| s.hide = (h != all).then_some(h)))
+                    });
+                    hiding_note(l, now);
+                } else {
+                    return;
+                }
+                l.section(tr("On the bar of this screen"));
+                for i in cfg.bar.islands().filter(|i| *i != Island::Pill && (*i != Island::Tray || !cfg.bar.tray_pins.is_empty())) {
+                    let (on, key) = (cfg.bar.is_on(i, &key), key.clone());
+                    let act = Act::Set(Rc::new(move |c: &mut Config| {
+                        c.bar.on_screen(&key, |s| {
+                            s.without.retain(|x| *x != i);
+                            s.without.extend(on.then_some(i));
+                        })
+                    }));
+                    l.switch(island_name(i), "", on, act);
+                }
+                return;
+            }
+
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
@@ -367,6 +458,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.toggle(tr("Manual island positions"), tr("Keep apps centered and place other islands anywhere on the bar"), cfg.bar.free_layout, |c| c.bar.free_layout ^= true);
+            l.toggle(tr("Switch desktops"), tr("Mouse wheel over the bar"), cfg.bar.wheel_desktops, |c| c.bar.wheel_desktops ^= true);
             l.toggle(tr("Lock island positions"), tr("Prevent islands from being dragged"), cfg.bar.locked, |c| c.bar.locked ^= true);
             if cfg.bar.free_layout && !cfg.bar.positions.is_empty() {
                 l.button(tr("Reset island positions"), "", tr("Reset"), Act::Set(Rc::new(|c| c.bar.positions.clear())));
@@ -461,8 +553,19 @@ fn rows(l: &mut List, p: Page) {
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
         }
+        Page::Quick => quick(l),
         Page::Home => {
+            l.section(tr("Calendar"));
+            l.pick(tr("Remind before events"), tr("Minutes"), picks!(cfg.home.remind_minutes, home.remind_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15, "30" => 30, "60" => 60));
             l.section(tr("Pill"));
+            l.toggle(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.bar.changes, |c| c.bar.changes ^= true);
+            l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.bar.progress, |c| c.bar.progress ^= true);
+            l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.bar.lyrics, |c| c.bar.lyrics ^= true);
+            l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));
+            if cfg.home.media {
+                l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.bar.keys, |c| c.bar.keys ^= true);
+            }
+
             l.toggle(tr("Open on hover"), "550 ms", cfg.bar.pill_hover, |c| c.bar.pill_hover ^= true);
             l.section(tr("Activity priority"));
             for (n, item) in cfg.bar.priorities.iter().enumerate() {
@@ -488,8 +591,11 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
-            l.section(tr("Focus"));
-            l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
+            l.section(tr("Timer and focus"));
+            l.toggle(tr("Ring when the time is up"), "", cfg.home.ring, |c| c.home.ring ^= true);
+            l.pick(tr("Quick timers"), tr("Minutes"), picks!(cfg.home.timers, home.timers; "3 · 10" => [3, 10], "5 · 15" => [5, 15], "10 · 30" => [10, 30], "20 · 60" => [20, 60]));
+            l.pick(tr("Focus"), tr("Minutes"), picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
+            l.pick(tr("Break after focus"), tr("Starts by itself"), picks!(cfg.home.break_minutes, home.break_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15));
         }
         Page::Search => {
             l.section(tr("Search"));
@@ -532,7 +638,7 @@ fn rows(l: &mut List, p: Page) {
             if cfg.alerts.downloads || l.index.is_some() {
                 l.field("qBittorrent", tr("Local Web UI port (0 disables)"), Field::TorrentPort, "8080");
                 l.toggle("Firefox", tr("Downloads without an extension"), cfg.alerts.firefox_downloads, |c| c.alerts.firefox_downloads ^= true);
-                l.toggle("Chrome · Edge · Brave", tr("Downloads without an extension"), cfg.alerts.chromium_downloads, |c| c.alerts.chromium_downloads ^= true);
+                l.toggle("Chrome · Edge · Brave · Opera · Opera GX", tr("Downloads without an extension"), cfg.alerts.chromium_downloads, |c| c.alerts.chromium_downloads ^= true);
                 l.switch(tr("Browser downloads"), "Chrome · Edge (Native Messaging)", cfg.alerts.browser_downloads, Act::BrowserDownloads(!cfg.alerts.browser_downloads));
             }
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
@@ -658,6 +764,9 @@ fn rows(l: &mut List, p: Page) {
         Page::Assistant => assistant(l),
         Page::Feeds => {
             l.section(tr("Weather"));
+            if cfg.weather.town.is_some() {
+                l.toggle(tr("Air quality"), tr("With °C by the European index, with °F by the American one"), cfg.weather.air, |c| c.weather.air ^= true);
+            }
             match &cfg.weather.town {
                 Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None))),
                 None => {
@@ -689,6 +798,15 @@ fn rows(l: &mut List, p: Page) {
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
         Page::Privacy => {
+            l.button(tr("Settings in a file"), tr("Accounts, calendars and printers stay on this PC"), tr("Save…"), Act::KeepSettings);
+            l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);
+            // Things can also be dragged there while copying is not remembered.
+            l.pick(
+                tr("Forget copied things after"),
+                tr("What you keep stays"),
+                picks!(cfg.feeds.forget_days, feeds.forget_days; tr("Never") => 0, tr("1 day") => 1, tr("1 week") => 7, tr("1 month") => 30),
+            );
+
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));

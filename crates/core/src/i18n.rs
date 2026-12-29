@@ -30,6 +30,16 @@ enum Rule {
     Polish,
     /// 1 and 21, 2-4 and 22-24, the rest, with the teens as the rest.
     EastSlavic,
+    /// 1, then 0 and what ends in 01-19, the rest.
+    Romanian,
+    /// What ends in 01, in 02, in 03 and 04, the rest.
+    Slovenian,
+    /// 1 and 21, 2-9 and 22-29, the rest, with the teens as the rest.
+    Lithuanian,
+    /// 1 and 21 against the rest, with 11 as the rest.
+    Latvian,
+    /// 0, 1, 2, a few (3-10 and 103-110), many (11-99 and 111-199), the rest.
+    Arabic,
 }
 impl Rule {
     fn form(self, n: u64) -> usize {
@@ -46,14 +56,29 @@ impl Rule {
             (Rule::EastSlavic, 1, t) if t != 11 => 0,
             (Rule::Polish | Rule::EastSlavic, 2..=4, t) if !(12..=14).contains(&t) => 1,
             (Rule::Polish | Rule::EastSlavic, ..) => 2,
+            (Rule::Romanian, ..) if n == 1 => 0,
+            (Rule::Romanian, _, t) => 2 - (n == 0 || (1..=19).contains(&t)) as usize,
+            (Rule::Slovenian, _, t @ 1..=4) => (t as usize - 1).min(2),
+            (Rule::Slovenian, ..) => 3,
+            (Rule::Lithuanian, _, 11..=19) | (Rule::Lithuanian, 0, _) => 2,
+            (Rule::Lithuanian, 1, _) => 0,
+            (Rule::Lithuanian, ..) => 1,
+            (Rule::Latvian, 1, t) => (t == 11) as usize,
+            (Rule::Latvian, ..) => 1,
+            (Rule::Arabic, ..) if n < 3 => n as usize,
+            (Rule::Arabic, _, 3..=10) => 3,
+            (Rule::Arabic, _, 11..) => 4,
+            (Rule::Arabic, ..) => 5,
         }
     }
     #[cfg(test)]
     fn forms(self) -> usize {
         match self {
             Rule::One => 1,
-            Rule::OneOther | Rule::French => 2,
-            Rule::Czech | Rule::Polish | Rule::EastSlavic => 3,
+            Rule::OneOther | Rule::French | Rule::Latvian => 2,
+            Rule::Czech | Rule::Polish | Rule::EastSlavic | Rule::Romanian | Rule::Lithuanian => 3,
+            Rule::Slovenian => 4,
+            Rule::Arabic => 6,
         }
     }
 }
@@ -176,6 +201,11 @@ impl Head {
                         "czech" => Rule::Czech,
                         "polish" => Rule::Polish,
                         "east-slavic" => Rule::EastSlavic,
+                        "romanian" => Rule::Romanian,
+                        "slovenian" => Rule::Slovenian,
+                        "lithuanian" => Rule::Lithuanian,
+                        "latvian" => Rule::Latvian,
+                        "arabic" => Rule::Arabic,
                         _ => Rule::OneOther,
                     }
                 }
@@ -238,7 +268,10 @@ macro_rules! languages {
     };
 }
 // English first, then by name. A new language is added here and gets its file in `lang/`.
-languages!("en" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "ja" "zh-cn" "zh-tw" "ko");
+languages!(
+    "en" "id" "ca" "cs" "da" "de" "et" "es" "fr" "hr" "it" "lv" "lt" "hu" "nl" "nb" "pl" "pt" "ro" "sk" "sl" "sr" "fi" "sv" "vi" "tr"
+    "el" "bg" "kk" "ru" "uk" "ar" "fa" "hi" "bn" "th" "ja" "zh-cn" "zh-tw" "ko"
+);
 
 pub fn locales() -> &'static [Locale] {
     &LOCALES
@@ -431,7 +464,38 @@ mod tests {
             ("es-MX", "es"),
             ("de-AT", "de"),
             ("ja-JP", "ja"),
-            ("sv-SE", "en"),
+            ("uk-UA", "uk"),
+            ("hi-IN", "hi"),
+            ("et-EE", "et"),
+            ("lv-LV", "lv"),
+            ("lt-LT", "lt"),
+            ("sl-SI", "sl"),
+            ("sr-Cyrl-RS", "sr"),
+            ("sr-Latn-RS", "sr"),
+            ("hr-BA", "hr"),
+            ("hr-HR", "hr"),
+            ("bg-BG", "bg"),
+            ("ro-MD", "ro"),
+            ("ro-RO", "ro"),
+            ("el-GR", "el"),
+            ("fi-FI", "fi"),
+            ("nn-NO", "nb"),
+            ("nb-NO", "nb"),
+            ("da-DK", "da"),
+            ("sv-SE", "sv"),
+            ("nl-BE", "nl"),
+            ("nl-NL", "nl"),
+            ("kk-KZ", "kk"),
+            ("th-TH", "th"),
+            ("bn-IN", "bn"),
+            ("bn-BD", "bn"),
+            ("sk-SK", "sk"),
+            ("id-ID", "id"),
+            ("ca-ES", "ca"),
+            ("ar-SA", "ar"),
+            ("ar-EG", "ar"),
+            ("fa-IR", "fa"),
+            ("sw-KE", "en"),
         ];
         for (name, code) in some {
             assert_eq!(detect(name), code, "{name}");

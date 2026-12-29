@@ -8,6 +8,8 @@ use std::sync::Arc;
 const EVENTS: usize = 20_000;
 const TITLE: usize = 300;
 const PLACE: usize = 1000;
+/// Nothing lasts longer than a hundred years, in seconds.
+const LONGEST: i64 = 36_525 * DAY;
 /// How many times all the rules of a calendar may be asked for their next day.
 const STEPS: u32 = 2_000_000;
 const ZONE_STEPS: u32 = 400_000;
@@ -22,7 +24,34 @@ pub struct Event {
     pub start: i64,
     pub end: i64,
     pub all_day: bool,
+    /// Where it takes place, if that is a video call.
     pub color: Option<u32>,
+    pub link: Option<String>,
+}
+
+/// The address of a video call in a text. Any other address is somebody's guess at what one might want to read.
+pub fn meeting(text: &str) -> Option<&str> {
+    const HOSTS: [&str; 12] = [
+        "zoom.us",
+        "meet.google.com",
+        "teams.microsoft.com",
+        "teams.live.com",
+        "webex.com",
+        "whereby.com",
+        "meet.jit.si",
+        "gotomeeting.com",
+        "discord.gg",
+        "telemost.yandex.ru",
+        "meeting.tencent.com",
+        "vc.feishu.cn",
+    ];
+    text.match_indices("https://").find_map(|(i, _)| {
+        let end = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '\\' | ')');
+        let url = text[i..].split(end).next()?.trim_end_matches(['.', ',', ';']);
+        let host = url[8..].split(['/', '?', '#']).next()?;
+        // `zoom.us.example.com` and `https://zoom.us@example.com` lead elsewhere.
+        HOSTS.iter().any(|h| host == *h || host.strip_suffix(h).is_some_and(|s| s.ends_with('.') && !s.contains('@'))).then_some(url)
+    })
 }
 
 #[derive(Default, Clone)]
@@ -30,6 +59,7 @@ struct Raw<'a> {
     description: Arc<str>,
     title: String,
     place: String,
+    link: Option<String>,
     /// By the clocks of its zone. The other times are local seconds.
     start: Option<(i64, bool, Option<&'a Zone>)>,
     end: Option<i64>,
@@ -214,7 +244,12 @@ fn stamp(v: &str, to_local: &dyn Fn(i64) -> i64) -> Option<(i64, bool)> {
     if v.len() < 15 {
         return Some((d.days() * DAY, true));
     }
-    let t = d.days() * DAY + n(9, 11)? * 3600 + n(11, 13)? * 60 + n(13, 15)?;
+    // Some write midnight as 24:00, and there are seconds with the number 60.
+    let (h, m, s) = (n(9, 11)?, n(11, 13)?, n(13, 15)?);
+    if !(0..=24).contains(&h) || !(0..60).contains(&m) || !(0..=60).contains(&s) {
+        return None;
+    }
+    let t = d.days() * DAY + h * 3600 + m * 60 + s;
     Some((if v.ends_with('Z') { to_local(t) } else { t }, false))
 }
 
@@ -243,7 +278,7 @@ fn length(v: &str) -> Option<i64> {
         num.clear();
         any = true;
     }
-    (any && num.is_empty()).then_some(total)
+    (any && num.is_empty()).then_some(total.min(LONGEST))
 }
 
 /// Everything touching `from..to` (days, `to` excluded). `to_local` turns UTC seconds into local ones.
@@ -282,20 +317,29 @@ fn append(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64, steps
     let local = |params: &str, val: &str| read(params, val).map(|(t, _, zone)| here(t, zone));
     let mut raws: Vec<Raw> = Vec::new();
     let mut cur: Option<Raw> = None;
-    let mut nested = 0;
+    let mut nested = 0usize;
     for (name, params, val) in unfolded.lines().filter_map(property) {
         match (name.as_str(), val) {
-            ("BEGIN", "VEVENT") => cur = Some(Raw::default()),
+            // An alarm that was never closed belongs to the event before.
+            ("BEGIN", "VEVENT") => (cur, nested) = (Some(Raw::default()), 0),
             ("END", "VEVENT") => raws.extend(cur.take()),
             ("BEGIN", _) if cur.is_some() => nested += 1,
-            ("END", _) if cur.is_some() => nested -= 1,
+            ("END", _) if cur.is_some() => nested = nested.saturating_sub(1),
             _ => {}
         }
         let Some(r) = cur.as_mut().filter(|_| nested == 0) else { continue };
         match name.as_str() {
             "SUMMARY" => r.title = unescape(val).chars().take(TITLE).collect(),
-            "LOCATION" => r.place = unescape(val).chars().take(PLACE).collect(),
-            "DESCRIPTION" => r.description = unescape_text(val, '\n').into(),
+            "LOCATION" => {
+                let place = unescape(val);
+                r.link = meeting(&place).map(str::to_string).or(r.link.take());
+                r.place = place.chars().take(PLACE).collect();
+            }
+            "URL" | "X-GOOGLE-CONFERENCE" | "X-MICROSOFT-SKYPETEAMSMEETINGURL" => r.link = r.link.take().or_else(|| meeting(&unescape(val)).map(str::to_string)),
+            "DESCRIPTION" => {
+                r.description = unescape_text(val, '\n').into();
+                r.link = r.link.take().or_else(|| meeting(&r.description).map(str::to_string));
+            }
             "COLOR" => r.color = color(val),
             "DTSTART" => r.start = read(params, val),
             "DTEND" => r.end = local(params, val),
@@ -335,7 +379,17 @@ fn append(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64, steps
                 if out.len() == EVENTS {
                     return;
                 }
-                out.push(Event { description: r.description.clone(), calendar: Arc::default(), title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day, color: r.color });
+                out.push(Event {
+                    description: r.description.clone(),
+                    calendar: Arc::default(),
+                    title: r.title.clone(),
+                    place: r.place.clone(),
+                    start: s,
+                    end: s + len,
+                    all_day,
+                    link: r.link.clone(),
+                    color: r.color,
+                });
             }
         }
     }
@@ -370,11 +424,11 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         v
     };
     let (places, mut dates, mut months) = (numbers("BYSETPOS"), numbers("BYMONTHDAY"), numbers("BYMONTH"));
-    if by.is_empty() && dates.is_empty() {
+    let freq = get("FREQ").unwrap_or("");
+    if matches!(freq, "MONTHLY" | "YEARLY") && by.is_empty() && dates.is_empty() {
         dates.push(d0.d as i64);
     }
     months.retain(|m| (1..=12).contains(m));
-    let freq = get("FREQ").unwrap_or("");
     // Go straight to the first days that matter, unless those before have to be counted.
     let every = match freq {
         "DAILY" => step,
@@ -382,6 +436,8 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         _ => 0,
     };
     let skipped = if every > 0 && left == i64::MAX { ((lo.saturating_sub(start) / DAY) / every - 1).max(0) } else { 0 };
+    // Month days count from either end: 1 is the first, -1 the last.
+    let on_date = |day: i64, len: i64| dates.is_empty() || dates.contains(&day) || dates.contains(&(day - len - 1));
     // The days of these months that fit, each once and in order, before COUNT and UNTIL are applied.
     let fitting = |months: &[Date]| -> Vec<Date> {
         let fits = |first: &Date, day: i64| {
@@ -389,7 +445,7 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
             let w = (first.weekday() + day as usize) % 7;
             let nth = day / 7 + 1;
             let from_end = -((len - 1 - day) / 7 + 1);
-            (by.is_empty() || by.iter().any(|&(n, weekday)| w == weekday && (n == 0 || n == nth || n == from_end))) && (dates.is_empty() || dates.contains(&(day + 1)) || dates.contains(&(day - len)))
+            (by.is_empty() || by.iter().any(|&(n, weekday)| w == weekday && (n == 0 || n == nth || n == from_end))) && on_date(day + 1, len)
         };
         let days: Vec<Date> = months.iter().flat_map(|first| (0..first.month_len() as i64).filter(|&day| fits(first, day)).map(|day| first.add(day))).collect();
         // "The second Tuesday" is `BYDAY=TU;BYSETPOS=2` in some programs, "the last working day" in all of them.
@@ -424,7 +480,7 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
             // A daily rule with weekdays keeps to them: "every weekday" is `FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR` in some programs.
             "DAILY" => {
                 let d = d0.add(k);
-                if by.is_empty() || by.iter().any(|b| b.1 == d.weekday()) {
+                if (by.is_empty() || by.iter().any(|b| b.1 == d.weekday())) && on_date(d.d as i64, d.month_len() as i64) {
                     emit(d)
                 } else {
                     d.days() * DAY < hi
@@ -499,6 +555,20 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_address_of_a_video_call() {
+        assert_eq!(meeting("Join: https://us02web.zoom.us/j/123?pwd=a, or call"), Some("https://us02web.zoom.us/j/123?pwd=a"));
+        assert_eq!(meeting("https://example.com <https://meet.google.com/abc-defg-hij>"), Some("https://meet.google.com/abc-defg-hij"));
+        for no in ["https://example.com/zoom.us", "https://zoom.us.example.com/j/1", "https://notzoom.us/j/1", "https://a@zoom.us@example.com", "https://x@.zoom.us/", "http://zoom.us/j/1", "https://"]
+        {
+            assert_eq!(meeting(no), None, "{no}");
+        }
+        let day = Date::new(2026, 12, 24);
+        let of = |line: &str| events(&format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261224T100000\n{line}\nEND:VEVENT"), day, day.add(1), &|u| u)[0].link.clone();
+        assert_eq!(of("DESCRIPTION:Hi\\n\\nhttps://teams.microsoft.com/l/1\\nBye").as_deref(), Some("https://teams.microsoft.com/l/1"));
+        assert_eq!(of("LOCATION:https://meet.jit.si/a").as_deref(), Some("https://meet.jit.si/a"));
+        assert_eq!(of("LOCATION:Room 2"), None);
+    }
+    #[test]
     fn a_calendar_that_never_ends() {
         let from = Date::new(2026, 12, 1);
         let of = |event: &str, n: usize| events(&format!("BEGIN:VEVENT\nUID:a\n{event}\nEND:VEVENT\n").repeat(n), from, from.add(430), &|u| u);
@@ -521,6 +591,15 @@ mod tests {
             ("end\\", "end\\"),
         ] {
             assert_eq!(unescape(written), meant, "{written}");
+        }
+    }
+    #[test]
+    fn an_unbalanced_alarm_does_not_hide_the_next_event() {
+        for alarm in ["BEGIN:VALARM", "END:VALARM"] {
+            let first = format!("BEGIN:VEVENT\n{alarm}\nEND:VEVENT");
+            let next = "BEGIN:VEVENT\nSUMMARY:Lunch\nDTSTART:20261224T120000\nEND:VEVENT";
+            let r = list(&format!("{first}\n{next}"), Date::new(2026, 12, 24), 1);
+            assert_eq!(r, [("Lunch".to_string(), "2026-12-24 12:00".to_string())]);
         }
     }
     #[test]
@@ -611,6 +690,8 @@ mod tests {
             r.into_iter().map(|e| e.1.split(' ').next().unwrap().to_string()).collect::<Vec<_>>()
         };
         let year = |rule: &str, start: &str| days(rule, start, Date::new(2026, 1, 1), 365);
+        assert_eq!(year("FREQ=DAILY;BYMONTHDAY=31,-1;COUNT=3", "20260131T090000"), ["2026-01-31", "2026-02-28", "2026-03-31"]);
+        assert_eq!(year("FREQ=DAILY;BYMONTHDAY=1;BYDAY=SU;BYMONTH=2,4,11;COUNT=2", "20260201T090000"), ["2026-02-01", "2026-11-01"]);
         assert_eq!(year("FREQ=MONTHLY;BYMONTH=1,4,7,10;BYMONTHDAY=1", "20260101T090000"), ["2026-01-01", "2026-04-01", "2026-07-01", "2026-10-01"], "once a quarter");
         assert_eq!(year("FREQ=WEEKLY;BYDAY=MO;BYMONTH=11", "20261116T090000"), ["2026-11-16", "2026-11-23", "2026-11-30"]);
         assert_eq!(year("FREQ=DAILY;INTERVAL=10;BYMONTH=2,3;COUNT=4", "20260210T090000"), ["2026-02-10", "2026-02-20", "2026-03-02", "2026-03-12"]);
@@ -694,6 +775,19 @@ mod tests {
         for bad in ["P1M", "PT", "P", "-PT1H", "PT1H5", "PTXH"] {
             assert_eq!(len(&format!("DTSTART:20261222T090000\r\nDURATION:{bad}")), [0], "{bad}");
         }
+    }
+    #[test]
+    fn times_that_do_not_exist() {
+        let at = |t: &str| list(&format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261222T{t}\nEND:VEVENT"), Date::new(2026, 12, 20), 10).into_iter().map(|e| e.1).collect::<Vec<_>>();
+        assert_eq!(at("093000"), ["2026-12-22 9:30"]);
+        assert_eq!(at("240000"), ["2026-12-23 0:00"], "midnight, the way some write it");
+        for bad in ["250000", "097500", "093099", "-10000", "09-100"] {
+            assert!(at(bad).is_empty(), "{bad}");
+        }
+        // Nor does anything last for all time.
+        let forever = format!("BEGIN:VEVENT\nDTSTART:20261222T090000\nDURATION:PT{}S\nEND:VEVENT", i64::MAX);
+        let e = events(&forever, Date::new(2026, 12, 20), Date::new(2026, 12, 31), &|u| u);
+        assert_eq!(e.iter().map(|e| e.end - e.start).collect::<Vec<_>>(), [LONGEST]);
     }
     #[test]
     fn garbage_is_harmless() {

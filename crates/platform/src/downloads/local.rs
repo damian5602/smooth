@@ -129,24 +129,27 @@ impl Files {
                 let elapsed = now.duration_since(old.at).as_secs_f64();
                 if done > old.done && elapsed > 0. {
                     let fraction = (total > 0 && done <= total).then(|| done as f64 / total as f64);
-                    let track = transfers.observe(source, id, name, fraction);
-                    let speed = ((done - old.done) as f64 / elapsed) as u64;
+                    let track = transfers.observe(source, id, name, None);
+                    // Browsers write in bursts. Smooth the rate, never the number of bytes received.
+                    let measured = (done - old.done) as f64 / elapsed;
+                    let speed = match track.item.speed {
+                        Some(last) if last > 0 => last as f64 + (measured - last as f64) * (elapsed / 5.).min(1.),
+                        _ => measured,
+                    } as u64;
                     track.item.bytes = Some((done, total));
                     track.item.speed = Some(speed);
                     track.changed = now;
-                    if fraction.is_none() {
-                        track.item.percent = None;
-                        track.item.eta = None;
-                    } else if track.item.eta.is_none() && speed > 0 && done < total {
-                        track.item.eta = i64::try_from((total - done).div_ceil(speed)).ok();
-                    }
+                    track.item.percent = fraction.map(super::percent);
+                    track.item.eta = (speed > 0 && done < total).then(|| (total - done).div_ceil(speed) as i64);
                 } else {
                     sample.at = old.at;
                     if elapsed > 15. {
                         transfers.end(source, id, None);
-                    } else if let Some(track) = transfers.active.get_mut(&(source, id.into())) {
-                        track.item.speed = Some(0);
-                        track.item.eta = None;
+                    } else if elapsed >= 2. {
+                        if let Some(track) = transfers.active.get_mut(&(source, id.into())) {
+                            track.item.speed = Some(0);
+                            track.item.eta = None;
+                        }
                     }
                 }
             } else {
@@ -172,6 +175,56 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::time::Duration;
+
+    #[test]
+    #[ignore = "requires an Opera GX download in the Windows Downloads folder"]
+    fn live_opera_gx() {
+        let mut files = Files::default();
+        let mut transfers = Transfers::default();
+        let mut seen = false;
+        for _ in 0..50 {
+            files.poll(&mut transfers, Browsers { chromium: true, ..Default::default() });
+            for t in transfers.active.values().filter(|t| t.item.source == "Opera GX") {
+                let item = &t.item;
+                println!("Opera GX: {:?} bytes, {:?}%, ETA {:?} s", item.bytes, item.percent, item.eta);
+                seen |= item.bytes.is_some_and(|(received, _)| received > 0);
+            }
+            if transfers.notices.iter().any(|(item, failed)| item.source == "Opera GX" && !failed) {
+                println!("Opera GX completion detected");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(750));
+        }
+        assert!(seen, "no growing Opera GX transfer");
+    }
+
+    #[test]
+    fn opera_gx_bursts_keep_progress_and_eta_until_a_real_stall() {
+        let root = std::env::temp_dir().join(format!("smooth-opera-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let current = root.join("test.dat.opdownload");
+        let target = root.join("test.dat");
+        let mut files = Files::default();
+        files.chromium.files.push(Entry { source: "Opera GX", current: current.clone(), target: target.clone(), total: 1000 });
+        let mut transfers = Transfers::default();
+        let start = Instant::now();
+        for (seconds, bytes, speed, eta) in [(0, 0, 0, None), (1, 100, 100, Some(9)), (2, 105, 81, Some(12)), (3, 105, 81, Some(12)), (4, 105, 0, None)] {
+            fs::write(&current, vec![0; bytes]).unwrap();
+            files.scan(&mut transfers, None, start + Duration::from_secs(seconds));
+            if seconds > 0 {
+                let item = &transfers.active.values().next().unwrap().item;
+                assert_eq!((item.percent, item.speed, item.eta), (Some(bytes as f64 / 10.), Some(speed), eta));
+            }
+        }
+        fs::write(&current, [0; 1000]).unwrap();
+        fs::rename(&current, &target).unwrap();
+        files.scan(&mut transfers, None, start + Duration::from_secs(5));
+        assert_eq!(transfers.notices.len(), 1);
+        assert_eq!(transfers.notices[0].0.source, "Opera GX");
+        assert!(!transfers.notices[0].1);
+        fs::remove_file(target).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn native_messages_take_priority_and_disabling_stops_tracking() {

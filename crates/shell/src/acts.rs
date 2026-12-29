@@ -28,11 +28,11 @@ pub struct At {
 impl App {
     pub fn network_reader(&mut self, enabled: bool, setup: bool) {
         use crate::install::reader::{self, Kind};
-        if self.st.rate_busy {
+        if self.st.rate_busy || enabled && !setup && (self.run.trial || self.run.hands_off || crate::win::network_fresh()) {
             return;
         }
-        let live = enabled && self.st.rate_mode && self.panel() == Some(&What::Widget(smooth_core::config::Island::Network));
-        crate::win::network(live);
+        // The helper keeps one second of counters even when the network panel is closed.
+        crate::win::network(enabled);
         self.st.rate_busy = true;
         self.st.rates = Some(vec![]);
         self.dirty |= topic::STATS | topic::VIEW;
@@ -40,7 +40,7 @@ impl App {
         util::thread("network-reader", move || {
             let (configured, ok) = if enabled {
                 let task = reader::task(Kind::Network, setup);
-                let ok = task.as_ref().is_ok_and(|t| !live || reader::start(t, crate::win::network_connected_or_closed).is_ok());
+                let ok = task.as_ref().is_ok_and(|t| reader::start(t, crate::win::network_connected_or_closed).is_ok());
                 (task.is_ok(), ok)
             } else {
                 let removed = reader::disable(Kind::Network).is_ok();
@@ -81,6 +81,11 @@ impl App {
             taskbar::run_dialog();
         });
     }
+    /// Switch something of the network on or off. Answers from before that do not count.
+    fn switch(&mut self, c: net::Cmd) {
+        self.switched += 1;
+        let _ = self.to.net.send(c);
+    }
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
@@ -118,6 +123,9 @@ impl App {
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
             Act::Open(w) => {
+                if at.slot == Slot::Bar(smooth_core::config::Island::Pill) && self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Timer(_) | To::Event(_) | To::Stats)) {
+                    self.dismiss(0);
+                }
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
             }
@@ -145,6 +153,13 @@ impl App {
             }
 
             Act::App(id) => self.app(&id, at.monitor),
+            Act::Seek(to) => {
+                if let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) {
+                    (t.position, t.at) = (to, Instant::now());
+                    let _ = self.to.media.send(media::Cmd::Seek(to));
+                    self.dirty |= topic::MEDIA;
+                }
+            }
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -268,18 +283,23 @@ impl App {
                     // Do not wait for the player to answer.
                     if let Some(t) = &mut self.st.track {
                         (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                        if let Some(k) = &mut self.st.keys {
+                            k.hold = true;
+                        }
                         self.dirty |= topic::MEDIA;
                     }
                 }
                 let _ = self.to.media.send(c);
             }
-            Act::Timer(s) => self.timer(s, false),
-            Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
+            Act::Timer(s) => self.timer(Timer::new(s, false)),
+            Act::Focus => self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true)),
+            Act::Stopwatch => self.timer(Timer::up(Duration::ZERO)),
             Act::TimerPause => {
                 if let Some(t) = &mut self.st.timer {
-                    match t.paused.take() {
-                        Some(left) => t.ends = Instant::now() + left,
-                        None => t.paused = Some(t.left()),
+                    if t.paused.is_some() {
+                        t.go_on();
+                    } else {
+                        t.paused = Some(t.left());
                     }
                 }
                 self.cancel(Tick::Second);
@@ -291,13 +311,34 @@ impl App {
                 self.dirty |= topic::TIMER;
             }
 
+            Act::Join(link) => {
+                if self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Event(_))) {
+                    self.dismiss(0);
+                }
+                self.act(Act::Url(link), at);
+            }
+            Act::Snooze => {
+                if let Some(Toast { to: To::Timer(focus), .. }) = self.st.toast {
+                    self.dismiss(0);
+                    self.timer(Timer::new(5 * 60, focus));
+                }
+            }
             Act::Tab(t) => {
                 self.set_field(None);
                 self.st.tab = t;
+
+                self.dirty |= topic::VIEW;
+            }
+            Act::Only(key) => {
+                self.st.only = key;
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
+            Act::Words(path) => {
+                self.close(true);
+                jobs::words(&self.link, path);
+            }
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
@@ -335,6 +376,16 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
+            Act::OpenCli(h, pid) => {
+                let Some(t) = self.st.toast.as_ref().filter(|t| t.to == To::Cli(h, pid)) else { return };
+                if h != 0 && pid != 0 && wins::pid(util::hwnd(h)) == pid && self.st.wins.iter().any(|w| w.hwnd == h && w.pid == pid) {
+                    self.dismiss(t.note.id);
+                    self.close(false);
+                    wins::activate(h);
+                } else {
+                    self.say(tr("Not available"), "");
+                }
+            }
             Act::NoteOpen(id) => {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
@@ -353,7 +404,7 @@ impl App {
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
-                    if self.copy(&c.digits) {
+                    if self.copy_code(&c.digits) {
                         self.st.code = Some(Code { copied: true, until: Instant::now() + Duration::from_millis(1800), ..c });
                         self.dirty |= topic::PILL;
                     }
@@ -362,6 +413,10 @@ impl App {
 
             Act::Day(d) => {
                 self.st.day = d;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Forecast(n) => {
+                self.st.forecast = n;
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
@@ -424,7 +479,7 @@ impl App {
 
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
-                let _ = self.to.net.send(net::Cmd::WifiPower(on));
+                self.switch(net::Cmd::WifiPower(on));
                 if on {
                     self.after(Tick::Rescan, 0);
                 }
@@ -433,8 +488,11 @@ impl App {
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
-                let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
+                self.switch(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
+            }
+            Act::Device(id, connect) => {
+                let _ = self.to.net.send(net::Cmd::Ask(id, connect));
             }
             Act::Connect(ssid, ask) => {
                 if ask {
@@ -507,13 +565,17 @@ impl App {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
+                    smooth_platform::vault::lend(&u);
                     util::open(&u);
                 });
             }
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);
-                util::thread("open", move || util::reveal(&p));
+                util::thread("open", move || {
+                    smooth_platform::vault::lend(&p);
+                    util::reveal(&p)
+                });
             }
             Act::Copy(t) => {
                 if self.copy(&t) {
@@ -618,6 +680,14 @@ impl App {
                 self.st.cli = [true, false].map(crate::install::cli::ready);
                 self.dirty |= topic::VIEW;
             }
+            Act::KeepSettings => {
+                self.close(false);
+                jobs::keep_settings(&self.link, self.st.cfg.clone());
+            }
+            Act::LoadSettings => {
+                self.close(false);
+                jobs::load_settings(&self.link);
+            }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
                 match &done {
@@ -709,8 +779,21 @@ impl App {
             apps::launch(&id, admin);
         });
     }
-    fn timer(&mut self, secs: i64, focus: bool) {
-        self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
+    /// Files were dropped on an app: it opens them.
+    pub fn open_files(&mut self, id: String, files: Vec<String>) {
+        self.expect();
+        self.close(false);
+        self.starts(&id);
+        let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
+        let (link, name) = (self.link.clone(), self.st.app_name(&id));
+        util::thread("open", move || {
+            if !apps::open_files(&id, &exe, &files) {
+                link.send(crate::jobs::Msg::NotOpened(name));
+            }
+        });
+    }
+    fn timer(&mut self, t: Timer) {
+        self.st.timer = Some(t);
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
         if self.panel() == Some(&What::Start) {
@@ -722,8 +805,10 @@ impl App {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
-        if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
-            self.st.toast = None;
+        if let Some(t) = self.st.toast.take_if(|t| t.note.id == id) {
+            if matches!(t.to, To::Timer(_)) {
+                audio::ring(false);
+            }
             self.next_notice();
         }
         self.dirty |= topic::NOTES;
@@ -747,6 +832,9 @@ impl App {
             return true;
         }
         clipboard::write(self.link_host(), &clipboard::Clip::Text(t.into()))
+    }
+    fn copy_code(&self, t: &str) -> bool {
+        self.run.hands_off || clipboard::write_secret(self.link_host(), t)
     }
     fn todos_changed(&mut self) {
         self.unsaved.todos = true;
@@ -805,7 +893,7 @@ impl App {
                 if let Some(s) = quickadd::duration(&text) {
                     clear(self);
                     self.set_field(None);
-                    self.timer(s, false);
+                    self.timer(Timer::new(s, false));
                 }
             }
             Field::WifiPassword => {

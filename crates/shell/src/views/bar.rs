@@ -10,6 +10,7 @@ use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
+use smooth_platform::media::Cmd;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -206,7 +207,7 @@ pub(super) fn download_labels(d: &smooth_platform::downloads::Download) -> (&str
     let value = d.percent.map_or_else(
         || "…".into(),
         |n| {
-            let mut number = if d.source == "Steam" && n > 0. && n < 100. { format!("{n:.2}") } else { n.to_string() };
+            let mut number = if d.hundredths() && n > 0. && n < 100. { format!("{n:.2}") } else { n.to_string() };
             if smooth_core::i18n::decimal_comma() {
                 number = number.replace('.', ",");
             }
@@ -234,6 +235,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
+                        To::Cli(h, pid) => Act::OpenCli(*h, *pid),
+                        To::Stats => Act::Open(What::Widget(Island::Cpu)),
+                        To::Timer(_) => Act::Open(What::Home),
+                        To::Event(_) => Act::Open(What::Calendar),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Printer { index, .. } => Act::OpenPrinter(*index),
                         To::Download { source, .. } => launcher_action(st, source),
@@ -251,7 +256,15 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 let (title, detail, value) = download_labels(d);
                 (format!("{} · {title} · {value} · {detail}", tr("Download")), Act::Toggle(What::Home))
             }
+            Pill::Volume => {
+                let label = match &st.app_volume {
+                    Some((name, level)) => format!("{name} · {}", level.map_or_else(|| tr("Not available").into(), percent)),
+                    None => format!("{} · {}", tr("Volume"), percent(if st.sound.muted { 0. } else { st.sound.volume })),
+                };
+                (label, Act::Toggle(What::Home))
+            }
             Pill::Transfer(h, _) => (tr("File Explorer").into(), Act::Window(h)),
+            Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
@@ -546,7 +559,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
     match i {
-        Island::Pill => return pill(f, st),
+        Island::Pill => return pill(f, st, ctx),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
@@ -939,7 +952,45 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
-fn pill(f: &mut Flow, st: &State) {
+/// How wide a key of the music is, and what is before the title.
+const KEY: f32 = 30.0;
+const COVER: f32 = 48.0;
+
+fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
+    let c = ui.c;
+    let full = ui.p.measure(&t.title, 13.0, 600);
+    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+    let style = Ui::style(13.0, 600, c.text, Align::Left);
+    if full > r.w && st.cfg.look.marquee && st.look.animations {
+        ui.out.marquee = Some((title, t.title.clone(), style));
+    } else {
+        ui.p.text(&t.title, title, style);
+    }
+    if let Some(a) = artist {
+        ui.text(&t.artist, a, 11.5, 400, c.dim);
+    }
+}
+
+/// How wide the words of a song may be. One width for all of them, or the neighbours would move with every line.
+const LYRIC: f32 = 300.0;
+/// Whether the pill shows the words of the song.
+pub fn singing(st: &State) -> bool {
+    st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
+}
+fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
+    let line = st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty());
+    let song = [t.title.as_str(), t.artist.as_str()];
+    let (line, below) = match line {
+        Some(l) => (l, song.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" – ")),
+        None => (song[0], song[1].to_string()),
+    };
+    // A long line is written smaller before it is cut short.
+    let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
+    let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, 5.0, r.w, 20.0) };
+    ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
+    ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+}
+fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let selected = st.pill();
     let dots = matches!(selected, Pill::Download | Pill::Print | Pill::Timer | Pill::Media) && st.activities().count() > 1;
@@ -1037,7 +1088,7 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.text(&detail, rect(r.x, 23., r.w, 16.), 11.5, 400, c.dim);
             });
             f.gap(8.);
-            f.sized(&value, if d.source == "Steam" { "≈88,88 %" } else { "100%" }, 13.5, 600, c.accent);
+            f.sized(&value, if d.hundredths() { "≈88,88 %" } else { "100%" }, 13.5, 600, c.accent);
             f.add(0., |ui, _| {
                 let a = ui.p.area();
                 let line = rect(50., a.bottom() - 6., a.w - 78., 2.5);
@@ -1079,6 +1130,15 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
+            if st.cfg.bar.progress && t.duration > 0.0 {
+                f.add(0.0, |ui, _| {
+                    // Along the straight part of the edge.
+                    let a = ui.p.area();
+                    let line = rect(a.h / 2.0, a.h - 4.5, a.w - a.h, 2.0);
+                    ui.p.fill(line, 1.0, c.track);
+                    ui.p.fill(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), 1.0, music_color(st));
+                });
+            }
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
@@ -1090,39 +1150,63 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
-            f.add(shown, |ui, r| {
-                let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
-                let style = Ui::style(13.0, 600, c.text, Align::Left);
-                if full > r.w && st.cfg.look.marquee && st.look.animations {
-                    ui.out.marquee = Some((title, t.title.clone(), style));
+            if let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor) {
+                // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
+                let room = keys.width - COVER;
+                let left = room - 3.0 * KEY - 14.0;
+                let step = if left >= 84.0 {
+                    f.add(left, |ui, r| song(ui, st, t, r));
+                    f.gap(6.0);
+                    KEY
                 } else {
-                    ui.p.text(&t.title, title, style);
+                    let step = ((room - 8.0) / 3.0).clamp(KEY, KEY + 10.0);
+                    f.gap(((room - 8.0 - 3.0 * step) / 2.0).max(0.0));
+                    step
+                };
+                let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+                for (can, glyph, label, cmd) in [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)] {
+                    f.add(step, |ui, r| {
+                        let r = r.center(30.0, 30.0);
+                        if can {
+                            ui.icon_button(r, glyph, label, Act::Media(cmd));
+                        } else {
+                            // It keeps its place, so that the others keep theirs.
+                            ui.p.icon(glyph, r, 15.0, c.faint);
+                            ui.spot(r, label, 0.0, Act::None).glow = None;
+                        }
+                    });
                 }
-                if let Some(a) = artist {
-                    ui.text(&t.artist, a, 11.5, 400, c.dim);
-                }
-            });
+                f.x = keys.width;
+                return;
+            }
+            if singing(st) {
+                f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
+            } else {
+                f.add(shown, |ui, r| song(ui, st, t, r));
+            }
             f.gap(14.0);
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
             f.gap(16.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
-            let left = t.left().as_secs_f32();
+            let (time, full) = t.shown();
             f.gap(10.0);
             f.add(28.0, |ui, r| {
-                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, left / t.total.max(1) as f32, c.accent, c.track);
+                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, full, c.accent, c.track);
                 ui.p.icon(if t.focus { g::FOCUS } else { g::TIMER }, r, 11.0, c.dim);
             });
             f.gap(10.0);
-            f.sized(&countdown(left.ceil() as i64), &countdown(t.total), 15.0, 600, c.text);
+            let like = if t.counts_up() { time.replace(|c: char| c.is_ascii_digit(), "0") } else { countdown(t.total) };
+            f.sized(&time, &like, 15.0, 600, c.text);
             f.gap(8.0);
             f.text(
                 if t.paused.is_some() {
                     tr("Paused")
                 } else if t.focus {
                     tr("Focus")
+                } else if t.counts_up() {
+                    tr("Stopwatch")
                 } else {
                     tr("Timer")
                 },
@@ -1139,7 +1223,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(8.0);
         }
         Pill::Toast => {
-            let Some(Toast { note: n, to, .. }) = &st.toast else { return };
+            let Some(t @ Toast { note: n, to, .. }) = &st.toast else { return };
             f.gap(16.0);
             f.add(32.0, |ui, r| match (to, smooth_core::color::Color::parse(&n.body)) {
                 (To::Download { source, failed }, _) => {
@@ -1160,6 +1244,10 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
             f.gap(8.0);
+            if let Some((label, name, act, w)) = extra(f.sh, t) {
+                f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name.into());
+                f.gap(6.0);
+            }
             f.add(30.0, |ui, r| {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
             });
@@ -1199,9 +1287,25 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
             f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
+            let v = if let Some((name, level)) = &st.app_volume {
+                let w = f.sh.measure(name, 13., 600, None).0.ceil().min(144.) + 1.;
+                f.add(w, |ui, r| ui.text(name, r, 13., 600, c.text));
+                f.gap(10.);
+                let Some(level) = level else {
+                    f.text(tr("Not available"), 12., 400, c.dim);
+                    f.gap(16.);
+                    return;
+                };
+                *level
+            } else {
+                f.icon(volume_glyph(st), 16.0, c.text);
+                if st.sound.muted {
+                    0.0
+                } else {
+                    st.sound.volume
+                }
+            };
             f.gap(12.0);
             f.add(130.0, |ui, r| {
                 let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
@@ -1212,6 +1316,19 @@ fn pill(f: &mut Flow, st: &State) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
+        Pill::Hint => {
+            let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
+            f.gap(16.0);
+            f.icon(*glyph, 16.0, c.dim);
+            f.gap(11.0);
+            let w = f.sh.measure(what, 13.5, 600, None).0.min(230.0).ceil() + 1.0;
+            f.add(w, |ui, r| ui.text(what, r, 13.5, 600, c.text));
+            if !how.is_empty() {
+                f.gap(8.0);
+                f.text(how, 12.5, 400, c.dim);
+            }
+            f.gap(18.0);
+        }
         Pill::Next(start, title, color) => {
             let min = (start - st.now + 59) / 60;
             f.gap(16.0);
@@ -1221,7 +1338,16 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
             f.gap(8.0);
             f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.5, 400, c.dim);
-            f.gap(18.0);
+            if let Some(link) = st.call(start) {
+                let w = f.sh.measure(tr("Join"), 13.0, 600, None).0.ceil() + 24.0;
+                f.gap(10.0);
+                f.add(w, |ui, r| {
+                    ui.button(r.center(w, 28.0), None, tr("Join"), Kind::Primary, Act::Join(link.clone()));
+                });
+                f.gap(8.0);
+            } else {
+                f.gap(18.0);
+            }
         }
     }
     if dots {
@@ -1270,6 +1396,16 @@ pub fn code(ui: &mut Ui) {
     ui.button(b, Some(gl), l, if k.copied { Kind::Normal } else { Kind::Primary }, Act::CopyCode);
 }
 
+fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)> {
+    let (label, name, act) = match &t.to {
+        To::Timer(_) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
+        To::Event(Some(link)) => (tr("Join").into(), tr("Join"), Act::Join(link.clone())),
+        _ => return None,
+    };
+    let w = sh.measure(&label, 13.0, 600, None).0.ceil() + 24.0;
+    Some((label, name, act, w))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1280,6 +1416,30 @@ mod tests {
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
     }
 
+    #[test]
+    fn volume_feedback_names_the_app_and_does_not_substitute_system_volume() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+        st.app_volume = Some(("Player".into(), Some(0.42)));
+        assert_eq!(whole(&st, Island::Pill).unwrap().0, format!("Player · {}", percent(0.42)));
+        st.app_volume = Some(("Player".into(), None));
+        assert_eq!(whole(&st, Island::Pill).unwrap().0, format!("Player · {}", tr("Not available")));
+    }
+    #[test]
+    fn local_notifications_open_their_own_target() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let note = smooth_platform::notify::Note { id: 0, app: "Smooth".into(), aumid: String::new(), title: "Codex CLI".into(), body: "Finished".into(), at: 0, face: None, link: None };
+        st.toast = Some(Toast { note, until: std::time::Instant::now() + std::time::Duration::from_secs(5), to: To::Cli(37, 42) });
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::OpenCli(37, 42)))));
+        st.toast.as_mut().unwrap().to = To::Event(None);
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Open(What::Calendar)))));
+        st.toast.as_mut().unwrap().to = To::Stats;
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Open(What::Widget(Island::Cpu))))));
+    }
     #[test]
     fn chat_numbers_only() {
         assert_eq!(super::unread("Discord.exe", "(12) Server"), Some(12));
@@ -1329,6 +1489,15 @@ mod tests {
         assert_eq!(task_download(&st, &pin).unwrap().percent, Some(72.));
         assert_eq!(task_download(&st, &window), task_download(&st, &pin));
         assert_eq!(task_download(&st, &edge).unwrap().percent, None);
+        let gx = Task { id: r"C:\Programs\Opera GX\launcher.exe".into(), pinned: true, windows: vec![] };
+        for (hwnd, source) in [(56, "Opera"), (78, "Opera GX")] {
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: source.into(), aumid: String::new(), exe: format!(r"C:\Programs\{source}\opera.exe"), pid: 12, minimized: false, monitor: 1 });
+        }
+        st.downloads.push(smooth_platform::downloads::Download { source: "Opera", ..st.downloads[0].clone() });
+        assert!(task_download(&st, &gx).is_none());
+        st.downloads.push(smooth_platform::downloads::Download { source: "Opera GX", percent: Some(33.), ..st.downloads[0].clone() });
+        assert_eq!(task_download(&st, &gx).unwrap().percent, Some(33.));
+        assert!(matches!(launcher_action(&st, "Opera GX"), Act::Window(78)));
         st.downloads.clear();
         assert!(task_download(&st, &window).is_none());
     }

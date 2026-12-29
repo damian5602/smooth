@@ -2,7 +2,7 @@
 
 The Linux download contains [Task View](task-view/README.md) and a CPU/GPU monitor. Pin either launcher from the applications menu. The full Smooth bar runs on Windows.
 
-![Smooth monitor with sample sensor readings](../docs/releases/0.6.27/linux.png)
+![Smooth monitor with sample sensor readings](../docs/releases/0.6.26/linux.png)
 
 ## Install for your account with automatic updates
 
@@ -27,7 +27,7 @@ Use `"$app" auto-off` to disable background checks, `"$app" auto-on` to resume t
 
 ## Debian or Ubuntu system package
 
-Alternatively, download `smooth-task-view_0.6.27_all.deb` from the [release](https://github.com/damian5602/smooth/releases/tag/v0.6.27) and run `sudo apt install ./smooth-task-view_0.6.27_all.deb`. This upgrades the earlier Task View package and includes the monitor. Install subsequent packages the same way. The system package leaves updates to the package manager. Use `sudo apt remove smooth-task-view` to remove it. Choose one installation method to avoid duplicate launchers.
+Alternatively, download `smooth-task-view_0.7.28_all.deb` from the [release](https://github.com/damian5602/smooth/releases/tag/v0.7.28) and run `sudo apt install ./smooth-task-view_0.7.28_all.deb`. This upgrades the earlier Task View package and includes the monitor. Install subsequent packages the same way. The system package leaves updates to the package manager. Use `sudo apt remove smooth-task-view` to remove it. Choose one installation method to avoid duplicate launchers.
 
 ## Sensors and Waybar
 

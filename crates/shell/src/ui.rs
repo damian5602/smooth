@@ -59,6 +59,7 @@ pub mod g {
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
     pub const NETWORK: char = '\u{E968}';
+    pub const SLIDERS: char = '\u{E9E9}';
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
     pub const KEYBOARD: char = '\u{E765}';
@@ -189,6 +190,10 @@ pub struct Out {
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
+    /// A line that changes now and then, as the words of a song do: each gives way to the next.
+    pub verse: Option<(Rect, String, TextStyle)>,
+    /// What belongs in the middle of the scrolled part.
+    pub centre: Option<Rect>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
 }
@@ -298,7 +303,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
     /// A thick slider with an icon inside.
-    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
+    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) -> &mut Spot {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
         self.p.fill(r, q, self.c.track);
@@ -311,6 +316,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
+        s
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
@@ -493,4 +499,53 @@ pub fn bytes(n: u64) -> String {
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
     format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    use windows::System::DispatcherQueueController;
+    use windows::Win32::System::WinRT::*;
+
+    /// Draws views out of sight, to see what they record.
+    pub struct Easel {
+        gfx: Rc<smooth_compose::Gfx>,
+        _queue: DispatcherQueueController,
+    }
+    impl Easel {
+        pub fn new() -> Self {
+            // Every test has a thread of its own. When the last one that draws ends, Windows unloads the compositor, although some of its
+            // own threads are still in it, and a test that takes longer dies with them. Somebody using COM all the time keeps it.
+            static STAYS: std::sync::Once = std::sync::Once::new();
+            STAYS.call_once(|| {
+                let _ = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() };
+            });
+            // The compositor wants a queue on its thread.
+            let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+            let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+            Self { gfx: smooth_compose::Gfx::new().unwrap(), _queue }
+        }
+        pub fn size(&self, st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
+            crate::views::size(st, &self.gfx.shared, ctx, w)
+        }
+        pub fn draw(&self, st: &State, ctx: Ctx, (w, h): (f32, f32), view: impl FnOnce(&mut Ui)) -> Out {
+            let mut out = Out::default();
+            let paint = |p: &mut Painter| {
+                p.inner(rect(0.0, 0.0, w, h), |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    view(&mut ui);
+                    out = ui.out;
+                })
+            };
+            self.gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, paint).unwrap();
+            out
+        }
+    }
+    pub fn state() -> State {
+        State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+    }
+    pub fn screen(h: f32) -> Ctx {
+        Ctx { apps: 0, monitor: 0, w: 1920.0, h }
+    }
 }

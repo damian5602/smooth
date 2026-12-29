@@ -1,7 +1,8 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -136,12 +137,45 @@ impl Island {
     }
 }
 
+/// A tile of quick settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tile {
+    Network,
+    Bluetooth,
+    Sound,
+    Power,
+    Quiet,
+    Focus,
+    Theme,
+    Screenshot,
+    ColourPicker,
+    NightLight,
+    Cast,
+    Accessibility,
+}
+
+impl Tile {
+    pub const ALL: &'static [Tile] =
+        &[Tile::Network, Tile::Bluetooth, Tile::Sound, Tile::Power, Tile::Quiet, Tile::Focus, Tile::Theme, Tile::Screenshot, Tile::ColourPicker, Tile::NightLight, Tile::Cast, Tile::Accessibility];
+    /// The wide ones come first, and also say how things stand.
+    pub fn wide(self) -> bool {
+        matches!(self, Tile::Network | Tile::Bluetooth | Tile::Sound | Tile::Power)
+    }
+}
+
+/// A list without the names that this version does not know. They come from a newer one, or are typos.
+fn known<'a, D: Deserializer<'a>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    Ok(Vec::<toml::Value>::deserialize(d)?.into_iter().filter_map(|v| v.try_into().ok()).collect())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub general: General,
     pub look: Look,
     pub bar: Bar,
+    pub quick: QuickCfg,
     pub home: Home,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
@@ -194,6 +228,8 @@ pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
+    /// What is different on single screens, by a name that stays the same when the computer starts again.
+    pub screens: BTreeMap<String, OnScreen>,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
@@ -213,6 +249,15 @@ pub struct Bar {
     pub pawnio: bool,
     pub network_reader: bool,
     pub pill_hover: bool,
+    pub wheel_desktops: bool,
+    /// Caps Lock, Num Lock and another sound output show for a moment.
+    pub changes: bool,
+    /// Keys for the music while it is pointed at.
+    pub keys: bool,
+    /// A line that shows how far the song is.
+    pub progress: bool,
+    /// The words of the song, line by line. They come from the internet.
+    pub lyrics: bool,
     pub priorities: Vec<Activity>,
     pub low_battery: bool,
     pub printers: Vec<Printer>,
@@ -264,9 +309,88 @@ impl Bar {
     }
 }
 
+/// Where a screen differs from the others. What is not said here follows the settings for all of them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnScreen {
+    /// There is no bar on it.
+    pub off: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide: Option<Hide>,
+    /// Islands that are left out there.
+    pub without: Vec<Island>,
+}
+
 impl Bar {
+    /// Which of the screens have a bar, by their place in the list; the main one comes first in it. There is always a
+    /// bar, for without any nobody could get to the settings, and which screens are connected changes.
+    pub fn bars(&self, all: &[&str]) -> Vec<usize> {
+        let on = |k: &str| self.all_screens && self.screens.get(k).is_none_or(|s| !s.off);
+        let v: Vec<usize> = (0..all.len()).filter(|n| on(all[*n])).collect();
+        if v.is_empty() {
+            (0..all.len().min(1)).collect()
+        } else {
+            v
+        }
+    }
+    /// Give a screen a bar or take it away. The last one stays.
+    pub fn toggle_screen(&mut self, screen: &str, all: &[&str]) {
+        let on = self.bars(all);
+        // One that only stood in for the others has a bar of its own from here on.
+        for n in &on {
+            self.on_screen(all[*n], |s| s.off = false);
+        }
+        let has = on.iter().any(|n| all[*n] == screen);
+        self.on_screen(screen, |s| s.off = has && on.len() > 1);
+    }
+    /// Change what is different on one screen. Nothing is kept of a screen that is like all the others.
+    pub fn on_screen(&mut self, screen: &str, f: impl FnOnce(&mut OnScreen)) {
+        let mut s = self.screens.remove(screen).unwrap_or_default();
+        f(&mut s);
+        if s != OnScreen::default() {
+            self.screens.insert(screen.to_owned(), s);
+        }
+    }
+    pub fn hide_on(&self, screen: &str) -> Hide {
+        self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
+    }
+    /// Whether an island that is on the bar is on that of this screen too.
+    pub fn islands(&self) -> impl Iterator<Item = Island> + '_ {
+        self.order.iter().copied()
+    }
+    pub fn is_on(&self, i: Island, screen: &str) -> bool {
+        self.screens.get(screen).is_none_or(|s| !s.without.contains(&i))
+    }
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickCfg {
+    /// Those that are shown, in their order.
+    #[serde(deserialize_with = "known")]
+    pub tiles: Vec<Tile>,
+    /// The brightness slider sets every screen, and not only the one it is on.
+    pub all_screens: bool,
+}
+
+impl QuickCfg {
+    pub fn toggle(&mut self, t: Tile) {
+        if self.tiles.contains(&t) {
+            self.tiles.retain(|x| *x != t);
+        } else {
+            self.tiles.push(t);
+        }
+    }
+    /// Change places with the one before or after it. Wide ones and small ones stand apart.
+    pub fn step(&mut self, t: Tile, back: bool) {
+        let alike: Vec<usize> = (0..self.tiles.len()).filter(|i| self.tiles[*i].wide() == t.wide()).collect();
+        let Some(n) = alike.iter().position(|i| self.tiles[*i] == t) else { return };
+        if let Some(to) = if back { n.checked_sub(1) } else { Some(n + 1) }.and_then(|m| alike.get(m)) {
+            self.tiles.swap(alike[n], *to);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -279,6 +403,14 @@ pub struct Home {
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+    /// The break that starts by itself afterwards; 0 for none.
+    pub break_minutes: i64,
+    /// Minutes on the two buttons for a timer.
+    pub timers: [i64; 2],
+    /// So many minutes before an event the pill tells; 0 for never.
+    pub remind_minutes: i64,
+    /// Ring when a timer ends, instead of a short sound.
+    pub ring: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,6 +418,8 @@ pub struct Home {
 pub struct WeatherCfg {
     pub town: Option<Town>,
     pub units: Units,
+    /// How clean the air is, too.
+    pub air: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -350,6 +484,8 @@ pub struct Feeds {
     pub caldav: Vec<CalDav>,
     pub calendar_settings: BTreeMap<String, CalendarSettings>,
     pub clipboard: bool,
+    /// Days after which it is forgotten, except for what is kept; 0 for never.
+    pub forget_days: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -453,6 +589,7 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
+            screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
@@ -467,6 +604,11 @@ impl Default for Bar {
             cpu_chart: true,
             pawnio: false,
             network_reader: false,
+            keys: true,
+            changes: false,
+            progress: false,
+            lyrics: false,
+            wheel_desktops: false,
             pill_hover: true,
             priorities: Activity::ALL.to_vec(),
             low_battery: true,
@@ -484,14 +626,20 @@ impl Default for Bar {
         }
     }
 }
+impl Default for QuickCfg {
+    fn default() -> Self {
+        use Tile::*;
+        Self { all_screens: false, tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility] }
+    }
+}
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, break_minutes: 0, timers: [5, 15], remind_minutes: 0, ring: false }
     }
 }
 impl Default for WeatherCfg {
     fn default() -> Self {
-        Self { town: None, units: Units::Celsius }
+        Self { town: None, units: Units::Celsius, air: false }
     }
 }
 impl Default for SearchCfg {
@@ -589,7 +737,7 @@ pub struct Assistant {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { assistant: None, github: String::new(), calendars: vec![], caldav: vec![], calendar_settings: BTreeMap::new(), clipboard: true }
+        Self { assistant: None, github: String::new(), calendars: vec![], caldav: vec![], calendar_settings: BTreeMap::new(), clipboard: true, forget_days: 0 }
     }
 }
 
@@ -628,14 +776,24 @@ impl Config {
             if let Ok(x) = v.clone().try_into() {
                 return x;
             }
-            // Drop the keys that do not parse, keep the rest.
+            // Drop the keys that do not parse, keep the rest. A list only loses the entries that do not.
+            let one = |k: &str, v: &toml::Value| toml::Value::Table(toml::Table::from_iter([(k.to_string(), v.clone())]));
             let mut good = toml::Table::new();
             for (key, val) in v.as_table().into_iter().flatten() {
-                let mut one = toml::Table::new();
-                one.insert(key.clone(), val.clone());
-                if toml::Value::Table(one).try_into::<T>().is_ok() {
-                    good.insert(key.clone(), val.clone());
+                let fits = |v: &toml::Value| one(key, v).try_into::<T>().is_ok();
+                let mut val = val.clone();
+                if !fits(&val) {
+                    match &mut val {
+                        toml::Value::Array(a) => a.retain(|x| fits(&toml::Value::Array(vec![x.clone()]))),
+                        toml::Value::Table(t) => t.retain(|k, x| fits(&one(k, x))),
+                        _ => continue,
+                    }
+                    // With nothing left it says nothing.
+                    if val.as_array().is_some_and(|a| a.is_empty()) || !fits(&val) {
+                        continue;
+                    }
                 }
+                good.insert(key.clone(), val);
             }
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
@@ -643,6 +801,7 @@ impl Config {
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
+            quick: section(&t, "quick"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
@@ -683,6 +842,8 @@ impl Config {
         }
         self.bar.priorities = order;
         self.look.blur = self.look.blur.min(100);
+        let mut seen = std::collections::HashSet::new();
+        self.quick.tiles.retain(|t| seen.insert(*t));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -690,11 +851,41 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
+        self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
+        self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
+        for s in self.bar.screens.values_mut() {
+            // The pill is what comes out when the rest of the bar is hidden.
+            s.without.retain(|i| *i != Island::Pill);
+        }
+        self.bar.screens.retain(|_, s| *s != OnScreen::default());
         self.bar.positions.remove(&Island::Apps);
         self.bar.positions.retain(|_, v| v.is_finite());
         for v in self.bar.positions.values_mut() {
             *v = v.clamp(0.0, 1.0);
         }
+    }
+    /// Settings from a file that the user picked. `None` if there are none in it, so that a wrong file does not reset everything.
+    pub fn given(text: &str) -> Option<Config> {
+        let t: toml::Table = text.trim_start_matches('\u{feff}').parse().ok()?;
+        let ours = toml::Table::try_from(Config::default()).ok()?;
+        if !t.iter().any(|(k, v)| v.as_table().is_some_and(|fields| fields.keys().any(|f| ours.get(k).and_then(|s| s.get(f)).is_some()))) {
+            return None;
+        }
+        let mut cfg: Config = t.try_into().ok()?;
+        cfg.repair();
+        Some(cfg)
+    }
+
+    /// Keep account data, private URLs and machine-specific permissions out of settings transfers.
+    pub fn use_local(&mut self, local: &Self) {
+        self.general.welcomed = local.general.welcomed;
+        self.bar.printers.clone_from(&local.bar.printers);
+        self.bar.pawnio = local.bar.pawnio;
+        self.bar.network_reader = local.bar.network_reader;
+        self.ai.sources.clone_from(&local.ai.sources);
+        self.ai.accounts.clone_from(&local.ai.accounts);
+        self.feeds = Feeds { clipboard: self.feeds.clipboard, forget_days: self.feeds.forget_days, ..local.feeds.clone() };
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -719,6 +910,95 @@ mod tests {
         assert!(c.bar.task_view);
         c.bar.task_view = false;
         assert!(!Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.task_view);
+    }
+    #[test]
+    fn timers_of_ones_own_stay_sensible() {
+        let c = Config::parse("[home]\nbreak_minutes = 999\ntimers = [0, 45]\n");
+        assert_eq!((c.home.break_minutes, c.home.timers, c.home.focus_minutes), (60, [1, 45], 25));
+    }
+    #[test]
+    fn tiles_from_another_version_do_not_take_the_others_along() {
+        use Tile::*;
+        let c = Config::parse("[quick]\ntiles = [\"sound\", \"teleport\", \"night-light\", 7, \"sound\"]");
+        assert_eq!(c.quick.tiles, [Sound, NightLight]);
+        assert_eq!(Config::parse("[quick]\ntiles = []").quick.tiles, []);
+        assert_eq!(Config::parse("[quick]\ntiles = 3").quick, QuickCfg::default());
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn transfers_exclude_connections_and_keep_local_accounts() {
+        let mut current = Config::default();
+        current.feeds.calendars.push("private".into());
+        current.ai.sources.push("private".into());
+        current.bar.pawnio = true;
+        let mut copy = current.clone();
+        copy.use_local(&Config::default());
+        let serialized = toml::to_string(&copy).unwrap();
+        assert!(!serialized.contains("private"));
+        let mut imported = Config::given(&serialized).unwrap();
+        imported.use_local(&current);
+        assert_eq!(current, imported);
+    }
+    #[test]
+    fn a_file_of_another_program_holds_no_settings() {
+        for t in ["", "[package]\nname = \"smooth\"", "bar = 3", "[bar", "[bar]\nother=true", "[bar]\nhide=0"] {
+            assert_eq!(Config::given(t), None, "{t:?}");
+        }
+        assert_eq!(Config::given("[bar]\nhide = \"always\"").unwrap().bar.hide, Hide::Always);
+    }
+
+    #[test]
+    fn a_bar_on_some_screens() {
+        let all = ["main", "left", "strip"];
+        let mut b = Config::parse("[bar]\nmagnify = false").bar;
+        assert_eq!(b.bars(&all), [0, 1, 2], "as before there was a choice");
+        b.toggle_screen("strip", &all);
+        assert_eq!((b.bars(&all), b.bars(&["main", "strip", "new"])), (vec![0, 1], vec![0, 2]));
+        b.toggle_screen("main", &all);
+        b.toggle_screen("left", &all);
+        assert_eq!(b.bars(&all), [1], "the last one stays");
+        // The only one with a bar is unplugged, so the main one stands in, until another is chosen beside it.
+        assert_eq!(b.bars(&["main", "strip"]), [0]);
+        b.toggle_screen("strip", &["main", "strip"]);
+        assert_eq!((b.bars(&["main", "strip"]), b.screens.len()), (vec![0, 1], 0));
+        b.all_screens = false;
+        assert_eq!(b.bars(&all), [0]);
+        assert!(b.bars(&[]).is_empty());
+    }
+    #[test]
+    fn a_screen_differs_only_where_it_was_told_to() {
+        let mut c = Config::parse("[bar]\nhide = 'covered'");
+        c.bar.on_screen("tv", |s| s.hide = Some(Hide::Always));
+        c.bar.on_screen("desk", |s| s.without = vec![Island::Disk, Island::Pill]);
+        c.repair();
+        let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        c.bar.hide = Hide::Never;
+        assert_eq!((c.bar.hide_on("tv"), c.bar.hide_on("desk"), c.bar.hide_on("new")), (Hide::Always, Hide::Never, Hide::Never));
+        assert_eq!((c.bar.is_on(Island::Disk, "desk"), c.bar.is_on(Island::Pill, "desk"), c.bar.is_on(Island::Disk, "tv")), (false, true, true));
+        c.bar.on_screen("tv", |s| s.hide = None);
+        assert!(!c.bar.screens.contains_key("tv"));
+        c.bar.on_screen("desk", |s| s.without.clear());
+        c.repair();
+        assert!(c.bar.screens.is_empty());
+        // One value of a newer version does not lose the others.
+        assert!(Config::parse("[bar]\nedge = 'top'\n[bar.screens.tv]\nhide = 'later'").bar.edge == Edge::Top);
+    }
+    #[test]
+    fn a_tile_changes_places_only_with_its_like() {
+        use Tile::*;
+        let mut q = QuickCfg { all_screens: false, tiles: vec![Network, Quiet, Sound, Focus] };
+        q.step(Sound, true);
+        assert_eq!(q.tiles, [Sound, Quiet, Network, Focus]);
+        q.step(Quiet, false);
+        assert_eq!(q.tiles, [Sound, Focus, Network, Quiet]);
+        // The first and the last have nobody there, and one that is not shown has no place.
+        for (t, back) in [(Sound, true), (Network, false), (Quiet, false), (Cast, true)] {
+            q.step(t, back);
+            assert_eq!(q.tiles, [Sound, Focus, Network, Quiet]);
+        }
+        q.toggle(Focus);
+        q.toggle(Cast);
+        assert_eq!(q.tiles, [Sound, Network, Quiet, Cast]);
     }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
@@ -820,6 +1100,18 @@ mod tests {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn one_unknown_entry_does_not_cost_the_list() {
+        // An island of a newer version, after going back to this one.
+        let c = Config::parse("[bar]\norder = [\"tray\", \"status\", \"from-tomorrow\", \"apps\", \"pill\"]\npins = [\"a\", 7, \"b\"]\n");
+        assert_eq!(c.bar.order, [Island::Tray, Island::Status, Island::Apps, Island::Pill]);
+        assert_eq!(c.bar.pins, Some(vec!["a".into(), "b".into()]));
+        let c = Config::parse("[ai.accounts]\nclaude = \"hidden\"\ncodex = \"somewhere\"\n");
+        assert_eq!(c.ai.accounts, BTreeMap::from([("claude".into(), Seat::Hidden)]));
+        // Nothing in it makes sense, or it is only whole with all its parts.
+        assert_eq!(Config::parse("[bar]\norder = [\"x\", 1]\n").bar.order, Bar::default().order);
+        assert_eq!(Config::parse("[weather.town]\nname = \"Rome\"\nregion = \"\"\nlat = \"x\"\nlon = 1.0\n").weather.town, None);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

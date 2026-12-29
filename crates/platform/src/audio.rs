@@ -44,7 +44,7 @@ pub enum Cmd {
     ToggleMute,
     Device(String),
     Session(String, f32),
-    AppStep(Vec<String>, f32),
+    AppStep(String, Vec<String>, f32),
     SessionMute(String, bool),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
@@ -220,9 +220,20 @@ impl Ears {
         out
     }
 }
+/// Ring like the alarm clock of Windows, for a few seconds or until told to stop.
+pub fn ring(on: bool) {
+    let file = HSTRING::from(crate::util::system("..\\Media\\Alarm01.wav"));
+    let _ = unsafe {
+        if on {
+            PlaySoundW(&file, None, SND_FILENAME | SND_ASYNC)
+        } else {
+            PlaySoundW(None, None, SND_PURGE)
+        }
+    };
+}
 
 /// Runs until the sender is dropped.
-pub fn start(post: Post<Sound>) -> Sender<Cmd> {
+pub fn start(post: Post<Sound>, changed: Post<(String, Option<f32>)>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("sound", move || unsafe {
@@ -254,6 +265,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
             }
+            let mut app_level: Option<f32> = None;
             if let Some((d, v, _)) = &open {
                 match &next {
                     Cmd::Volume(x) => {
@@ -270,12 +282,17 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let m = v.GetMute().is_ok_and(|m| m.as_bool());
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
-                    Cmd::AppStep(paths, delta) => {
+                    Cmd::AppStep(_, paths, delta) => {
                         for (_, volume, exe) in controls(d).unwrap_or_default().iter().filter(|c| !c.2.is_empty()) {
                             if paths.iter().any(|p| p.eq_ignore_ascii_case(exe)) {
                                 if let Ok(now) = volume.GetMasterVolume() {
                                     let level = (now + delta).clamp(0., 1.);
-                                    let _ = volume.SetMasterVolume(level, std::ptr::null());
+                                    if volume.SetMasterVolume(level, std::ptr::null()).is_err() {
+                                        continue;
+                                    }
+                                    if let Ok(actual) = volume.GetMasterVolume() {
+                                        app_level = Some(app_level.unwrap_or(0.).max(actual));
+                                    }
                                     if *delta > 0. {
                                         let _ = volume.SetMute(false, std::ptr::null());
                                     }
@@ -298,6 +315,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 }
             }
             match &next {
+                Cmd::AppStep(name, ..) => changed((name.clone(), app_level)),
                 Cmd::Device(id) => {
                     if let Ok(p) = CoCreateInstance::<_, IPolicyConfig>(&POLICY, None, CLSCTX_ALL) {
                         let id = HSTRING::from(id);

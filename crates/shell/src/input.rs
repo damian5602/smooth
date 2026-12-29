@@ -1,10 +1,12 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+use crate::drop::{self, Hint, Load};
+use crate::jobs::Msg;
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
-use crate::ui::Role;
+use crate::ui::{g, Role};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
@@ -13,7 +15,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item, x_to_pos};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, util, wins};
+use smooth_platform::{apps, audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -43,6 +45,35 @@ pub enum Grab {
     Window,
 }
 
+/// Where something from another program can go when it rests on something of the bar.
+#[derive(Debug, PartialEq)]
+enum Reach {
+    Window(isize),
+    /// First something has to be chosen there: one of the windows of an app, or an app that had no room on the bar.
+    Panel(What),
+    Desktop,
+}
+fn reach(st: &State, monitor: isize, slot: Slot, act: &Act) -> Option<Reach> {
+    match (slot, act) {
+        (Slot::Bar(_) | Slot::Pop, Act::App(id)) => match st.windows_on(id, monitor)[..] {
+            [] => None,
+            [w] => Some(Reach::Window(w.hwnd)),
+            _ => Some(Reach::Panel(What::Windows(id.clone()))),
+        },
+        (Slot::Bar(_), Act::Toggle(w @ What::Widget(Island::Apps))) => Some(Reach::Panel(w.clone())),
+        (Slot::Bar(_), Act::ShowDesktop) => Some(Reach::Desktop),
+        (Slot::Pop, Act::Window(w)) => Some(Reach::Window(*w)),
+        _ => None,
+    }
+}
+/// What becomes of files that are let go there. The stash gets what has no such place.
+#[derive(Debug, PartialEq)]
+enum Goal {
+    /// On the bar, behind this app or first of all.
+    Pin(Option<String>),
+    Open(String),
+}
+
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
@@ -62,7 +93,7 @@ impl App {
             Ev::Move(h, x, y) => self.moved(h, x, y),
             Ev::Leave(h) => {
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
-                if matches!(self.grab, Grab::None) && !self.run.hands_off {
+                if matches!(self.grab, Grab::None) && !self.run.hands_off && !self.dropping {
                     if let Some(n) = self.index(h) {
                         self.point(n, None);
                     }
@@ -258,6 +289,7 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        self.media_keys();
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -296,6 +328,13 @@ impl App {
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
+        if self.dropping {
+            let to = hit.zip(spot).and_then(|((w, slot, _), s)| reach(&self.st, self.screens[self.index(w)?].m.id, slot, &s.0));
+            if to.is_some() {
+                self.after(Tick::Tip, 450);
+            }
+            return;
+        }
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
@@ -319,6 +358,7 @@ impl App {
                 self.after(Tick::Tip, rest);
             }
         } else if self.st.cfg.bar.pill_hover
+            && !(self.st.cfg.bar.keys && self.st.pill() == Pill::Media)
             && self.shown.panel.is_none()
             && matches!(hit, Some((_, Slot::Bar(Island::Pill), _)))
             && matches!(spot, Some((Act::Toggle(What::Home | What::Widget(Island::Printers)), _)))
@@ -346,6 +386,26 @@ impl App {
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
+        if self.dropping {
+            // It comes forward, so that the file can be dropped there. Nothing is started or put away.
+            match reach(&self.st, mon, slot, &s.act) {
+                Some(Reach::Panel(w)) => self.open_soft(w, mon, r),
+                // The same button brings the windows back, so not a second time.
+                Some(Reach::Desktop) => {
+                    if !self.run.hands_off && self.st.wins.iter().any(|w| !w.minimized) {
+                        self.show_desktop();
+                    }
+                }
+                Some(Reach::Window(w)) => {
+                    self.close(false);
+                    if !self.run.hands_off {
+                        wins::activate(w);
+                    }
+                }
+                None => {}
+            }
+            return;
+        }
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {
@@ -354,7 +414,7 @@ impl App {
                 return;
             }
         }
-        if self.st.cfg.bar.pill_hover && slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() {
+        if self.st.cfg.bar.pill_hover && !(self.st.cfg.bar.keys && self.st.pill() == Pill::Media) && slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() {
             if let Act::Toggle(ref what @ (What::Home | What::Widget(Island::Printers))) = s.act {
                 self.pill_target();
                 return self.open_soft(what.clone(), mon, r);
@@ -374,6 +434,7 @@ impl App {
 
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
+        self.dropping = false;
         if matches!(self.grab, Grab::Window) {
             // Any other button means "never mind".
             win::capture(None);
@@ -574,10 +635,11 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Slide::Brightness(m) => {
-                for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
+                let all = self.st.cfg.quick.all_screens;
+                for x in self.st.screens.iter_mut().filter(|x| all || x.monitor == *m) {
                     x.level = v;
+                    let _ = self.to.light.send(smooth_platform::power::Cmd::Set(x.monitor, v));
                 }
-                let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
             Slide::Seek => {
@@ -690,9 +752,18 @@ impl App {
         if win::held(VK_CONTROL) {
             if let Some(Act::App(id)) = action {
                 let paths = self.st.app_paths(id).map(str::to_owned).collect();
-                let _ = self.to.audio.send(audio::Cmd::AppStep(paths, delta as f32 / 120. * 0.02));
+                let _ = self.to.audio.send(audio::Cmd::AppStep(self.st.app_name(id), paths, delta as f32 / 120. * 0.02));
                 return;
             }
+        }
+        if self.st.cfg.bar.wheel_desktops && matches!(slot, Slot::Bar(_)) && !smooth_platform::keys::busy() {
+            self.turned += delta;
+            let steps = self.turned / 120;
+            self.turned %= 120;
+            for _ in 0..steps.unsigned_abs().min(8) {
+                smooth_platform::keys::desktop(steps < 0);
+            }
+            return;
         }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
@@ -734,6 +805,7 @@ impl App {
         self.volume_shown();
     }
     pub fn volume_shown(&mut self) {
+        self.st.app_volume = None;
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
     }
@@ -1219,6 +1291,7 @@ impl App {
                 self.st.sound.muted ^= true;
                 self.volume_shown();
             }
+            Key::Lock(num, on) => self.hint(g::KEYBOARD, if num { "Num Lock" } else { "Caps Lock" }, if on { tr("On") } else { tr("Off") }),
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
@@ -1368,14 +1441,20 @@ impl App {
 
     // Dragging from other programs.
 
-    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
+    pub fn dragged(&mut self, h: isize, load: Load, at: Option<(i32, i32)>) {
         let Some(n) = self.index(h) else { return };
         match at {
             Some((sx, sy)) => {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
+                self.dropping = true;
+                self.point(n, Some((x, y)));
+                drop::hint(self.goal(n, x, y, load).map(|g| match g {
+                    Goal::Pin(_) => Hint { link: true, text: tr("Pin to the bar").into() },
+                    Goal::Open(id) => Hint { link: false, text: tr("Open with {}").replace("{}", &self.st.app_name(&id)) },
+                }));
+                let on_pill = load != Load::Other && matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
@@ -1384,17 +1463,47 @@ impl App {
                 }
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.point(n, None);
+                self.dropping = false;
+                self.after(Tick::Unhover, 350)
+            }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    fn goal(&self, n: usize, x: f32, y: f32, load: Load) -> Option<Goal> {
+        let (slot, place) = self.screens[n].hit(&self.st, x, y)?;
+        if load == Load::Programs && slot == Slot::Bar(Island::Apps) && !self.st.cfg.bar.locked {
+            let s = self.screens[n].surface(slot)?;
+            let before = s.page.out.spots.iter().filter(|p| p.r.cx() + s.rect.x < x).filter_map(|p| p.drag.clone());
+            return Some(Goal::Pin(before.last()));
+        }
+        match &self.screens[n].spot(slot, place?)?.0.act {
+            Act::App(id) if matches!(load, Load::Files | Load::Programs) && apps::opens_files(id) => Some(Goal::Open(id.clone())),
+            _ => None,
+        }
+    }
+    pub fn dropped(&mut self, h: isize, load: Load, at: (i32, i32), files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        let goal = self.index(h).and_then(|n| {
+            let (x, y) = self.screens[n].desktop_point(at.0, at.1);
+            self.goal(n, x, y, load)
+        });
+        self.dragged(h, load, None);
+        match goal.filter(|_| !files.is_empty()) {
+            Some(Goal::Open(id)) => return self.open_files(id, files),
+            Some(Goal::Pin(after)) => {
+                let link = self.link.clone();
+                util::thread("shortcuts", move || link.send(Msg::Dropped(files.iter().map(|f| apps::shortcut(f)).collect(), after)));
+                return self.later(Tick::Unhover, 350);
+            }
+            None => {}
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));
         }
-        self.after(Tick::Unhover, 1200);
+        self.later(Tick::Unhover, 1200);
     }
     /// Asked for by a screen reader.
     pub fn asked(&mut self, h: isize, id: usize, what: Ask) {
@@ -1475,6 +1584,29 @@ mod tests {
         assert_eq!(history_index(r, 304.0, 20.0), Some(0));
         assert_eq!(history_index(r, 202.0, 20.0), Some(21));
         assert_eq!(history_index(r, 200.0, 70.0), None);
+    }
+
+    #[test]
+    fn a_dragged_file_brings_one_window_forward_or_offers_all() {
+        let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        (st.main, st.bars) = (1, vec![1, 2]);
+        let (bar, app) = (Slot::Bar(Island::Apps), Act::App("a".into()));
+        assert_eq!(reach(&st, 1, bar, &app), None, "nothing is started");
+        for hwnd in [1, 2] {
+            st.owner.insert(hwnd, "a".into());
+            st.wins.push(wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: hwnd });
+        }
+        assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Panel(What::Windows("a".into()))));
+        assert_eq!(reach(&st, 1, Slot::Pop, &Act::Window(2)), Some(Reach::Window(2)));
+        assert_eq!(reach(&st, 1, Slot::Pop, &Act::CloseWindow(2)), None);
+        st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
+        assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Window(1)));
+        // Those without room on the bar come out, and the desktop.
+        let more = What::Widget(Island::Apps);
+        assert_eq!(reach(&st, 1, bar, &Act::Toggle(more.clone())), Some(Reach::Panel(more)));
+        assert_eq!(reach(&st, 1, Slot::Pop, &app), Some(Reach::Window(1)));
+        assert_eq!(reach(&st, 1, Slot::Bar(Island::Status), &Act::ShowDesktop), Some(Reach::Desktop));
     }
 
     #[test]

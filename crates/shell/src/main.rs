@@ -98,7 +98,7 @@ fn main() {
         "--cli-event" => {
             if let Some(event) = install::cli::event(arg(1), arg(2)) {
                 let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-                let _ = win::call(event);
+                let _ = win::call_from(event, install::cli::window(arg(1)));
                 let _ = std::io::Write::write_all(&mut std::io::stdout(), b"{}\n");
             }
         }

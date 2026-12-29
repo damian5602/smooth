@@ -16,8 +16,15 @@ fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
     [(!st.downloads.is_empty(), Tab::Downloads), (h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
+fn has_lyrics(st: &State) -> bool {
+    st.cfg.bar.lyrics && st.cfg.home.media && st.music().is_some()
+}
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
+    // The words have their button where the song is.
+    if st.tab == Tab::Lyrics && has_lyrics(st) {
+        return Some(Tab::Lyrics);
+    }
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
@@ -95,6 +102,7 @@ pub fn draw(ui: &mut Ui) {
             .into_iter()
             .map(|t| {
                 let (name, n) = match t {
+                    Tab::Lyrics => (tr("Lyrics"), 0),
                     Tab::Downloads => ("↓", st.downloads.len()),
                     Tab::Stash => (tr("Stash"), 0),
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
@@ -123,6 +131,10 @@ pub fn draw(ui: &mut Ui) {
                     ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
                 }
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+                Tab::Lyrics => {
+                    let title = if st.lyrics.is_some() { tr("No lyrics for this song") } else { st.track.as_ref().map_or("", |t| &t.title) };
+                    ui.empty(list, g::TEXT, title, tr("They come from lrclib.net"));
+                }
             }
         } else {
             let extra = if matches!(on, Tab::Todo | Tab::Downloads) { 0.0 } else { 34.0 };
@@ -168,6 +180,16 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    if has_lyrics(st) {
+        let on = tab(st) == Some(Tab::Lyrics);
+        let b = top.cut_right(34.0);
+        let b = rect(b.x, b.y - 3.0, 28.0, 28.0);
+        if on {
+            ui.p.fill(b, 14.0, tint.alpha(0.3));
+        }
+        let back = tabs(st).first().copied().unwrap_or_default();
+        ui.icon_button(b, g::TEXT, tr("Lyrics"), Act::Tab(if on { back } else { Tab::Lyrics })).role = Role::Toggle(on);
+    }
     if !st.players.is_empty() {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Open(What::Menu(Menu::Players)));
@@ -243,29 +265,36 @@ fn timer(ui: &mut Ui, r: Rect) {
     ui.card(r);
     let mut a = r.inset(10.0, 9.0);
     if let Some(t) = &st.timer {
-        let left = t.left().as_secs_f32();
+        let (time, full) = t.shown();
         let ring = a.cut_left(34.0);
-        ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, left / t.total.max(1) as f32, c.accent, c.track);
+        ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, full, c.accent, c.track);
         a.cut_left(10.0);
-        ui.text(&countdown(left.ceil() as i64), a.cut_left(86.0), 20.0, 600, c.text);
+        ui.text(&time, a.cut_left(86.0), 20.0, 600, c.text);
         ui.icon_button(a.cut_right(34.0), g::CLOSE, tr("End"), Act::TimerStop);
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
+        let what = match t {
+            t if t.focus => tr("Focus: alerts are quiet"),
+            t if t.counts_up() => tr("Stopwatch"),
+            _ => tr("Timer"),
+        };
+        ui.text(what, a, 12.5, 400, c.dim);
         return;
     }
     let focus = a.cut_right(118.0);
     let m = st.cfg.home.focus_minutes;
     ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
     a.cut_right(8.0);
-    for n in [15, 5] {
-        ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} {}", tr("min")), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
+    for n in st.cfg.home.timers.into_iter().rev() {
+        let label = format!("{n} {}", tr("min"));
+        let w = (ui.p.measure(&label, 13.0, 600) + 24.0).max(55.0);
+        ui.button(a.cut_right(w), None, &label, Kind::Normal, Act::Timer(n * 60)).label = format!("{} {label}", tr("Timer"));
         a.cut_right(6.0);
     }
     ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
-    ui.p.icon(g::TIMER, a.cut_left(20.0), 15.0, c.dim);
-    a.cut_left(6.0);
+    ui.icon_button(a.cut_left(24.0).center(28.0, 28.0), g::TIMER, tr("Stopwatch"), Act::Stopwatch).tip = Some(tr("Stopwatch").into());
+    a.cut_left(4.0);
     ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
 }
 
@@ -275,6 +304,7 @@ fn rows(st: &State, t: Tab) -> usize {
         Tab::Stash => st.stash.items.len(),
         Tab::Todo => st.todos.len(),
         Tab::Notes => st.notes.len(),
+        Tab::Lyrics => st.lyrics.as_ref().map_or(0, |l| l.len()),
     }
 }
 fn row_height(t: Tab) -> f32 {
@@ -283,6 +313,7 @@ fn row_height(t: Tab) -> f32 {
         Tab::Stash => 46.0,
         Tab::Todo => 36.0,
         Tab::Notes => 62.0,
+        Tab::Lyrics => 34.0,
     }
 }
 pub fn ago(st: &State, utc: i64) -> String {
@@ -379,6 +410,22 @@ pub fn body(ui: &mut Ui) {
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
+            }
+        }
+        Tab::Lyrics => {
+            let now = st.line();
+            let seek = st.track.as_ref().is_some_and(|t| t.can_seek);
+            for (i, l) in st.lyrics.iter().flat_map(|l| l.iter()).enumerate() {
+                let r = a.cut_top(h);
+                let words = if l.text.is_empty() { "♪" } else { &l.text };
+                if i == now.unwrap_or(0) {
+                    ui.out.centre = Some(r);
+                }
+                if seek {
+                    ui.spot(r.inset(0.0, 1.0), words, 10.0, Act::Seek(l.at));
+                }
+                let (size, weight, color) = if now == Some(i) { (14.5, 600, c.text) } else { (13.5, 400, c.dim) };
+                ui.text(words, r.inset(12.0, 0.0), size, weight, color);
             }
         }
         Tab::Notes => {

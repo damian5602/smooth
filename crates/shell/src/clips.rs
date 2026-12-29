@@ -17,7 +17,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, clipboard, keys, util, wins};
+use smooth_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -122,6 +122,13 @@ impl App {
         self.unsaved.stash = true;
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
+    }
+    /// Let go of what has been there for longer than the settings allow. Not at once when the setting changes:
+    /// whoever slips on the way to another choice has a moment to put it right.
+    pub fn expire_clips(&mut self) {
+        if let Some(gone) = self.st.stash.expire(util::now(), self.st.cfg.feeds.forget_days) {
+            self.forget_pictures(gone);
+        }
     }
     /// Large pictures come in one by one while somebody goes through the list.
     pub fn thin_out(&mut self) {
@@ -232,9 +239,12 @@ impl App {
             return true;
         }
         let clip = match k {
-            StashKind::Text(t) | StashKind::Code { code: t, .. } => Some(clipboard::Clip::Text(t.clone())),
-            StashKind::Files(f) => Some(f.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files),
-            StashKind::Image(p) => std::fs::read(p).ok().map(clipboard::Clip::Png),
+            StashKind::Code { code, .. } => return clipboard::write_secret(self.link_host(), code),
+            StashKind::Text(t) => Some(clipboard::Clip::Text(t.clone())),
+            StashKind::Files(f) => {
+                Some(f.iter().inspect(|f| vault::lend(f)).filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files)
+            }
+            StashKind::Image(p) => vault::read(p).ok().map(clipboard::Clip::Png),
         };
         match clip {
             Some(c) => clipboard::write(self.link_host(), &c),
@@ -250,6 +260,21 @@ impl App {
             self.keep(k);
             self.close(true);
             self.say(tr("Copied"), "");
+        }
+    }
+    /// Text was read from a picture.
+    pub fn words(&mut self, found: Result<String, String>) {
+        match found {
+            Ok(t) if t.is_empty() => self.say(tr("No text in this picture"), ""),
+            Ok(t) => {
+                if self.copy(&t) {
+                    self.say(tr("Text copied"), &t.split_whitespace().take(30).collect::<Vec<_>>().join(" "));
+                    if self.st.cfg.feeds.clipboard {
+                        self.keep(StashKind::Text(t));
+                    }
+                }
+            }
+            Err(e) => self.say(tr("Windows could not read this picture"), &e),
         }
     }
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.
@@ -377,6 +402,7 @@ impl App {
         self.close(false);
         self.drop_shot();
         util::thread("edit", move || {
+            vault::lend(&path);
             apps::draw_on(&path);
         });
     }

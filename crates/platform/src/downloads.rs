@@ -29,12 +29,20 @@ const REDISTRIBUTABLES: &str = "228980";
 const EPIC: &str = "Epic Games";
 const HEROIC: &str = "Heroic";
 
+fn is_browser(source: &str) -> bool {
+    matches!(source, "Chrome" | "Edge" | "Brave" | "Opera" | "Opera GX" | FIREFOX)
+}
+
 pub fn launcher(exe: &str) -> Option<&'static str> {
     Some(match exe.rsplit(['/', '\\']).next()?.to_ascii_lowercase().as_str() {
         "qbittorrent.exe" => QBIT,
         "chrome.exe" => "Chrome",
         "msedge.exe" => "Edge",
         "brave.exe" => "Brave",
+        // Opera and GX both run as opera.exe. Older shortcuts point to launcher.exe.
+        "opera.exe" | "launcher.exe" if exe.rsplit(['/', '\\']).any(|s| s.eq_ignore_ascii_case("Opera GX")) => "Opera GX",
+        "opera.exe" => "Opera",
+        "launcher.exe" if exe.rsplit(['/', '\\']).any(|s| s.eq_ignore_ascii_case("Opera")) => "Opera",
         "firefox.exe" => FIREFOX,
         "steam.exe" | "steamwebhelper.exe" => STEAM,
         "epicgameslauncher.exe" => EPIC,
@@ -76,6 +84,20 @@ struct Track {
     steam_rate: Option<(i64, u64)>,
     write_base: Option<(u32, u64)>,
     estimate: Option<f64>,
+}
+
+impl Download {
+    pub fn hundredths(&self) -> bool {
+        self.source == STEAM || is_browser(self.source)
+    }
+}
+
+fn percent(fraction: f64) -> f64 {
+    if fraction >= 1. {
+        100.
+    } else {
+        (fraction * 10000. + 1e-8).floor().min(9999.) / 100.
+    }
 }
 
 impl Track {
@@ -124,7 +146,7 @@ impl Track {
         self.changed = now;
         self.write_base = None;
         self.estimate = None;
-        self.item.percent = Some(if self.item.source == STEAM { steam::percent(fraction) } else { (fraction * 100. + 1e-8).floor() });
+        self.item.percent = Some(if self.item.hundredths() { percent(fraction) } else { (fraction * 100. + 1e-8).floor() });
         let seconds = ((1. - fraction) / self.rate).ceil() as i64;
         self.item.eta = (1..=604800).contains(&seconds).then_some(seconds);
     }
@@ -533,7 +555,7 @@ impl Monitor {
                 if *source == EPIC {
                     track.update(percent / 100., Instant::now());
                 }
-            } else if !matches!(*source, STEAM | EPIC | HEROIC | QBIT | "Chrome" | "Edge" | "Brave" | FIREFOX) {
+            } else if !matches!(*source, STEAM | EPIC | HEROIC | QBIT) && !is_browser(source) {
                 if percent == 100. {
                     state.end(source, "", Some(false));
                 } else {
@@ -611,18 +633,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn firefox_uses_file_progress_and_ignores_percentages_in_page_titles() {
+    fn browsers_use_file_progress_and_ignores_percentages_in_page_titles() {
         let mut m = Monitor::default();
         let now = Instant::now();
         m.local.pending = true;
         assert_eq!(launcher("brave.exe"), Some("Brave"));
         assert_eq!(launcher(r"C:\Programs\Firefox\firefox.exe"), Some(FIREFOX));
-        let report = m.report(&[(FIREFOX, "Sale 50% off".into())], now);
+        assert_eq!(launcher(r"C:\Programs\Opera GX\128.0\opera.exe"), Some("Opera GX"));
+        assert_eq!(launcher("C:/Programs/OPERA GX/launcher.exe"), Some("Opera GX"));
+        assert_eq!(launcher(r"C:\Programs\Opera\opera.exe"), Some("Opera"));
+        assert_eq!(launcher(r"C:\Other\launcher.exe"), None);
+        let report = m.report(&[FIREFOX, "Opera", "Opera GX"].map(|s| (s, "Sale 50% off".into())), now);
         assert!(report.active.is_empty());
         assert_eq!(report.next_poll, now + Duration::from_millis(750));
         m.local.poll(&mut m.transfers, Browsers::default());
         assert!(m.transfers.active.is_empty() && m.transfers.notices.is_empty());
         assert!(!m.local.pending);
+        let gx = m.transfers.observe("Opera GX", "test", "large.zip", Some(49_430_510. / 10_737_418_240.));
+        assert_eq!(gx.item.percent, Some(0.46));
     }
 
     #[test]

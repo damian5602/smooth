@@ -1,7 +1,10 @@
 //! Small helpers shared by the other modules.
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
+use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
@@ -22,6 +25,15 @@ pub fn id(h: HWND) -> isize {
 /// Text of a fixed-size, zero-terminated buffer.
 pub fn text(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(buf.len())])
+}
+/// A file that another program keeps. Nobody promises how long it is, and one that is far too long is as good as none.
+pub fn read(path: impl AsRef<Path>) -> Option<String> {
+    read_up_to(path.as_ref(), 8 << 20)
+}
+fn read_up_to(path: &Path, most: u64) -> Option<String> {
+    let mut b = vec![];
+    std::fs::File::open(path).ok()?.take(most + 1).read_to_end(&mut b).ok()?;
+    (b.len() as u64 <= most).then(|| String::from_utf8_lossy(&b).into_owned())
 }
 /// Take over a string allocated by COM.
 pub fn take(p: PWSTR) -> String {
@@ -227,6 +239,53 @@ pub fn monitors() -> Vec<Monitor> {
     v.sort_by_key(|m| (!m.primary, m.x, m.y));
     v
 }
+/// What a monitor is called.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MonitorName {
+    /// Names the device and where it is plugged in. Unlike `Monitor::name` it survives a restart.
+    pub path: String,
+    /// The one it gives itself. Empty when it does not, as with many built-in ones.
+    pub label: String,
+}
+/// By `Monitor::name`. Those that Windows says nothing about are missing.
+pub fn monitor_names() -> HashMap<String, MonitorName> {
+    let mut out = HashMap::new();
+    unsafe {
+        let mut paths = vec![];
+        // One may be plugged in between the two calls.
+        for _ in 0..3 {
+            let (mut np, mut nm) = (0, 0);
+            if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).is_err() {
+                return out;
+            }
+            paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+            let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+            let e = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None);
+            paths.truncate(if e.is_ok() { np as usize } else { 0 });
+            if e != ERROR_INSUFFICIENT_BUFFER {
+                break;
+            }
+        }
+        for p in &paths {
+            let mut s = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            s.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            s.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+            (s.header.adapterId, s.header.id) = (p.sourceInfo.adapterId, p.sourceInfo.id);
+            let mut t = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+            t.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            t.header.size = size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
+            (t.header.adapterId, t.header.id) = (p.targetInfo.adapterId, p.targetInfo.id);
+            if DisplayConfigGetDeviceInfo(&mut s.header) == 0 && DisplayConfigGetDeviceInfo(&mut t.header) == 0 {
+                let path = text(&t.monitorDevicePath);
+                if !path.is_empty() {
+                    // Of two that show the same picture the first speaks for both.
+                    out.entry(text(&s.viewGdiDeviceName)).or_insert(MonitorName { path, label: text(&t.monitorFriendlyDeviceName).trim().to_owned() });
+                }
+            }
+        }
+    }
+    out
+}
 pub fn cursor() -> (i32, i32) {
     let mut p = POINT::default();
     unsafe {
@@ -386,8 +445,22 @@ pub fn give_back() {
     }
 }
 
+pub fn system(name: &str) -> String {
+    let mut b = [0u16; 260];
+    unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut b)) };
+    format!("{}\\{name}", text(&b))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_that_is_too_long_is_not_read() {
+        let p = std::env::temp_dir().join(format!("smooth-read-{}", std::process::id()));
+        std::fs::write(&p, "12345").unwrap();
+        assert_eq!((super::read_up_to(&p, 5).as_deref(), super::read_up_to(&p, 4)), (Some("12345"), None));
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(super::read(&p), None);
+    }
     #[test]
     fn knows_the_language_of_windows() {
         let name = super::ui_language();

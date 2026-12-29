@@ -1,4 +1,4 @@
-# Windows features in Smooth 0.6.27
+# Windows features in Smooth
 
 Smooth rendered the screenshots with sample data. The game icons use initials in the preview.
 
@@ -7,9 +7,21 @@ Smooth rendered the screenshots with sample data. The game icons use initials in
 ![App icons, League of Legends and Counter-Strike 2](images/game-status.png)
 
 - Right-click a pinned app, choose **Folder**, then choose another pin. Open the folder to launch or switch apps, add more pins or dissolve the folder. Removing a folder keeps the pins.
-- Hold **Ctrl** and scroll over an app icon to adjust matching sessions on the active sound device by two percentage points per wheel step.
+- Hold **Ctrl** and scroll over an app icon to adjust matching sessions on the active sound device by two percentage points per wheel step. The pill shows the app name and the highest level Windows reports for those sessions for 1.5 seconds. If no session responds, it shows **Not available**.
 - Microphone and camera indicators use Windows activity reports. Discord, RustCord and Telegram show a count when the title includes one. Smooth can also display an app's own overlay badge. Some clients supply only a dot.
 - When Smooth replaces the Windows taskbar, the ring prefers [native app progress](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-itaskbarlist3). Explorer operations such as copying files also appear in the pill. Click the pill to return to the window. An app has to report progress for this to work.
+
+![Per-app volume feedback](releases/0.7.28/preview.png)
+
+## Bar and quick settings
+
+Under **Settings → Bar**, choose which islands appear on each screen and whether the mouse wheel switches desktops. Drop files onto app icons to open them. Rearrange tiles in **Settings → Quick settings** or use one brightness slider for supported screens. The Bluetooth panel can connect and disconnect supported headphones.
+
+![Quick settings with fixed navigation](releases/0.7.28/quick-tiles.png)
+
+Under **Settings → Home**, choose a reminder interval for calendar events and configure song progress, lyrics and hover controls. Click a reminder to open the calendar or use **Join** for a meeting link. A timer alert opens Home and a resource alert opens the CPU panel.
+
+**Settings → Privacy** saves and loads settings as TOML. Keep this file private because it may include your name, location and app paths. Calendars, Home Assistant, printers, AI accounts and custom data sources stay on each PC. Review the file before loading it. Import replaces other preferences.
 
 ## Game scores
 
@@ -28,9 +40,13 @@ Enable **Settings → Notifications → Downloads**. Older clients still use lau
 
 ## Terminal notifications
 
+![Codex CLI permission request](releases/0.7.28/pill-codex.png)
+
+Click the message to bring the originating window to the front. The × dismisses it. Smooth looks for the application or terminal that launched the hook. If the launcher has exited, Smooth checks for a unique matching window. Multiple sessions can share one terminal window. Smooth cannot switch tabs within it. If the window has closed or the match is ambiguous, the pill shows **Not available**.
+
 Enable **Codex CLI** or **Claude Code** under **Settings → Notifications → CLI**. Keep **Show in the pill** enabled. Start a fresh session and review the hooks in `/hooks` if prompted.
 
-Smooth adds command hooks for permission requests and the end of a turn. Claude Code also reports when it waits for input. The helper discards standard input and forwards only the client and event kind. It never grants permission. Do Not Disturb silences these messages.
+Smooth adds command hooks for permission requests and the end of a turn. Claude Code also reports when it waits for input. The helper discards standard input and forwards the client, event kind and window handle to the running bar. It never grants permission. Do Not Disturb silences these messages.
 
 - [Codex hooks](https://developers.openai.com/codex/hooks/) use `%CODEX_HOME%\hooks.json` or `%USERPROFILE%\.codex\hooks.json`.
 - [Claude Code hooks](https://code.claude.com/docs/en/hooks) use `%CLAUDE_CONFIG_DIR%\settings.json` or `%USERPROFILE%\.claude\settings.json`.

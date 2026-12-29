@@ -48,7 +48,7 @@ fn island_width(st: &State, sh: &Shared, ctx: Ctx, kind: Island, open: Option<Is
 }
 
 fn classic_placed(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<Placed<Island>> {
-    let order = &st.cfg.bar.order;
+    let order = st.islands_on(ctx.monitor).collect::<Vec<_>>();
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let open = grown.map(|g| g.0);
     let mut items: Vec<_> = order.iter().filter_map(|&kind| Some(Item { kind, w: island_width(st, sh, *ctx, kind, open)? })).collect();
@@ -96,7 +96,7 @@ fn classic_placed(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island,
 }
 
 fn free_placed(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<Placed<Island>> {
-    let order = &st.cfg.bar.order;
+    let order = st.islands_on(ctx.monitor).collect::<Vec<_>>();
     let positions = &st.cfg.bar.positions;
     let apps_idx = order.iter().position(|i| *i == Island::Apps).unwrap_or(order.len() / 2);
     let open = grown.map(|g| g.0);

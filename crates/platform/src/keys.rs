@@ -34,6 +34,8 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// Caps Lock, or Num Lock with `true`, was pressed and is on from now, or off.
+    Lock(bool, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -45,6 +47,8 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+/// Whether anybody wants to know of `Key::Lock`.
+pub static LOCKS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -329,6 +333,20 @@ fn mask_key() -> bool {
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } }
 }
+/// Use the system desktop shortcut only on unmodified wheel steps.
+pub fn desktop(right: bool) {
+    if busy() {
+        return;
+    }
+    let arrow = if right { VK_RIGHT } else { VK_LEFT };
+    let keys = [press(VK_LCONTROL, false), press(VK_LWIN, false), press(arrow, false), press(arrow, true), press(VK_LWIN, true), press(VK_LCONTROL, true)];
+    unsafe {
+        let n = SendInput(&keys, size_of::<INPUT>() as i32);
+        if n > 0 && n < 6 {
+            SendInput(&keys[3..], size_of::<INPUT>() as i32);
+        }
+    }
+}
 /// Press Ctrl+V for the user.
 pub fn paste() {
     unsafe {
@@ -361,6 +379,16 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
+                    if matches!(v, VK_CAPITAL | VK_NUMLOCK) && LOCKS.load(Relaxed) {
+                        // Asked when it is let go as well: only a thread that asks is told how the key stands the next time.
+                        let was = GetKeyState(v.0 as i32) & 1 != 0;
+                        if down && !held(v) {
+                            // The key has not done its work yet.
+                            if let Some(p) = post {
+                                p(Key::Lock(v == VK_NUMLOCK, !was));
+                            }
+                        }
+                    }
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }

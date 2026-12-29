@@ -1,7 +1,7 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 mod hidpp;
 
-use crate::Post;
+use crate::{headset, Post};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,6 +29,18 @@ pub struct Bluetooth {
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
+    /// Its number in Windows.
+    pub id: GUID,
+    /// Whether it can be asked to connect. Whatever makes no sound decides that for itself.
+    pub audio: bool,
+}
+/// What a Bluetooth device was asked to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Asked {
+    pub device: GUID,
+    pub connect: bool,
+    /// It has not done it.
+    pub failed: bool,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
@@ -49,6 +61,10 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// What they have not done yet, or not at all.
+    pub asked: Vec<Asked>,
+    /// How many times something was switched on or off here. What was read before the last of them is out of date.
+    pub switched: u32,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -61,6 +77,10 @@ pub enum Cmd {
     Batteries,
     WifiPower(bool),
     BluetoothPower(bool),
+    /// Connect a paired device, or let it go.
+    Ask(GUID, bool),
+    /// See whether it has done so; so many looks are left.
+    Asked(GUID, bool, u8),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
@@ -282,10 +302,15 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
     if has_key && password.is_empty() {
         return None;
     }
-    let key = if has_key { format!("<sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey>", esc(password)) } else { String::new() };
+    // 64 hexadecimal digits are the key itself, which is what a passphrase is turned into. WPA3 knows only passwords.
+    let raw = auth != DOT11_AUTH_ALGO_WPA3_SAE && password.len() == 64 && password.bytes().all(|b| b.is_ascii_hexdigit());
+    let kind = if raw { "networkKey" } else { "passPhrase" };
+    let key = if has_key { format!("<sharedKey><keyType>{kind}</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey>", esc(password)) } else { String::new() };
     // Anybody can put up an open network with the same name, so those are never joined unasked.
     let s = esc(ssid);
-    Some(format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{s}</name><SSIDConfig><SSID><name>{s}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>{mode}</connectionMode><MSM><security><authEncryption><authentication>{auth_name}</authentication><encryption>{enc_name}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"))
+    // By the name alone Windows only finds networks with plain English letters in it.
+    let hex: String = ssid.bytes().map(|b| format!("{b:02X}")).collect();
+    Some(format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{s}</name><SSIDConfig><SSID><hex>{hex}</hex><name>{s}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>{mode}</connectionMode><MSM><security><authEncryption><authentication>{auth_name}</authentication><encryption>{enc_name}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -421,27 +446,71 @@ fn separate_peripheral_icons() {
     }
 }
 
-fn paired() -> Vec<Bluetooth> {
-    const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
-    const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
-    let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
-        let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
-        Ok(all
-            .into_iter()
-            .filter_map(|d| {
-                let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
-            })
-            .collect())
-    };
-    let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
-    for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
-        match out.iter_mut().find(|o| o.name == d.name) {
+/// One device can be listed twice, once for each kind of Bluetooth. They have the same number then, or at least the same
+/// name. Only the sound tells whether headphones are connected: the other half of them may stay with us without it.
+fn merge(all: Vec<Bluetooth>, ends: &[headset::End]) -> Vec<Bluetooth> {
+    let mut out: Vec<Bluetooth> = vec![];
+    for mut d in all {
+        d.audio = ends.iter().any(|e| e.of == d.id);
+        if d.audio {
+            d.connected = ends.iter().any(|e| e.of == d.id && e.open);
+        }
+        match out.iter_mut().find(|o| o.id == d.id && d.id != GUID::zeroed() || o.name == d.name && !(o.audio && d.audio)) {
+            Some(o) if o.audio => {}
+            Some(o) if d.audio => *o = d,
             Some(o) => o.connected |= d.connected,
             None => out.push(d),
         }
     }
+    out
+}
+
+impl Net {
+    /// Leave the switches as they are shown, because this was read before one of them was used.
+    pub fn keep_switches(&mut self, shown: &Net) {
+        (self.wifi, self.bluetooth) = (shown.wifi, shown.bluetooth);
+    }
+    pub fn asked(&self, d: &Bluetooth) -> Option<Asked> {
+        self.asked.iter().find(|a| a.device == d.id).copied()
+    }
+    fn listed(&mut self, devices: Vec<Bluetooth>) {
+        // Done, or it has come or gone by itself since.
+        self.asked.retain(|a| !devices.iter().any(|d| d.id == a.device && d.connected == a.connect));
+        self.devices = devices;
+    }
+    fn ask(&mut self, device: GUID, connect: bool) {
+        self.asked.retain(|a| a.device != device);
+        self.asked.push(Asked { device, connect, failed: false });
+    }
+    /// It has not done it in time. A late answer to an earlier question changes nothing.
+    fn in_vain(&mut self, device: GUID, connect: bool) {
+        for a in self.asked.iter_mut().filter(|a| a.device == device && a.connect == connect) {
+            a.failed = true;
+        }
+    }
+}
+fn paired() -> Vec<Bluetooth> {
+    const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+    const ID: &HSTRING = h!("System.Devices.Aep.ContainerId");
+    const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
+    let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), ID.clone()].into();
+        let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
+        Ok(all
+            .into_iter()
+            .filter_map(|d| {
+                let p = d.Properties().ok()?;
+                let on = p.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
+                let id = p.Lookup(ID).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
+                // Without a number it is told apart by its name.
+                let name = d.Name().ok()?.to_string();
+                Some(Bluetooth { name, connected: on, id: id.unwrap_or_default(), ..Default::default() })
+            })
+            .collect())
+    };
+    let mut all = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
+    all.extend(ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default());
+    let mut out = merge(all, &headset::ends());
     // Battery levels hang on a driver-level device with a similar name.
     if out.iter().any(|d| d.connected) {
         let levels = || -> Result<Vec<(String, u8)>> {
@@ -494,7 +563,8 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
-            let devices = matches!(cmd, Cmd::Devices);
+            let mut devices = matches!(cmd, Cmd::Devices);
+            net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_)) as u32;
             let batteries = matches!(cmd, Cmd::Batteries);
             match cmd {
                 Cmd::Scanned(until) => {
@@ -504,7 +574,29 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
-                Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
+                Cmd::BluetoothPower(on) => {
+                    power(RadioKind::Bluetooth, on);
+                    net.asked.clear();
+                    devices = true;
+                }
+                Cmd::Ask(device, connect) => {
+                    net.ask(device, connect);
+                    // The driver may keep us waiting for its answer.
+                    post(net.clone());
+                    let taken = headset::ask(device, connect);
+                    later(&own, 600, Cmd::Asked(device, connect, if taken { 14 } else { 0 }));
+                }
+                Cmd::Asked(device, connect, left) => {
+                    let done = headset::ends().iter().any(|e| e.of == device && e.open) == connect;
+                    if !done && left > 0 {
+                        later(&own, 800, Cmd::Asked(device, connect, left - 1));
+                    } else {
+                        if !done {
+                            net.in_vain(device, connect);
+                        }
+                        devices = true;
+                    }
+                }
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
@@ -552,7 +644,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             }
             net.scanning = pending.is_some();
             if devices || batteries {
-                net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
+                net.listed(if net.bluetooth == Some(true) { paired() } else { vec![] });
                 if !devices {
                     let mut updated = profiles.clone();
                     net.batteries = accessories(&net.devices, &mut updated);
@@ -609,6 +701,43 @@ mod tests {
         assert!(matches!(Scan::next(&rx, Some(until)), Some(Cmd::Scanned(t)) if t == until));
     }
     #[test]
+    fn names_are_also_given_as_bytes() {
+        for (name, hex) in [("Cafe 1", "436166652031"), ("Eylül", "45796CC3BC6C"), ("Łódź", "C581C3B364C5BA"), ("Дом", "D094D0BED0BC"), ("家", "E5AEB6"), ("📱", "F09F93B1")] {
+            let p = profile_for(name, "secret", DOT11_AUTH_ALGO_RSNA_PSK, DOT11_CIPHER_ALGO_CCMP).unwrap();
+            assert!(p.contains(&format!("<SSID><hex>{hex}</hex><name>{name}</name></SSID>")), "{name}");
+        }
+    }
+    #[test]
+    fn headphones_are_connected_when_their_sound_is() {
+        let id = |n| GUID::from_u128(n);
+        let d = |name: &str, n, connected| Bluetooth { name: name.into(), id: id(n), connected, ..Default::default() };
+        let end = |n, open| headset::End { of: id(n), open, driver: String::new() };
+        // Listed once for each kind of Bluetooth, and one of them stays connected without any sound.
+        let all = vec![d("Headphones", 1, false), d("Mouse", 2, true), d("Headphones", 1, true), d("Headphones", 3, true), d("Headphones", 4, true)];
+        let out = merge(all, &[end(1, false), end(1, false), end(4, false), end(4, true)]);
+        assert_eq!(out.iter().map(|d| (d.id, d.audio, d.connected)).collect::<Vec<_>>(), [(id(1), true, false), (id(2), false, true), (id(4), true, true)]);
+    }
+    #[test]
+    fn a_device_is_asked_until_it_has_done_it() {
+        let mut n = super::Net::default();
+        let (mut a, b) = (Bluetooth { id: GUID::from_u128(1), ..Default::default() }, Bluetooth { id: GUID::from_u128(2), ..Default::default() });
+        n.ask(a.id, true);
+        assert!(n.asked(&a).is_some_and(|x| x.connect && !x.failed) && n.asked(&b).is_none());
+        // The answer to a question from before.
+        n.in_vain(a.id, false);
+        assert!(!n.asked(&a).unwrap().failed);
+        n.in_vain(a.id, true);
+        assert!(n.asked(&a).unwrap().failed);
+        // Switched on after all, and what has been done does not come back when it leaves.
+        for connected in [true, false] {
+            a.connected = connected;
+            n.listed(vec![a.clone(), b.clone()]);
+            assert!(n.asked(&a).is_none());
+        }
+        n.ask(a.id, false);
+        assert!(n.asked(&a).is_some_and(|x| !x.connect && !x.failed) && n.asked.len() == 1);
+    }
+    #[test]
     fn open_profile() {
         let p = profile_for("open", "", DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_NONE).unwrap();
         assert!(
@@ -637,6 +766,22 @@ mod tests {
         assert!(
             p.contains("<authentication>WPA3SAE</authentication>") && p.contains("<encryption>AES</encryption>") && p.contains("<connectionMode>auto</connectionMode>") && p.contains("<sharedKey>")
         );
+    }
+    #[test]
+    fn a_key_in_hexadecimal_is_no_passphrase() {
+        let kind = |key: &str, auth| {
+            let p = profile_for("home", key, auth, DOT11_CIPHER_ALGO_CCMP).unwrap();
+            p.split("<keyType>").nth(1).and_then(|t| t.split('<').next()).unwrap().to_string()
+        };
+        let key = "0123456789abcdefABCDEF0123456789".repeat(2);
+        for auth in [DOT11_AUTH_ALGO_RSNA_PSK, DOT11_AUTH_ALGO_WPA_PSK] {
+            assert_eq!(kind(&key, auth), "networkKey");
+            // The longest passphrase has 63 characters, and those may be digits too.
+            assert_eq!(kind(&key[1..], auth), "passPhrase");
+            assert_eq!(kind("secret", auth), "passPhrase");
+        }
+        // There a password can have any length, and Windows refuses anything else.
+        assert_eq!(kind(&key, DOT11_AUTH_ALGO_WPA3_SAE), "passPhrase");
     }
     #[test]
     fn names_cannot_break_the_profile() {

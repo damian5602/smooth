@@ -149,14 +149,6 @@ pub(super) fn download_rate(line: &str) -> Option<(i64, u64)> {
     Some((day.at(i64::from(h) * 60 + i64::from(m)) + i64::from(s), (mbps * 125_000.).round() as u64))
 }
 
-pub(super) fn percent(fraction: f64) -> f64 {
-    if fraction >= 1. {
-        100.
-    } else {
-        (fraction * 10000. + 1e-8).floor().min(9999.) / 100.
-    }
-}
-
 impl Track {
     fn estimate_writes(&mut self, sample: Option<(u32, u64)>, stage: u64) {
         self.estimate = None;

@@ -64,10 +64,11 @@ pub enum Ev {
     /// The session ends; keep what must be kept.
     Ending,
     /// Another instance was started with this request.
-    Call(Call),
-    /// Files or text dragged over a window; `None` when it leaves.
-    Drag(isize, Option<(i32, i32)>),
-    Drop(isize, Vec<String>, Option<String>),
+    Call(Call, isize),
+    /// Something dragged over a window, at a point of the desktop; `None` when it leaves.
+    Drag(isize, crate::drop::Load, Option<(i32, i32)>),
+    /// Let go there: files, or else text.
+    Drop(isize, crate::drop::Load, (i32, i32), Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
 }
@@ -112,15 +113,20 @@ pub fn network_connected_or_closed() -> bool {
 
 thread_local! {
     static BYTES: RefCell<Vec<(u32, u32, u32)>> = const { RefCell::new(Vec::new()) };
+    static NETWORK_SEEN: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
     pub static SAMPLE_NETWORK: Cell<Option<smooth_platform::stats::traffic::Sample>> = const { Cell::new(None) };
 }
 
+pub fn network_fresh() -> bool {
+    NETWORK_SEEN.get().is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(5))
+}
+
 pub fn network(on: bool) {
-    if LIVE.swap(on, Relaxed) != on {
-        NETWORK_READY.store(false, Relaxed);
-        BYTES.with_borrow_mut(Vec::clear);
-        SAMPLE_NETWORK.set(None);
-    }
+    LIVE.store(on, Relaxed);
+    NETWORK_READY.store(false, Relaxed);
+    BYTES.with_borrow_mut(Vec::clear);
+    SAMPLE_NETWORK.set(None);
+    NETWORK_SEEN.set(None);
 }
 
 pub fn push(e: Ev) {
@@ -178,7 +184,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     return LRESULT(0);
                 }
                 match w.0 {
-                    0 if l.0 == 1 => NETWORK_READY.store(true, Relaxed),
+                    0 if l.0 == 1 => {
+                        NETWORK_SEEN.set(Some(std::time::Instant::now()));
+                        NETWORK_READY.store(true, Relaxed);
+                    }
                     1 if (100..=10000).contains(&l.0) => {
                         let data = BYTES.with_borrow_mut(std::mem::take);
                         SAMPLE_NETWORK.set(Some((l.0 as u64, data)));
@@ -352,16 +361,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
-            _ if m == call && call != 0 => push(Ev::Call(match w.0 {
-                n if n == Call::Quit as usize => Call::Quit,
-                n if n == Call::Diagnostics as usize => Call::Diagnostics,
-                4 => Call::CodexDone,
-                5 => Call::CodexApproval,
-                6 => Call::ClaudeDone,
-                7 => Call::ClaudeApproval,
-                8 => Call::ClaudeIdle,
-                _ => Call::Show,
-            })),
+            _ if m == call && call != 0 => push(Ev::Call(
+                match w.0 {
+                    n if n == Call::Quit as usize => Call::Quit,
+                    n if n == Call::Diagnostics as usize => Call::Diagnostics,
+                    4 => Call::CodexDone,
+                    5 => Call::CodexApproval,
+                    6 => Call::ClaudeDone,
+                    7 => Call::ClaudeApproval,
+                    8 => Call::ClaudeIdle,
+                    _ => Call::Show,
+                },
+                l.0,
+            )),
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)
@@ -695,6 +707,9 @@ pub fn there() -> bool {
 }
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {
+    call_from(c, 0)
+}
+pub fn call_from(c: Call, target: isize) -> Option<u32> {
     unsafe {
         let h = FindWindowW(HOST, &home()).ok()?;
         if c == Call::Show {
@@ -702,7 +717,7 @@ pub fn call(c: Call) -> Option<u32> {
         }
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
+        PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(target)).ok().map(|_| pid)
     }
 }
 
@@ -716,6 +731,26 @@ mod tests {
             let area = [(0, h - 40, w, h, 0), (w - 500, h - 600, w - 8, h - 40, 20)];
             assert_eq!(smooth_core::layout::input_bounds(&area, w, h), (0, h - 600, w, 600));
         }
+    }
+
+    #[test]
+    fn background_network_keeps_only_the_latest_sample_until_disabled() {
+        let receive = |w, l| unsafe { proc(HWND::default(), NETWORK, WPARAM(w), LPARAM(l)).0 };
+        network(true);
+        assert_eq!(receive(0, 1), 1);
+        assert!(network_fresh());
+        for n in [12, 45] {
+            receive(42, n);
+            receive(1, 1000);
+        }
+        assert_eq!(SAMPLE_NETWORK.take(), Some((1000, vec![(42, 45, 0)])));
+        NETWORK_SEEN.set(Some(std::time::Instant::now() - std::time::Duration::from_secs(6)));
+        assert!(!network_fresh());
+        receive(42, 60);
+        receive(1, 1000);
+        network(false);
+        assert!(SAMPLE_NETWORK.take().is_none());
+        assert_eq!(receive(0, 1), 0);
     }
 
     #[test]

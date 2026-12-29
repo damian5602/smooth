@@ -9,14 +9,12 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 **Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-## [What's new in 0.6.27](docs/releases/0.6.27.md)
+## [What's new in 0.7.28](docs/releases/0.7.28.md)
 
-[Connect Home Assistant](docs/windows-features.md#home-assistant) on Windows. Click a light to switch it, scroll to adjust brightness or choose **Edit entities** to reorder the tiles. Readings refresh every second while the widget is open and every 10 seconds on the bar.
+Click a Codex or Claude alert to return to its window. Hold **Ctrl** and scroll over an app icon to see its volume in the pill. Smooth now tracks Opera and Opera GX downloads, measures app speeds in the background when enabled and retries missing Windows tray icons.
 
-<p align="center">
-  <img src="docs/images/home-assistant.png" width="36%" alt="Home Assistant light tiles with brightness controls">
-  <img src="docs/images/setup-ha-entities.png" width="54%" alt="Selecting Home Assistant entities and changing their order">
-</p>
+![Codex CLI permission request](docs/releases/0.7.28/pill-codex.png)
+![App volume in the pill](docs/releases/0.7.28/preview.png)
 
 ## Windows and Linux features
 
@@ -56,6 +54,8 @@ For code changes, see [Contributing](CONTRIBUTING.md).
 | Hardware | [Network usage by app](#status-and-network), [CPU and GPU readings](#cpu-temperature) |
 | Installation | [Setup and update checks](#getting-it) |
 | Performance | [RAM, CPU, indexing and local diagnostics](#what-it-costs) |
+
+This fork includes selected features and fixes from [Smooth 0.7.0](https://github.com/fursonek/smooth/releases/tag/v0.7.0). [Configure alerts and quick settings](docs/windows-features.md).
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
 activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
@@ -151,8 +151,7 @@ while watching the live preview. The settings window stays open when you click a
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
 and no movement when Windows is told to show no animations.
 
-**Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, 日本語,
-简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
+The Windows build offers **40 languages** under *Settings → General*. Some fork-specific labels use English in the 24 additional languages. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
 or another language is [a small change](CONTRIBUTING.md#languages).
 
 | Keys | |
@@ -185,6 +184,8 @@ whether each shows all open apps or only those with a window on that screen.
 
 Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
+
+When Smooth replaces the Windows taskbar, it asks apps to restore missing tray icons at startup and when you open quick settings. This includes apps that register through the classic Windows 10 notification area.
 
 To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
@@ -230,7 +231,7 @@ The version shown above is an example. Click the version to read the release not
 **Dismiss** skips that version across restarts. You can still install it from **Settings → About**.
 Smooth can restore its previous executable if startup fails.
 
-![The release notes window](docs/releases/0.6.27/news.png)
+![The release notes window](docs/releases/0.7.28/news.png)
 
 ## Optional integrations
 
@@ -241,7 +242,7 @@ Updating the user copy leaves these privileged components in place.
 
 - **Settings → Notifications** enables downloads from the local qBittorrent Web UI. Enter its loopback port, or 0 to turn it off.
   Smooth only reads a local API already accessible without credentials. Keep your authentication settings enabled.
-- Enable [browser downloads without extensions](#browser-downloads-without-extensions) there for Firefox, Chrome, Edge or Brave.
+- Enable [browser downloads without extensions](#browser-downloads-without-extensions) there for Firefox, Chrome, Edge, Brave, Opera or Opera GX.
 - For the optional Chrome or Edge extension, enable **Browser downloads** (Native Messaging) there and load the opened folder in developer mode
   at chrome://extensions or edge://extensions. The extension sends file names and counters to the local Smooth host.
   It skips private downloads. Remove the extension in the browser when you no longer want it.
@@ -316,6 +317,7 @@ GitHub receives the client’s IP address and user agent. You can disable these 
 | 3D printers | Status, camera and supported controls go to the printer or server you configure |
 | Local browser downloads | The optional readers use browser download metadata and file sizes. Smooth does not save download URLs or read the contents of downloaded files. |
 | Chrome, Edge and qBittorrent | The extension uses local native messaging. qBittorrent uses the local Web UI. |
+| Lyrics | With lyrics enabled, Smooth sends the song title and artist to [LRCLIB](https://lrclib.net). |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | Home Assistant | Local mDNS discovery during first setup or manual refresh. The selected server handles sign-in, provides entity states and receives light commands from tile clicks and wheel adjustments. |
 | GitHub activity | your public contributions page, once you enter a user name |
@@ -323,7 +325,7 @@ GitHub receives the client’s IP address and user agent. You can disable these 
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
-pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
+pin one. Windows OCR reads text from clipboard pictures locally. Links can be displayed as QR codes. Under *Settings → Privacy*, choose when unpinned items expire. Smooth protects new clipboard history writes with Windows DPAPI in the default folder. A custom `SMOOTH_HOME` folder stays portable and unencrypted. Pictures shared with another app remain readable on disk. Clipboard history stays on your computer. It can be switched off, and
 leaves out what password managers mark as private. AI plan limits come from files T3 Code, the Claude app and Codex keep on
 your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
@@ -332,18 +334,18 @@ is only read while the home panel, the pill or login codes need it.
 ## Browser downloads without extensions
 
 Open **Settings → Notifications**, turn on **Downloads**, then enable
-**Firefox** or **Chrome · Edge · Brave**. Both switches are off by default. Neither requires developer mode.
+**Firefox** or **Chrome · Edge · Brave · Opera · Opera GX**. Both switches are off by default. Neither requires developer mode.
 
-![Local download tracking in Notifications settings](docs/releases/0.6.25/preview.png)
+![Local download tracking in Notifications settings](docs/releases/0.7.28/opera-gx-settings.png)
 
-- **Chrome, Edge and Brave** — Smooth matches `.crdownload` files in the Windows Downloads folder to entries in
-  the browser's local `shared_proto_db` logs for `Default` and numbered profiles. It skips unmatched files
+- **Chrome, Edge, Brave, Opera and Opera GX** — Smooth matches `.crdownload` and `.opdownload` files in the Windows Downloads folder to entries in
+  the browser's local `shared_proto_db` logs for `Default` and numbered profiles. Opera and Opera GX also support older profile folders and GX side profiles. Smooth skips unmatched files
   and downloads saved elsewhere. If the Chrome or Edge extension also reports the same download, it takes priority.
 - **Firefox** — Smooth checks the profiles in `%APPDATA%\Mozilla\Firefox\profiles.ini` for `downloads.json`.
   It skips private entries and tracks the matching `.part` file on a local drive.
 
 The pill shows a download once the file grows. Open Home for transferred bytes and speed.
-Progress and time remaining require a known total size. Idle checks run every five seconds and active
+Browser progress shows two decimal places. Smooth estimates time remaining from the smoothed transfer speed. Both require a known total size. Idle checks run every five seconds and active
 transfers refresh every 750 ms. Very short downloads can finish between checks. Smooth reports completion
 only when the partial file disappears and a matching final file appears or changes. An explicit error from
 Firefox can trigger a failure notification.
@@ -397,9 +399,13 @@ appear on the list. Smooth remembers the type and last successful method by devi
 
 ## Status and network
 
+The weather panel shows an hourly forecast, UV, sunrise or sunset and optional air quality.
+
+![Weather and hourly forecast](docs/releases/0.7.28/weather-hourly.png)
+
 The status island keeps its controls visible when expanded. Switch between weather, quick settings, sound, power and the calendar without closing the panel. Floating panels keep the original controls on the bar.
 
-The network widget lists up to five apps by downloaded bytes over the past minute. For current download and upload speeds, enable **Live app speeds** in *Settings → Bar → Network*. Approve once with your own Windows administrator account. The dedicated reader uses in-memory Windows ETW counters only while the live view is open. It reports process IDs and byte counts to Smooth. It does not record traffic to disk. Disable it in Settings → Bar → Network to remove its scheduled task and protected executable. Uninstalling Smooth removes these too.
+The network widget lists up to five apps by downloaded bytes over the past minute. For current download and upload speeds, enable **Live app speeds** in *Settings → Bar → Network*. Approve once with your own Windows administrator account. Once enabled, the reader starts with Smooth and keeps measuring in the background, even when the widget is closed or shows the one-minute totals. It keeps the latest one-second sample in memory. It reports process IDs and byte counts to Smooth. It does not record traffic to disk. Disable it in Settings → Bar → Network to remove its scheduled task and protected executable. Uninstalling Smooth removes these too.
 
 ## CPU temperature
 

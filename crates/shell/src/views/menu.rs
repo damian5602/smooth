@@ -183,6 +183,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
             ]
         }
+        Menu::Screens => {
+            let now = st.only().map(|d| &d.key);
+            let line = |key: Option<&String>, label: &str| i(if now == key { g::CHECK } else { NONE }, label, Act::Only(key.cloned()));
+            [line(None, tr("All screens"))].into_iter().chain(st.choice().iter().map(|d| line(Some(&d.key), &d.name))).collect()
+        }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
@@ -216,7 +221,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 }
                 StashKind::Text(_) if x.link().is_some() => v.extend(x.link().map(|l| i(g::GLOBE, tr("Open link"), Act::Url(l.into())))),
                 StashKind::Image(p) => {
-                    v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))])
+                    v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]);
+                    if st.reads == Some(true) {
+                        v.push(i(g::TEXT, tr("Copy the text in it"), Act::Words(p.clone())));
+                    }
                 }
                 _ => {}
             }
@@ -229,6 +237,14 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
+fn columns(m: &Menu) -> usize {
+    if *m == Menu::Language {
+        3
+    } else {
+        1
+    }
+}
+
 fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
     let count = items.iter().flatten().count().max(1) as f32;
     let room = ctx.h - crate::layout::STRIP - 26.0 - (items.len() as f32 - count) * GAP;
@@ -238,17 +254,25 @@ fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
-    let w = w.fold(120.0, f32::max).min(320.0);
-    let row = row_height(ctx, &v);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
+    let cols = columns(m);
+    let w = w.fold(if cols > 1 { 0.0 } else { 120.0 }, f32::max).min(320.0);
+    let first = &v[..v.len().div_ceil(cols)];
+    let row = row_height(ctx, first);
+    ((w.ceil() + 54.0) * cols as f32 + 14.0, first.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
-    let mut a = ui.p.area().inset(7.0, 7.0);
+    let mut area = ui.p.area().inset(7.0, 7.0);
     let items = items(ui.st, ui.ctx.monitor, m);
-    let row = row_height(ui.ctx, &items);
-    for i in items {
+    let n = items.len().div_ceil(columns(m));
+    let row = row_height(ui.ctx, &items[..n]);
+    let width = area.w / columns(m) as f32;
+    let mut a = area;
+    for (index, i) in items.into_iter().enumerate() {
+        if index % n == 0 {
+            a = area.cut_left(width);
+        }
         let Some(i) = i else {
             let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
