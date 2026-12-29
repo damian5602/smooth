@@ -1,6 +1,9 @@
 //! Observe only local launcher progress. Disappearance is never evidence of success.
 pub mod browser;
+mod chromium;
+mod local;
 mod steam;
+const FIREFOX: &str = "Firefox";
 const QBIT: &str = "qBittorrent";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -30,6 +33,8 @@ pub fn launcher(exe: &str) -> Option<&'static str> {
         "qbittorrent.exe" => QBIT,
         "chrome.exe" => "Chrome",
         "msedge.exe" => "Edge",
+        "brave.exe" => "Brave",
+        "firefox.exe" => FIREFOX,
         "steam.exe" | "steamwebhelper.exe" => STEAM,
         "epicgameslauncher.exe" => EPIC,
         "heroic.exe" => HEROIC,
@@ -356,8 +361,16 @@ impl Tail {
 }
 
 #[derive(Default)]
+pub struct Browsers {
+    pub extension: bool,
+    pub firefox: bool,
+    pub chromium: bool,
+}
+
+#[derive(Default)]
 pub struct Monitor {
     transfers: Transfers,
+    local: local::Files,
     steam_due: Option<Instant>,
     others_due: Option<Instant>,
     steam: Tail,
@@ -485,13 +498,14 @@ impl Monitor {
         }
     }
 
-    pub fn poll(&mut self, titles: Vec<(&'static str, String)>, port: u16, browser: bool) -> Report {
+    pub fn poll(&mut self, titles: Vec<(&'static str, String)>, port: u16, browsers: Browsers) -> Report {
         let now = Instant::now();
         if self.steam_due.is_none_or(|due| now >= due) {
             self.steam();
         }
         if self.others_due.is_none_or(|due| now >= due) {
-            browser::read(&mut self.transfers, browser);
+            browser::read(&mut self.transfers, browsers.extension);
+            self.local.poll(&mut self.transfers, browsers);
             let rows = if port > 0 { crate::web::torrents(port).ok() } else { None };
             self.transfers.torrents(rows.as_deref().unwrap_or_default());
             self.epic();
@@ -516,7 +530,7 @@ impl Monitor {
                 if *source == EPIC {
                     track.update(percent / 100., Instant::now());
                 }
-            } else if !matches!(*source, STEAM | EPIC | HEROIC | QBIT | "Chrome" | "Edge") {
+            } else if !matches!(*source, STEAM | EPIC | HEROIC | QBIT | "Chrome" | "Edge" | "Brave" | FIREFOX) {
                 if percent == 100. {
                     state.end(source, "", Some(false));
                 } else {
@@ -544,7 +558,7 @@ impl Monitor {
         // Preserve the other source's deadline when two simultaneous transfers wake us at different times.
         let mut next_poll = now + Duration::from_secs(5);
         for (deadline, steam, period) in [(&mut self.steam_due, true, 2000), (&mut self.others_due, false, 750)] {
-            if state.active.keys().any(|(source, _)| (*source == STEAM) == steam) {
+            if (!steam && self.local.pending) || state.active.keys().any(|(source, _)| (*source == STEAM) == steam) {
                 let due = deadline.get_or_insert(now);
                 if *due <= now {
                     *due = now + Duration::from_millis(period);
@@ -592,6 +606,21 @@ fn staged(dir: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn firefox_uses_file_progress_and_ignores_percentages_in_page_titles() {
+        let mut m = Monitor::default();
+        let now = Instant::now();
+        m.local.pending = true;
+        assert_eq!(launcher("brave.exe"), Some("Brave"));
+        assert_eq!(launcher(r"C:\Programs\Firefox\firefox.exe"), Some(FIREFOX));
+        let report = m.report(&[(FIREFOX, "Sale 50% off".into())], now);
+        assert!(report.active.is_empty());
+        assert_eq!(report.next_poll, now + Duration::from_millis(750));
+        m.local.poll(&mut m.transfers, Browsers::default());
+        assert!(m.transfers.active.is_empty() && m.transfers.notices.is_empty());
+        assert!(!m.local.pending);
+    }
 
     #[test]
     fn steam_and_browser_keep_independent_deadlines() {
@@ -753,7 +782,7 @@ mod tests {
     #[ignore = "read-only check against local launchers"]
     fn local_launchers() {
         let mut monitor = Monitor::default();
-        let report = monitor.poll(vec![], 0, false);
+        let report = monitor.poll(vec![], 0, Browsers::default());
         assert!(report.notices.is_empty());
         println!("{} Steam manifests, {} active transfers", monitor.manifests.len(), report.active.len());
         assert!(steam::written(std::process::id()).is_some());

@@ -644,6 +644,7 @@ Activity priority = Pořadí aktivit
 Batteries = Baterie
 Blur = Rozostření
 Browser downloads = Stahování v prohlížeči
+Downloads without an extension = Stahování bez rozšíření
 Downloads = Stahování
 Hide when no printer is connected = Skrýt bez připojené tiskárny
 Install updates automatically = Automaticky instalovat aktualizace

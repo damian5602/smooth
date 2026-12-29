@@ -759,7 +759,9 @@ impl App {
                             Some((os::downloads::launcher(&w.exe)?, w.title.clone()))
                         })
                         .collect();
-                    let _ = self.to.downloads.get_or_insert_with(|| jobs::downloads(&self.link)).send((titles, self.st.cfg.alerts.torrent_port, self.st.cfg.alerts.browser_downloads));
+                    let alerts = &self.st.cfg.alerts;
+                    let browsers = os::downloads::Browsers { extension: alerts.browser_downloads, firefox: alerts.firefox_downloads, chromium: alerts.chromium_downloads };
+                    let _ = self.to.downloads.get_or_insert_with(|| jobs::downloads(&self.link)).send((titles, alerts.torrent_port, browsers));
                 }
             }
             Tick::Github => {
@@ -2697,6 +2699,8 @@ impl App {
             }
             self.later(Tick::Downloads, 0);
             self.dirty |= topic::PILL;
+        } else if was.alerts.firefox_downloads != now.alerts.firefox_downloads || was.alerts.chromium_downloads != now.alerts.chromium_downloads {
+            self.later(Tick::Downloads, 0);
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);

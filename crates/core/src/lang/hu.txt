@@ -644,6 +644,7 @@ Activity priority = Tevékenységek sorrendje
 Batteries = Akkumulátorok
 Blur = Elmosás
 Browser downloads = Böngésző letöltései
+Downloads without an extension = Letöltések bővítmény nélkül
 Downloads = Letöltések
 Hide when no printer is connected = Elrejtés csatlakoztatott nyomtató nélkül
 Install updates automatically = Frissítések automatikus telepítése

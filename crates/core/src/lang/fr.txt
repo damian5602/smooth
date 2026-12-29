@@ -644,6 +644,7 @@ Activity priority = Priorité des activités
 Batteries = Batteries
 Blur = Flou
 Browser downloads = Téléchargements du navigateur
+Downloads without an extension = Téléchargements sans extension
 Downloads = Téléchargements
 Hide when no printer is connected = Masquer si aucune imprimante n’est connectée
 Install updates automatically = Installer les mises à jour automatiquement

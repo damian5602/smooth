@@ -647,6 +647,7 @@ Activity priority = Ưu tiên hoạt động
 Batteries = Pin
 Blur = Độ mờ
 Browser downloads = Tải từ trình duyệt
+Downloads without an extension = Tải xuống không cần tiện ích mở rộng
 Downloads = Tải xuống
 Hide when no printer is connected = Ẩn khi không có máy in kết nối
 Install updates automatically = Tự động cài bản cập nhật

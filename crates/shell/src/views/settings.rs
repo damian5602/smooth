@@ -513,7 +513,9 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Downloads"), "Steam · Epic Games · Heroic", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
             if cfg.alerts.downloads || l.index.is_some() {
                 l.field("qBittorrent", tr("Local Web UI port (0 disables)"), Field::TorrentPort, "8080");
-                l.switch(tr("Browser downloads"), "Chrome · Edge", cfg.alerts.browser_downloads, Act::BrowserDownloads(!cfg.alerts.browser_downloads));
+                l.toggle("Firefox", tr("Downloads without an extension"), cfg.alerts.firefox_downloads, |c| c.alerts.firefox_downloads ^= true);
+                l.toggle("Chrome · Edge · Brave", tr("Downloads without an extension"), cfg.alerts.chromium_downloads, |c| c.alerts.chromium_downloads ^= true);
+                l.switch(tr("Browser downloads"), "Chrome · Edge (Native Messaging)", cfg.alerts.browser_downloads, Act::BrowserDownloads(!cfg.alerts.browser_downloads));
             }
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);

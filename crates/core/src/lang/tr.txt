@@ -646,6 +646,7 @@ Activity priority = Etkinlik önceliği
 Batteries = Piller
 Blur = Bulanıklık
 Browser downloads = Tarayıcı indirmeleri
+Downloads without an extension = Uzantısız indirmeler
 Downloads = İndirmeler
 Hide when no printer is connected = Bağlı yazıcı yoksa gizle
 Install updates automatically = Güncellemeleri otomatik yükle

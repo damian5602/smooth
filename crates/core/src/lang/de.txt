@@ -644,6 +644,7 @@ Activity priority = Reihenfolge der Aktivitäten
 Batteries = Akkus
 Blur = Unschärfe
 Browser downloads = Browser-Downloads
+Downloads without an extension = Downloads ohne Erweiterung
 Downloads = Downloads
 Hide when no printer is connected = Ohne verbundene Drucker ausblenden
 Install updates automatically = Updates automatisch installieren

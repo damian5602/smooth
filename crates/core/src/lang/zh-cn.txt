@@ -646,6 +646,7 @@ Activity priority = 活动优先级
 Batteries = 电池
 Blur = 模糊
 Browser downloads = 浏览器下载
+Downloads without an extension = 无需扩展即可显示下载进度
 Downloads = 下载
 Hide when no printer is connected = 没有连接打印机时隐藏
 Install updates automatically = 自动安装更新

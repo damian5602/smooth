@@ -646,6 +646,7 @@ Activity priority = アクティビティの優先順位
 Batteries = バッテリー
 Blur = ぼかし
 Browser downloads = ブラウザーのダウンロード
+Downloads without an extension = 拡張機能なしでダウンロードを表示
 Downloads = ダウンロード
 Hide when no printer is connected = プリンター未接続時に非表示
 Install updates automatically = 更新を自動インストール

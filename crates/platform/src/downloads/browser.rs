@@ -103,7 +103,7 @@ pub(super) fn read(t: &mut Transfers, enabled: bool) {
                 }
             }
         }
-        t.active.retain(|(s, id), _| *s != source || ids.contains(id));
+        t.active.retain(|(s, id), _| *s != source || id.ends_with(".crdownload") || ids.contains(id));
         if enabled && !fresh && file.is_file() && fs::metadata(&file).is_ok_and(|m| m.modified().ok().and_then(|d| d.elapsed().ok()).is_some_and(|d| d.as_secs() > 20)) {
             let _ = fs::remove_file(file);
         }

@@ -263,15 +263,15 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
     tx
 }
 
-pub type LauncherTitles = (Vec<(&'static str, String)>, u16, bool);
+pub type LauncherTitles = (Vec<(&'static str, String)>, u16, os::downloads::Browsers);
 
 pub fn downloads(link: &Link) -> Sender<LauncherTitles> {
     let (tx, rx) = channel();
     let link = link.clone();
     thread("downloads", move || {
         let mut monitor = os::downloads::Monitor::default();
-        while let Ok((titles, port, browser)) = rx.recv() {
-            link.send(Msg::Downloads(monitor.poll(titles, port, browser)));
+        while let Ok((titles, port, browsers)) = rx.recv() {
+            link.send(Msg::Downloads(monitor.poll(titles, port, browsers)));
         }
     });
     tx

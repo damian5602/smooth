@@ -645,6 +645,7 @@ Activity priority = 활동 우선순위
 Batteries = 배터리
 Blur = 흐림
 Browser downloads = 브라우저 다운로드
+Downloads without an extension = 확장 프로그램 없이 다운로드 표시
 Downloads = 다운로드
 Hide when no printer is connected = 연결된 프린터가 없으면 숨기기
 Install updates automatically = 업데이트 자동 설치

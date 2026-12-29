@@ -643,6 +643,7 @@ Activity priority = Приоритет действий
 Batteries = Батареи
 Blur = Размытие
 Browser downloads = Загрузки браузера
+Downloads without an extension = Загрузки без расширения
 Downloads = Загрузки
 Hide when no printer is connected = Скрывать, если нет подключённых принтеров
 Install updates automatically = Устанавливать обновления автоматически

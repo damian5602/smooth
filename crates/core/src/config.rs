@@ -287,6 +287,8 @@ pub struct Alerts {
     pub downloads: bool,
     pub torrent_port: u16,
     pub browser_downloads: bool,
+    pub firefox_downloads: bool,
+    pub chromium_downloads: bool,
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
@@ -472,7 +474,20 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, downloads: true, torrent_port: 0, browser_downloads: false, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self {
+            do_not_disturb: false,
+            in_pill: true,
+            downloads: true,
+            torrent_port: 0,
+            browser_downloads: false,
+            firefox_downloads: false,
+            chromium_downloads: false,
+            codes: true,
+            seconds: 6,
+            agents: Agents::Off,
+            shots: true,
+            muted: vec![],
+        }
     }
 }
 impl Default for Games {

@@ -643,6 +643,7 @@ Activity priority = Kolejność aktywności
 Batteries = Baterie
 Blur = Rozmycie
 Browser downloads = Pobieranie w przeglądarce
+Downloads without an extension = Pobieranie bez rozszerzenia
 Downloads = Pobieranie
 Hide when no printer is connected = Ukryj, gdy żadna drukarka nie jest połączona
 Install updates automatically = Instaluj aktualizacje automatycznie

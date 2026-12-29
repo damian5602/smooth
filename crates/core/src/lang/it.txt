@@ -643,6 +643,7 @@ Activity priority = Priorità attività
 Batteries = Batterie
 Blur = Sfocatura
 Browser downloads = Download del browser
+Downloads without an extension = Download senza estensione
 Downloads = Download
 Hide when no printer is connected = Nascondi senza stampanti connesse
 Install updates automatically = Installa aggiornamenti automaticamente
