@@ -2,6 +2,10 @@
 
 Each fork release has its own English notes and screenshots. The same notes appear in Smooth and on GitHub.
 
+## 0.6.26
+
+[Windows app icons, game scores, integrations and the Linux monitor](docs/releases/0.6.26.md)
+
 ## Smooth Task View for Linux 0.6.25
 
 [Standalone launcher for GNOME, KDE Plasma, Cinnamon and Xfce](docs/releases/linux-task-view-0.6.25.md)

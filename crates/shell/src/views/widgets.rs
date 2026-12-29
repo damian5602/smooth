@@ -33,6 +33,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Network => (400.0, (PAD * 2.0 + 30.0 + 150.0 + 66.0 + 60.0 + 5.0 * 32.0).min(max)),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
+            Island::Assistant => (360., 136. + st.assistant.as_ref().map_or(0, Vec::len) as f32 * 42.),
             Island::Github => (400.0, 260.0),
             Island::Printers => (
                 400.0,
@@ -109,7 +110,15 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 slot.cut_left(12.0);
                 ui.text(&temperature(temp), slot, 13.5, 600, c.text);
             }
-            plot.cut_top(12.0);
+            if s.cpu_watts.is_some() || gpu && s.gpu_watts.is_some() {
+                for (value, col) in [s.cpu_watts, s.gpu_watts].into_iter().zip(plot.cut_top(20.).columns(if gpu { 2 } else { 1 }, 12.)) {
+                    if let Some(w) = value {
+                        ui.text(&format!("{w:.1} W"), col, 13., 500, c.dim);
+                    }
+                }
+            } else {
+                plot.cut_top(12.);
+            }
             history_plot(ui, plot);
             series(ui, plot, c.accent, true, |s| Some(s.cpu));
             series(ui, plot, c.warn, false, |s| s.temperature.map(|v| v / 120.0));
@@ -222,6 +231,33 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
+        Island::Assistant => {
+            title(ui, &mut a, "Home Assistant", "");
+            ui.button(a.cut_bottom(36.), Some(g::SETTINGS), tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+            if let Some(rows) = &st.assistant {
+                for (name, value) in rows {
+                    let mut r = a.cut_top(42.);
+                    ui.card(r.inset(0., 2.));
+                    r = r.inset(10., 2.);
+                    ui.right(value, r.cut_right(118.), 13., 600, c.accent);
+                    ui.text(name, r, 13., 500, c.text);
+                }
+            } else {
+                ui.center(
+                    if st.ha_query.is_some() {
+                        tr("Connecting…")
+                    } else if st.cfg.feeds.assistant.is_some() {
+                        tr("Connection failed")
+                    } else {
+                        tr("Open settings")
+                    },
+                    a,
+                    13.,
+                    400,
+                    c.dim,
+                );
+            }
+        }
         Island::Github => github(ui, a),
         Island::Printers => printers(ui, a),
         Island::ScreenTime => screen(ui, a),
@@ -238,10 +274,23 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
             for (n, t) in rest.iter().enumerate() {
                 let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
-                let name = st.app_name(&t.id);
+                let folder = st.folder(&t.id, ui.ctx.monitor).is_some();
+                let name = if folder { tr("Folder").into() } else { st.app_name(&t.id) };
                 let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
                 s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+                if folder {
+                    s.act = Act::Open(What::Menu(Menu::Folder(t.id.clone())));
+                    s.alt = s.act.clone();
+                }
+                let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
+                if folder {
+                    ui.p.icon(g::FOLDER, icon, 32., c.warn);
+                } else {
+                    ui.picture(&IconRef::App(t.id.clone()), icon);
+                }
+                if let Some((progress, col)) = task_ring(st, t) {
+                    download_ring(ui.p, &c, icon.inset(-3., -3.), progress, col);
+                }
                 ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
                 if !t.windows.is_empty() {
                     let col = if st.alert(t) { c.warn } else { c.accent };
@@ -390,6 +439,10 @@ fn printers(ui: &mut Ui, mut a: Rect) {
     } else {
         c.good
     };
+    if let Some(pic) = m.models.get(&i) {
+        let area = q.cut_right(76.);
+        ui.p.image_fit(pic, area.inset(4., 4.), 1.);
+    }
     let mut line = q.cut_top(26.0);
     ui.p.circle(line.x + 4.0, line.cy(), 4.0, col);
     line.cut_left(14.0);
@@ -422,10 +475,16 @@ fn printers(ui: &mut Ui, mut a: Rect) {
                 if let Some((_, message)) = m.feedback.filter(|(j, _)| *j == i) {
                     ui.para(message, actions, 11.5, c.dim);
                 }
-            } else if let Some(t) = r.remaining {
-                let mut time = q.cut_top(27.0);
-                ui.p.icon(g::TIMER, time.cut_left(21.0), 13.0, c.dim);
-                ui.text(&format!("≈ {}", span(t)), time, 12.5, 500, c.dim);
+            } else if r.remaining.is_some() || r.model.layer.is_some() {
+                if let Some(layer) = r.model.layer {
+                    let total = r.model.total.map_or_else(|| "–".into(), |n| n.to_string());
+                    ui.right(&format!("≡ {layer}/{total}"), q.cut_right(112.).cut_top(27.), 12.5, 600, c.text);
+                }
+                if let Some(t) = r.remaining {
+                    let mut time = q.cut_top(27.0);
+                    ui.p.icon(g::TIMER, time.cut_left(21.0), 13.0, c.dim);
+                    ui.text(&format!("≈ {}", span(t)), time, 12.5, 500, c.dim);
+                }
             }
         }
     }
@@ -438,7 +497,19 @@ fn printers(ui: &mut Ui, mut a: Rect) {
         row.cut_left(6.);
         ui.p.fill(cell, 12., c.card);
         let mut text = cell.inset(10., 6.);
-        ui.text(name, text.cut_top(20.), 12., 400, c.dim);
+        ui.text(
+            name,
+            text.cut_top(20.),
+            12.,
+            500,
+            if name == tr("Nozzle") {
+                c.warn
+            } else if name == tr("Print bed") {
+                c.accent
+            } else {
+                c.dim
+            },
+        );
         let temperature = match (value.actual, value.target) {
             (Some(t), Some(goal)) if goal > 0. => format!("{t:.0} / {goal:.0}°C"),
             (Some(t), _) => format!("{t:.1}°C"),
@@ -447,6 +518,15 @@ fn printers(ui: &mut Ui, mut a: Rect) {
         ui.text(&temperature, text, 13.5, 600, c.text);
     }
     a.cut_top(12.0);
+    if let Some(data) = m.temperatures.get(&i).filter(|data| data.len() > 1 && a.h > 115.) {
+        let area = a.cut_top(52.);
+        ui.card(area);
+        for (index, color) in [(0, c.warn), (1, c.accent)] {
+            let points: Vec<_> = data.iter().filter_map(|s| s[index].map(|v| (v as f32 / 320.).clamp(0., 1.))).collect();
+            ui.p.chart(area.inset(9., 6.), &points, 2., color, false);
+        }
+        a.cut_top(6.);
+    }
     if a.h < 52. {
         return;
     }

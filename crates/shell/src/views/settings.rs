@@ -254,6 +254,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Network => tr("Network"),
         Island::Batteries => tr("Batteries"),
         Island::Ai => tr("AI limits"),
+        Island::Assistant => "Home Assistant",
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
@@ -278,6 +279,19 @@ fn rows(l: &mut List, p: Page) {
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+            l.toggle("League of Legends", "Live Client Data API · 127.0.0.1:2999", cfg.games.league, |c| c.games.league ^= true);
+            let gsi = if st.cs2.is_some() {
+                use smooth_platform::web::cs2::Status;
+                match st.cs2_status {
+                    Status::Connecting => tr("Connecting…").to_string(),
+                    Status::Disconnected => format!("{} · {} CS2", tr("Not connected"), tr("Restart")),
+                    _ => tr("Connected").to_string(),
+                }
+            } else {
+                format!("Game State Integration · {} CS2", tr("Restart"))
+            };
+            l.switch("Counter-Strike 2", &gsi, cfg.games.cs2, Act::CounterStrike(!cfg.games.cs2));
+            l.toggle(tr("Save resources in games"), "", cfg.games.save_resources, |c| c.games.save_resources ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
@@ -418,7 +432,7 @@ fn rows(l: &mut List, p: Page) {
                     Island::Disk => l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity)),
                     Island::Printers => l.button(name, tr("Every 30 s, every 5 s while open"), tr("Open settings"), Act::Open(What::Settings(Page::Printers))),
                     Island::Ai => l.button(name, "", tr("Open settings"), Act::Open(What::Settings(Page::Ai))),
-                    Island::Github => l.button(name, "", tr("Open settings"), Act::Open(What::Settings(Page::Feeds))),
+                    Island::Assistant | Island::Github => l.button(name, "", tr("Open settings"), Act::Open(What::Settings(Page::Feeds))),
                     _ => {}
                 }
                 (l.a.x, l.a.w) = (x, width);
@@ -510,6 +524,8 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+            l.toggle(tr("High temperature"), "CPU ≥ 90 °C · GPU ≥ 85 °C", cfg.alerts.heat, |c| c.alerts.heat ^= true);
+            l.toggle(tr("Resource spikes"), "CPU +25 pp · RAM +512 MiB", cfg.alerts.spikes, |c| c.alerts.spikes ^= true);
             l.toggle(tr("Downloads"), "Steam · Epic Games · Heroic", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
             if cfg.alerts.downloads || l.index.is_some() {
                 l.field("qBittorrent", tr("Local Web UI port (0 disables)"), Field::TorrentPort, "8080");
@@ -519,6 +535,11 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
+            l.section("CLI");
+            for (i, name) in ["Codex CLI", "Claude Code"].iter().enumerate() {
+                let on = st.cli[i];
+                l.switch(name, if i == 0 { "hooks.json · /hooks" } else { "settings.json · /hooks" }, on, Act::Cli(i == 0, !on));
+            }
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),
@@ -646,6 +667,32 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
             l.button(tr("Calendars"), "ICS · CalDAV", tr("Open settings"), Act::Open(What::Settings(Page::Calendars)));
             l.section(tr("Accounts"));
+            l.section("Home Assistant");
+            l.field("URL", "HTTPS", Field::HaUrl, "https://…");
+            l.field("Entity ID", "1–6", Field::HaIds, "sensor.room, light.hall");
+            l.field(tr("API key"), tr("Encrypted by Windows for this user"), Field::HaToken, "••••");
+            let status = if st.ha_query.is_some() {
+                tr("Connecting…")
+            } else if st.assistant.is_some() {
+                tr("Connected")
+            } else if cfg.feeds.assistant.is_some() {
+                tr("Connection failed")
+            } else {
+                ""
+            };
+            l.button("Home Assistant", status, tr("Connect"), Act::Submit(Field::HaToken));
+            if cfg.feeds.assistant.is_some() {
+                l.button(
+                    "Home Assistant",
+                    "",
+                    tr("Remove"),
+                    Act::Set(Rc::new(|c| {
+                        c.feeds.assistant = None;
+                        c.bar.order.retain(|i| *i != Island::Assistant);
+                    })),
+                );
+            }
+            l.section("GitHub");
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
         Page::Privacy => {

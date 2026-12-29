@@ -1,6 +1,7 @@
 //! Observe only local launcher progress. Disappearance is never evidence of success.
 pub mod browser;
 mod chromium;
+mod egl;
 mod local;
 mod steam;
 const FIREFOX: &str = "Firefox";
@@ -269,7 +270,7 @@ impl Transfers {
 
     fn epic_line(&mut self, line: &str) {
         if line.contains("LogExit: Exiting") || line.contains("LogCore: Engine exit requested") {
-            self.active.retain(|(source, _), _| *source != EPIC);
+            self.active.retain(|(source, id), _| *source != EPIC || id.starts_with("egl:"));
         } else if let Some((_, msg)) = line.split_once("LogDownloadManager: ") {
             let id = |s: &str| s.rsplit(':').next().unwrap_or("").trim().to_owned();
             if let Some((key, rest)) = msg.strip_prefix("Queued install for the ").and_then(|s| s.split_once(',')) {
@@ -376,6 +377,7 @@ pub struct Monitor {
     steam: Tail,
     depots: HashMap<(String, u32), steam::Depot>,
     epic: Tail,
+    egl: egl::Queue,
     heroic: HashMap<PathBuf, Tail>,
     manifests: HashMap<PathBuf, SystemTime>,
     started: bool,
@@ -438,6 +440,7 @@ impl Monitor {
 
     fn epic(&mut self) {
         let Some(local) = std::env::var_os("LOCALAPPDATA") else { return };
+        self.egl.poll(&Path::new(&local).join("com.epicgames.eglv2"), &mut self.transfers);
         let log = Path::new(&local).join("EpicGamesLauncher/Saved/Logs/EpicGamesLauncher.log");
         if self.epic.offset == 0 && fs::metadata(&log).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|d| d.as_secs() > 900) {
             return;
@@ -540,7 +543,7 @@ impl Monitor {
         }
         state.active.retain(|(s, id), t| {
             let age = t.changed.elapsed().as_secs();
-            if age > 30 {
+            if age > 30 && !(*s == EPIC && id.starts_with("egl:") && t.item.eta.is_some()) {
                 t.item.eta = None;
             }
             if id.is_empty() {

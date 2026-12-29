@@ -24,12 +24,13 @@ pub(super) fn valid(p: &Printer) -> bool {
 
 pub struct Device {
     config: Printer,
+    preview: std::sync::Mutex<super::Model>,
     session: OnceLock<printer_link::Printer>,
 }
 
 impl Device {
     pub fn new(config: Printer) -> Self {
-        Self { config, session: OnceLock::new() }
+        Self { config, preview: Default::default(), session: OnceLock::new() }
     }
 
     fn session(&self) -> Result<&printer_link::Printer, Phase> {
@@ -54,11 +55,28 @@ impl Device {
         Ok(self.session.get_or_init(|| printer_link::Printer::new(conn)))
     }
 
+    pub fn poll(&self, preview: bool) -> Report {
+        let mut r = self.status();
+        if self.config.protocol == Protocol::Moonraker {
+            if let Ok(mut cache) = self.preview.lock() {
+                if !matches!(r.phase, Phase::Printing | Phase::Paused) || cache.file != r.model.file {
+                    *cache = Default::default();
+                }
+                if preview && matches!(r.phase, Phase::Printing | Phase::Paused) && !r.model.file.is_empty() && cache.file.is_empty() {
+                    cache.file.clone_from(&r.model.file);
+                    cache.thumbnail = super::thumbnail(&self.config, &cache.file).map(std::sync::Arc::new);
+                }
+                r.model.thumbnail = cache.thumbnail.clone();
+            }
+        }
+        r
+    }
     pub fn status(&self) -> Report {
         if matches!(self.config.protocol, Protocol::Moonraker | Protocol::Octoprint) {
             return super::status(&self.config);
         }
         self.session().and_then(|s| run(s.status())).map(report).unwrap_or_else(|phase| Report {
+            model: Default::default(),
             phase,
             detail: String::new(),
             progress: None,
@@ -127,5 +145,5 @@ fn report(s: Status) -> Report {
     let chamber = s.sensors.iter().find(|t| t.name == "chamber").map(|t| heat(t.actual, t.target));
     let heat = [s.nozzle.map(heater).unwrap_or_default(), s.bed.map(heater).unwrap_or_default(), chamber.unwrap_or_default()];
     // A cached LAN report cannot authorise physical motion.
-    Report { phase, progress, detail, remaining, heat, can_home: false }
+    Report { model: super::Model { layer: s.layer, total: s.total_layers, ..Default::default() }, phase, progress, detail, remaining, heat, can_home: false }
 }

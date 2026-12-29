@@ -33,7 +33,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 }
 
 fn app_padding(st: &State) -> f32 {
-    10.0 + bar::SLOT * if st.cfg.bar.task_view { 2.0 } else { 1.0 }
+    10.0 + st.game_status.width() + st.cs2.map_or(0., |_| st.cs2_status.width()) + bar::SLOT * if st.cfg.bar.task_view { 2.0 } else { 1.0 }
 }
 
 fn island_width(st: &State, sh: &Shared, ctx: Ctx, kind: Island, open: Option<Island>) -> Option<f32> {

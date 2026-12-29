@@ -670,3 +670,7 @@ Reset island positions = 아일랜드 위치 초기화
 Reset = 초기화
 Islands are locked. Unlock them above to move them. = 아일랜드가 잠겨 있습니다. 이동하려면 위에서 잠금을 해제하세요.
 Drag any island anywhere along the bar. Apps stay centered. = 아일랜드를 바의 원하는 위치로 드래그하세요. 앱은 가운데에 고정됩니다.
+Save resources in games = 게임 중 리소스 절약
+High temperature = 높은 온도
+Resource spikes = 리소스 사용량 급증
+Next round = 다음 라운드

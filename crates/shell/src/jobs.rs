@@ -55,7 +55,7 @@ pub enum Msg {
     },
     Rates(Vec<os::stats::traffic::Rate>),
     Downloads(os::downloads::Report),
-    Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
+    Stats(os::stats::Stats, Option<Vec<os::stats::Process>>, Option<String>),
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
@@ -78,6 +78,9 @@ pub enum Msg {
     Towns(Vec<Town>),
     Events(u64, CalendarData),
     Discovered(u64, Result<Vec<CalDav>, CalendarError>),
+    CounterStrike(isize, Result<os::web::cs2::Status, String>),
+    League(isize, Option<os::web::league::Match>),
+    Assistant(Instant, Option<Vec<(String, String)>>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
@@ -227,6 +230,7 @@ pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
     pub top: Option<bool>,
+    pub spikes: bool,
 }
 
 /// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
@@ -235,20 +239,26 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let link = link.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
+        let mut last_scan: Option<Instant> = None;
         let mut last_network: Option<Instant> = None;
         while let Ok(mut ask) = rx.recv() {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
             let now = s.sample(ask.disks, ask.disk_activity, ask.cpu, ask.gpu);
-            let list = match ask.top {
-                Some(m) => Some(s.top(6, m)),
-                None => {
+            let list = if ask.top.is_some() || ask.spikes && last_scan.is_none_or(|t| t.elapsed() >= Duration::from_secs(4)) {
+                last_scan = Some(Instant::now());
+                let rows = s.top(6, ask.top.unwrap_or(false));
+                ask.top.map(|_| rows)
+            } else {
+                if !ask.spikes {
                     s.clear_top();
-                    None
+                    last_scan = None;
                 }
+                None
             };
-            link.send(Msg::Stats(now, list));
+            let spike = s.spike.take().filter(|_| ask.spikes);
+            link.send(Msg::Stats(now, list, spike));
             if let Some(sample) = ask.rates {
                 link.send(Msg::Rates(os::stats::traffic::rates(sample)));
             }

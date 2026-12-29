@@ -1,5 +1,6 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
+pub mod cli;
 mod setup;
 mod startup;
 use crate::win::{call, Call};
@@ -158,11 +159,15 @@ pub fn uninstall() -> Done {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     call(Call::Quit);
     let _ = smooth_platform::downloads::browser::configure(false);
+    let _ = smooth_platform::web::cs2::configure(false);
     reader::disable(reader::Kind::Network)?;
     reader::disable(reader::Kind::PawnIo)?;
     let to = home().join("smooth.exe");
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
+    for codex in [true, false] {
+        let _ = cli::set(codex, false);
+    }
     if claude_undo().is_ok() {
         // Both were only there to give the status line back.
         for f in [earlier_line(), before_us(&claude_settings())] {

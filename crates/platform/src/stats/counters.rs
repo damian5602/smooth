@@ -7,6 +7,8 @@ use windows::Win32::System::Performance::*;
 
 #[derive(Default)]
 pub(super) struct Counters {
+    pub watts: Option<f32>,
+    power: super::watts::Drivers,
     temperature: Option<Counter>,
     precise: Option<Counter>,
     gpu: Option<Counter>,
@@ -21,7 +23,9 @@ impl Counters {
         });
         let engines = Counter::read(&mut self.gpu, gpu, w!("\\GPU Engine(*)\\Utilization Percentage"));
         let busiest = gpu_load(&engines);
-        (temperature, busiest.map(|(_, v)| v), busiest.and_then(|(name, _)| gpu_temperature(name)))
+        let sensor = busiest.and_then(|(name, _)| gpu_temperature(name));
+        self.watts = sensor.and_then(|(_, address)| self.power.read(address?));
+        (temperature, busiest.map(|(_, v)| v), sensor.and_then(|s| s.0))
     }
 }
 
@@ -50,7 +54,7 @@ fn gpu_load(values: &[(String, f64)]) -> Option<(&str, f32)> {
 }
 
 // Use the same physical GPU as the load counter on multi-adapter systems.
-fn gpu_temperature(engine: &str) -> Option<f32> {
+fn gpu_temperature(engine: &str) -> Option<(Option<f32>, Option<D3DKMT_ADAPTERADDRESS>)> {
     let (luid, rest) = engine.split_once("_phys_")?;
     let (high, low) = luid.split_once('_')?;
     let hex = |s: &str| u32::from_str_radix(s.strip_prefix("0x")?, 16).ok();
@@ -64,10 +68,18 @@ fn gpu_temperature(engine: &str) -> Option<f32> {
             pPrivateDriverData: std::ptr::from_mut(&mut data).cast(),
             PrivateDriverDataSize: size_of::<D3DKMT_ADAPTER_PERFDATA>() as u32,
         });
+        let mut pci = D3DKMT_ADAPTERADDRESS::default();
+        let address = D3DKMTQueryAdapterInfo(&mut D3DKMT_QUERYADAPTERINFO {
+            hAdapter: adapter.hAdapter,
+            Type: KMTQAITYPE_ADAPTERADDRESS,
+            pPrivateDriverData: std::ptr::from_mut(&mut pci).cast(),
+            PrivateDriverDataSize: size_of::<D3DKMT_ADAPTERADDRESS>() as u32,
+        })
+        .is_ok()
+        .then_some(pci);
         let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: adapter.hAdapter });
-        status.ok().ok()?;
+        Some(((status.is_ok() && (1..=1500).contains(&data.Temperature)).then_some(data.Temperature as f32 / 10.0), address))
     }
-    (1..=1500).contains(&data.Temperature).then_some(data.Temperature as f32 / 10.0)
 }
 
 struct Counter {

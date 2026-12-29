@@ -45,6 +45,7 @@ pub mod topic {
     pub const HISTORY_CURSOR: u32 = 1 << 25;
     pub const PLAYERS: u32 = 1 << 24;
     pub const PRINTERS: u32 = 1 << 26;
+    pub const DOWNLOADS: u32 = 1 << 27;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -102,12 +103,12 @@ pub fn topics(w: &What) -> u32 {
         What::Widget(I::Batteries) => status | VIEW,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
-        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
+        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS | DOWNLOADS | PRIVACY,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Disk) => STATS | ICONS,
         What::Widget(I::Cpu | I::Network) => STATS | ICONS | HISTORY_CURSOR,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
-        What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
+        What::Island(I::Github | I::Assistant) | What::Widget(I::Github | I::Assistant) => GITHUB,
         What::Island(I::Printers) | What::Widget(I::Printers) => PRINTERS | VIEW,
         What::Settings(Page::Printers) => PRINTERS | VIEW | EDIT | ICONS | UPDATE,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,

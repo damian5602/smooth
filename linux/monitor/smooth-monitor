@@ -1,0 +1,208 @@
+#!/usr/bin/python3
+"""Smooth CPU/GPU monitor. GTK is optional for panel and command-line use."""
+import argparse
+from collections import deque
+from html import escape
+import json
+import sys
+import time
+
+sys.dont_write_bytecode = True
+from sensors import Monitor
+
+
+def metrics(row):
+    return [f"{row[key]:.{places}f}{unit}" if row.get(key) is not None else "—"
+            for key, places, unit in (("load", 0, "%"), ("temp_c", 0, " °C"), ("watts", 1, " W"))]
+
+
+def rows(sample):
+    yield "CPU", sample["cpu"]
+    gpus = sample["gpus"]
+    for i, card in enumerate(gpus):
+        yield "GPU" if len(gpus) == 1 else f"GPU {i + 1}", card
+
+
+def panel(sample):
+    text, tooltip = [], []
+    for label, row in rows(sample):
+        values = metrics(row)
+        text.append(" ".join([label, *[v for v in values[:2] if v != "—"]]) if values[:2] != ["—", "—"] else f"{label} —")
+        tooltip.append(escape(row["name"]) + "\n" + "   ·   ".join(values))
+    return {"text": "   ".join(text), "tooltip": "\n\n".join(tooltip)}
+
+
+def interval(sample):
+    peak = max(row["load"] or 0 for _, row in rows(sample))
+    return 1 if peak >= 80 else 5 if peak < 12 else 2
+
+
+def widget(Gtk, monitor):
+    from gi.repository import GLib, Pango
+
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, border_width=16)
+    box.set_size_request(400, -1)
+    style = Gtk.CssProvider()
+    style.load_from_data(b"""
+        .device {background-color: alpha(@theme_fg_color, 0.055); border-radius: 16px; padding: 14px;}
+        .kind {font-weight: bold; font-size: 15px;}
+        .model {opacity: 0.75; font-size: 12px;}
+        .reading {font-weight: bold; font-size: 16px;}
+        .hot {color: #e78327;}
+    """)
+    history = {}
+    timer = None
+
+    def draw(area, ctx, key):
+        data = history.get(key)
+        if not data:
+            return
+        width, height = area.get_allocated_width(), area.get_allocated_height()
+        color = (0.25, 0.54, 0.99) if key == "cpu" else (0.07, 0.71, 0.52)
+        ctx.set_source_rgba(*color, 0.16)
+        for y in (1, height / 2, height - 1):
+            ctx.rectangle(0, y, width, 1)
+        ctx.fill()
+        ctx.set_source_rgb(*color)
+        ctx.set_line_width(2)
+        ctx.set_line_cap(1)
+        ctx.set_line_join(1)
+        for i, load in enumerate(data):
+            if load is None:
+                ctx.new_sub_path()
+                continue
+            x = 2 + (width - 4) * (i + data.maxlen - len(data)) / (data.maxlen - 1)
+            y = height - 2 - (height - 4) * load / 100
+            if not ctx.has_current_point():
+                ctx.move_to(x, y)
+            ctx.line_to(x, y)
+        ctx.stroke()
+
+    def label(parent, text, cls, expand=False):
+        item = Gtk.Label(label=text, xalign=0)
+        if expand:
+            item.set_ellipsize(Pango.EllipsizeMode.END)
+            item.set_tooltip_text(text)
+        item.get_style_context().add_provider(style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        item.get_style_context().add_class(cls)
+        parent.pack_start(item, expand, expand, 0)
+        return item
+
+    def card(title, row):
+        device = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        device.get_style_context().add_provider(style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        device.get_style_context().add_class("device")
+        box.pack_start(device, False, False, 0)
+        header = Gtk.Box(spacing=12)
+        device.add(header)
+        label(header, title, "kind")
+        label(header, row["name"], "model", True)
+        values = Gtk.Box(homogeneous=True)
+        device.add(values)
+        fields = [label(values, "", "reading") for _ in range(3)]
+        chart = Gtk.DrawingArea(height_request=48)
+        chart.connect("draw", draw, row["id"])
+        device.add(chart)
+        return fields, chart
+
+    cards = {}
+    def refresh():
+        nonlocal timer
+        sample = monitor.sample()
+        devices = list(rows(sample))
+        order = [row["id"] for _, row in devices]
+        if order != list(cards):
+            for child in box.get_children():
+                child.destroy()
+            cards.clear()
+            for title, row in devices:
+                cards[row["id"]] = card(title, row)
+            history.clear()
+            box.show_all()
+        for title, row in devices:
+            key = row["id"]
+            history.setdefault(key, deque(maxlen=60)).append(row["load"])
+            fields, chart = cards[key]
+            for field, value in zip(fields, metrics(row)):
+                field.set_text(value)
+            heat = fields[1].get_style_context()
+            if (row["temp_c"] or 0) >= (90 if title == "CPU" else 85):
+                heat.add_class("hot")
+            else:
+                heat.remove_class("hot")
+            chart.queue_draw()
+        delay = 400 if len(history["cpu"]) == 1 else interval(sample) * 1000
+        timer = GLib.timeout_add(delay, refresh)
+        return False
+
+    def pause(*_):
+        nonlocal timer
+        if timer is not None:
+            GLib.source_remove(timer)
+            timer = None
+        history.clear()
+        monitor.previous = None
+        monitor.energy.clear()
+
+    box.connect("map", lambda _: refresh())
+    box.connect("unmap", pause)
+    return box
+
+
+def window(monitor):
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        import cairo  # noqa: F401 - Gtk drawing context
+        from gi.repository import Gtk
+    except (ImportError, ValueError):
+        sys.exit("Smooth needs GTK 3, PyGObject and Pycairo for its window. Use --text or --json without GTK.")
+    if not Gtk.init_check()[0]:
+        sys.exit("No graphical session. Use --text or --json.")
+    app = Gtk.Application(application_id="io.github.damian5602.SmoothMonitor")
+
+    def activate(application):
+        win = application.get_active_window()
+        if win is None:
+            win = Gtk.ApplicationWindow(application=application, title="Smooth · CPU / GPU", resizable=False)
+            win.set_icon_name("smooth-monitor")
+            win.add(widget(Gtk, monitor))
+            win.show_all()
+        win.present()
+
+    app.connect("activate", activate)
+    return app.run([])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--json", action="store_true", help="print one JSON snapshot")
+    modes.add_argument("--text", action="store_true", help="print one compact line for a panel")
+    modes.add_argument("--waybar", action="store_true", help="stream Waybar JSON lines")
+    args = parser.parse_args()
+    monitor = Monitor()
+    try:
+        if not (args.json or args.text or args.waybar):
+            return window(monitor)
+        monitor.sample()
+        time.sleep(0.4)
+        while True:
+            sample = monitor.sample()
+            if args.text:
+                print(panel(sample)["text"])
+                return
+            print(json.dumps(panel(sample) if args.waybar else sample, ensure_ascii=False), flush=True)
+            if not args.waybar:
+                return
+            time.sleep(interval(sample))
+    except BrokenPipeError:
+        sys.stdout = None  # Do not flush a closed panel pipe again at shutdown.
+    except KeyboardInterrupt:
+        return
+    finally:
+        monitor.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

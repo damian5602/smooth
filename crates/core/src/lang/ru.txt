@@ -668,3 +668,7 @@ Reset island positions = Сбросить положение островов
 Reset = Сбросить
 Islands are locked. Unlock them above to move them. = Острова заблокированы. Разблокируйте их выше, чтобы перемещать.
 Drag any island anywhere along the bar. Apps stay centered. = Перетащите любой остров в нужное место на панели. Приложения остаются по центру.
+Save resources in games = Экономить ресурсы во время игры
+High temperature = Высокая температура
+Resource spikes = Скачки нагрузки
+Next round = Следующий раунд

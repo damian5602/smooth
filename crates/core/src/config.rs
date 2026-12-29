@@ -104,6 +104,7 @@ pub enum Island {
     Printers,
     Ai,
     Github,
+    Assistant,
     ScreenTime,
     Wallpaper,
     Tray,
@@ -123,6 +124,7 @@ impl Island {
         Island::Printers,
         Island::Ai,
         Island::Github,
+        Island::Assistant,
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
@@ -218,6 +220,7 @@ pub struct Bar {
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
+    pub folders: Vec<Vec<String>>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
@@ -231,6 +234,23 @@ pub struct Bar {
 }
 
 impl Bar {
+    pub fn remove_from_folder(&mut self, id: &str) {
+        for group in &mut self.folders {
+            group.retain(|p| p != id);
+        }
+        self.folders.retain(|g| g.len() > 1);
+    }
+    pub fn group(&mut self, first: &str, second: &str) {
+        if first == second || !self.pins.as_ref().is_some_and(|pins| [first, second].iter().all(|id| pins.iter().any(|p| p == id))) {
+            return;
+        }
+        self.remove_from_folder(second);
+        if let Some(group) = self.folders.iter_mut().find(|g| g.iter().any(|p| p == first)) {
+            group.push(second.into());
+        } else {
+            self.folders.push(vec![first.into(), second.into()]);
+        }
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -284,6 +304,8 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    pub spikes: bool,
+    pub heat: bool,
     pub downloads: bool,
     pub torrent_port: u16,
     pub browser_downloads: bool,
@@ -301,6 +323,9 @@ pub struct Alerts {
 #[serde(default)]
 pub struct Games {
     pub step_aside: bool,
+    pub save_resources: bool,
+    pub cs2: bool,
+    pub league: bool,
     pub exes: Vec<String>,
 }
 
@@ -319,6 +344,7 @@ pub struct CalDav {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Feeds {
+    pub assistant: Option<Assistant>,
     pub github: String,
     pub calendars: Vec<String>,
     pub caldav: Vec<CalDav>,
@@ -448,6 +474,7 @@ impl Default for Bar {
             hide_offline_printers: true,
             pins: None,
             hidden_apps: vec![],
+            folders: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
@@ -477,6 +504,8 @@ impl Default for Alerts {
         Self {
             do_not_disturb: false,
             in_pill: true,
+            spikes: true,
+            heat: true,
             downloads: true,
             torrent_port: 0,
             browser_downloads: false,
@@ -492,7 +521,7 @@ impl Default for Alerts {
 }
 impl Default for Games {
     fn default() -> Self {
-        Self { step_aside: true, exes: vec![] }
+        Self { step_aside: true, save_resources: true, cs2: false, league: true, exes: vec![] }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -552,9 +581,15 @@ impl Feeds {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Assistant {
+    pub url: String,
+    pub entities: Vec<String>,
+    pub token: Vec<u8>,
+}
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], caldav: vec![], calendar_settings: BTreeMap::new(), clipboard: true }
+        Self { assistant: None, github: String::new(), calendars: vec![], caldav: vec![], calendar_settings: BTreeMap::new(), clipboard: true }
     }
 }
 
@@ -719,6 +754,19 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
+    #[test]
+    fn folders_do_not_change_pin_order_or_keep_orphans() {
+        let mut b = Config::default().bar;
+        b.pins = Some(vec!["a".into(), "b".into(), "c".into()]);
+        b.group("a", "b");
+        b.group("a", "c");
+        b.group("a", "missing");
+        assert_eq!(b.folders[0], ["a", "b", "c"]);
+        b.remove_from_folder("a");
+        assert_eq!(b.folders[0], ["b", "c"]);
+        b.remove_from_folder("b");
+        assert!(b.folders.is_empty());
+    }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");

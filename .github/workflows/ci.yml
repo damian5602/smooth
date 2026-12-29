@@ -15,6 +15,16 @@ env:
   RUSTFLAGS: -Dwarnings
 
 jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y python3-dbus python3-gi dbus-daemon dbus-bin desktop-file-utils libglib2.0-bin
+      - run: sh linux/package.sh
+      - run: desktop-file-validate linux/*/*.desktop
+      - run: /usr/bin/python3 -B linux/test.py
+      - run: /usr/bin/python3 linux/task-view/test.py
+
   check:
     runs-on: windows-latest
     steps:

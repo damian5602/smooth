@@ -69,7 +69,7 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     let mut v = vec![];
     let start = crate::views::start::pinned(st).iter().any(|p| p == id);
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
-    let bar = st.pins().iter().any(|p| p == id);
+    let bar = st.pins().iter().any(|p| p == id) && !st.cfg.bar.hidden_apps.iter().any(|p| p == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
@@ -209,6 +209,10 @@ mod tests {
         st.cfg.bar.start_pins = Some(vec!["notepad".into()]);
         pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));
+        st.cfg.bar.pins = Some(vec!["notepad".into()]);
+        assert!(matches!(with_app(&st, "notepad")[1][1].2, Act::Unpin(_)));
+        st.cfg.bar.hidden_apps.push("notepad".into());
+        assert!(matches!(with_app(&st, "notepad")[1][1].2, Act::Pin(_)));
         assert!(st.results.iter().filter(|h| !matches!(h.act, Act::Launch(_))).all(|h| h.more.is_empty()));
     }
     #[test]

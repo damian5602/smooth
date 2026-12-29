@@ -51,9 +51,31 @@ jobs:
           path: out
           if-no-files-found: error
 
+  linux:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sh linux/package.sh
+      - run: /usr/bin/python3 -B linux/test.py
+      - run: |
+          mkdir out
+          cp "target/publish-${TAG#v}"/* out/
+          cd out
+          sha256sum smooth-linux.pyz "smooth-task-view_${TAG#v}_all.deb" > linux-sums.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out
+          if-no-files-found: error
+
   # Only this may write, and it runs nothing but the steps below.
   publish:
-    needs: build
+    needs: [build, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -70,14 +92,20 @@ jobs:
         with:
           name: release
           path: out
-      - run: sha256sum --check --strict SHA256SUMS.txt
-        working-directory: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: out
+      - run: |
+          cd out
+          cat linux-sums.txt >> SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
       - name: Attest build provenance
         uses: actions/attest@v4
         with:
           subject-path: out/smooth.exe
       # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
-      - run: gh release create "$TAG" out/smooth.exe "out/Smooth-${TAG#v}-Setup.exe" out/preview.png out/SHA256SUMS.txt --verify-tag --title "Smooth ${TAG#v}" --notes-file out/notes.md
+      - run: gh release create "$TAG" out/smooth.exe "out/Smooth-${TAG#v}-Setup.exe" out/preview.png out/smooth-linux.pyz "out/smooth-task-view_${TAG#v}_all.deb" out/SHA256SUMS.txt --verify-tag --title "Smooth ${TAG#v}" --notes-file out/notes.md
       # The version is out by now, so a Discord that does not answer must not make this look like a failure.
       - name: Tell the Discord server
         if: github.repository == 'fursonek/smooth'

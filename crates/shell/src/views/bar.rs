@@ -141,6 +141,28 @@ fn detail(st: &State, i: Island) -> String {
     }
 }
 
+fn unread(exe: &str, title: &str) -> Option<u32> {
+    if !matches!(exe.rsplit(['\\', '/']).next()?.to_ascii_lowercase().as_str(), "discord.exe" | "discordcanary.exe" | "discordptb.exe" | "rustcord.exe" | "rustcord.old" | "telegram.exe") {
+        return None;
+    }
+    let s = title.trim();
+    let n = s.strip_prefix('(').and_then(|s| s.split_once(')')).map(|x| x.0).or_else(|| s.strip_suffix(')').and_then(|s| s.rsplit_once('(')).map(|x| x.1))?;
+    n.trim_end_matches('+').parse().ok().filter(|n| *n > 0)
+}
+pub(super) fn task_ring(st: &State, t: &smooth_core::tasks::Task) -> Option<(Option<f32>, Color)> {
+    use smooth_platform::tray::Pace;
+    let native = t.windows.iter().filter_map(|h| st.native.get(h)).min_by_key(|p| p.percent);
+    if let Some(p) = native {
+        let col = match p.pace {
+            Pace::Paused => st.pal.warn,
+            Pace::Failed => st.pal.bad,
+            _ => st.pal.accent,
+        };
+        return Some(((p.pace != Pace::Unknown).then_some(p.percent as f32 / 100.), col));
+    }
+    task_download(st, t).map(|d| (d.percent.map(|n| n as f32 / 100.), st.pal.accent))
+}
+
 pub(super) fn launcher_action(st: &State, source: &str) -> Act {
     st.wins.iter().find(|w| smooth_platform::downloads::launcher(&w.exe) == Some(source)).map_or(Act::Toggle(What::Home), |w| Act::Window(w.hwnd))
 }
@@ -229,6 +251,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 let (title, detail, value) = download_labels(d);
                 (format!("{} · {title} · {value} · {detail}", tr("Download")), Act::Toggle(What::Home))
             }
+            Pill::Transfer(h, _) => (tr("File Explorer").into(), Act::Window(h)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
@@ -241,6 +264,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Network => w("Network"),
         Island::Batteries => w("Batteries"),
         Island::Ai => w("AI limits"),
+        Island::Assistant => w("Home Assistant"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
@@ -664,6 +688,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.text(if failed { "!" } else { m.label(i) }, 12.5, 600, if failed { c.bad } else { c.text });
             }
         }
+        Island::Assistant => {
+            f.icon(g::HOME, 15., c.accent);
+            f.gap(6.);
+            let s = st.assistant.as_ref().and_then(|v| v.first()).map_or("—", |r| r.1.as_str());
+            f.text(&s.chars().take(12).collect::<String>(), 13., 600, c.text);
+        }
         Island::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);
             f.icon(g::CODE, 14.0, c.dim);
@@ -714,6 +744,17 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// Follow the same transfer order as the pill, independently for each client.
+pub(super) fn task_download<'a>(st: &'a State, task: &smooth_core::tasks::Task) -> Option<&'a smooth_platform::downloads::Download> {
+    use smooth_platform::downloads::launcher;
+    if st.downloads.is_empty() {
+        return None;
+    }
+    let source =
+        launcher(&task.id).or_else(|| st.app(&task.id).and_then(|a| launcher(&a.target))).or_else(|| st.wins.iter().filter(|w| task.windows.contains(&w.hwnd)).find_map(|w| launcher(&w.exe)))?;
+    st.downloads.iter().find(|d| d.source == source)
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -738,21 +779,57 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
         f.add(SLOT, |ui, r| {
-            let name = st.app_name(&t.id);
+            let folder = st.folder(&t.id, ctx.monitor);
+            let name = folder.map_or_else(|| st.app_name(&t.id), |items| format!("{} · {}", tr("Folder"), items.iter().map(|id| st.app_name(id)).collect::<Vec<_>>().join(", ")));
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let download = task_download(st, t);
+            let tip = download.map_or_else(
+                || name.clone(),
+                |d| {
+                    let (title, _, value) = download_labels(d);
+                    if title == d.source {
+                        format!("{name} · {value}")
+                    } else {
+                        format!("{name} · {title} · {value}")
+                    }
+                },
+            );
+            let s = ui.spot(r.center(38.0, 34.0), &format!("{tip}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = Some(name.clone());
+            s.tip = Some(tip);
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
+            if folder.is_some() {
+                s.act = Act::Open(What::Menu(Menu::Folder(t.id.clone())));
+                s.alt = s.act.clone();
+                s.drag = None;
+            }
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
+            let draw = if folder.is_some() {
+                Drawn::Folder
+            } else {
+                match ui.st.icon(key) {
+                    Some(b) => Drawn::Icon(b, 1.0),
+                    None => Drawn::Letter(name),
+                }
             };
+            let (icon, draw) = if let Some((progress, col)) = task_ring(st, t) {
+                // Leave the running indicator below the ring even at the largest icon size.
+                let side = (icon.w + 7.).min(32.);
+                (rect(icon.cx() - side / 2., icon.cy() - side / 2. - 1., side, side), Drawn::Download(Box::new(draw), progress, col))
+            } else {
+                (icon, draw)
+            };
+            let access = |paths: &[String]| {
+                !paths.is_empty() && st.app_paths(&t.id).any(|a| paths.iter().any(|b| a.eq_ignore_ascii_case(b) || a.split_once('!').is_some_and(|(family, _)| family.eq_ignore_ascii_case(b))))
+            };
+            let (mic, cam) = (access(&st.in_use.microphone), access(&st.in_use.camera));
+            let badge = t.windows.iter().find_map(|h| st.badges.get(h)).cloned();
+            let count = st.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).filter_map(|w| unread(&w.exe, &w.title)).max();
+            let draw = if mic || cam || badge.is_some() || count.is_some() { Drawn::Decorated(Box::new(draw), badge, count, mic, cam) } else { draw };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
                 let w = if on {
@@ -772,6 +849,47 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
             }
         });
+        if st.cs2.is_some_and(|h| t.windows.contains(&h)) {
+            use smooth_platform::web::cs2::Status;
+            f.add(st.cs2_status.width(), |ui, mut r| {
+                let score = match st.cs2_status {
+                    Status::Match(s) => s,
+                    status => {
+                        let (text, tip, color) = match status {
+                            Status::Disconnected => ("GSI !", format!("{} · {} CS2", tr("Not connected"), tr("Restart")), c.warn),
+                            Status::Menu => (tr("Menu"), format!("CS2 · {}", tr("Connected")), c.dim),
+                            _ => ("GSI…", tr("Connecting…").into(), c.dim),
+                        };
+                        let spot = ui.spot(r.center(r.w, 34.), &tip, 10., Act::App(t.id.clone()));
+                        spot.tip = Some(tip);
+                        ui.center(text, r, 12., 600, color);
+                        return;
+                    }
+                };
+                let text = format!("CT {}–{} T", score.ct, score.t);
+                let label = if score.waiting { format!("{text} · {}", tr("Next round")) } else { text.clone() };
+                ui.spot(r.center(r.w, 34.), &label, 10., Act::App(t.id.clone()));
+                ui.center(&text, r.cut_left(96.), 13.5, 600, c.text);
+                if score.waiting {
+                    ui.center(tr("Next round"), r, 12., 600, c.warn);
+                }
+            });
+        }
+        if st.league.is_some_and(|h| t.windows.contains(&h)) {
+            let mut metric = |w, text: String, color| {
+                f.add(w, |ui, r| {
+                    ui.center(&text, r, 14., 600, color);
+                    ui.spot(r.center(w, 34.), &format!("League of Legends · {text}"), 10., Act::App(t.id.clone()));
+                });
+            };
+            let game = st.game_status;
+            if game.respawn > 0 {
+                metric(SLOT, format!("{}s", game.respawn), c.warn);
+            }
+            if let Some([ours, theirs]) = game.score {
+                metric(64., format!("{ours}–{theirs}"), c.text);
+            }
+        }
     }
     if n < tasks.len() {
         f.add(SLOT, |ui, r| {
@@ -824,6 +942,24 @@ fn pill(f: &mut Flow, st: &State) {
     let selected = st.pill();
     let dots = matches!(selected, Pill::Download | Pill::Print | Pill::Timer | Pill::Media) && st.activities().count() > 1;
     match selected {
+        Pill::Transfer(_, p) => {
+            use smooth_platform::tray::Pace;
+            let col = match p.pace {
+                Pace::Paused => c.warn,
+                Pace::Failed => c.bad,
+                _ => c.accent,
+            };
+            f.gap(14.);
+            f.add(28., |ui, r| {
+                download_ring(ui.p, &c, r.center(27., 27.), (p.pace != Pace::Unknown).then_some(p.percent as f32 / 100.), col);
+                ui.p.icon(g::FOLDER, r, 14., col);
+            });
+            f.gap(8.);
+            f.text(tr("File Explorer"), 13., 600, c.text);
+            f.gap(7.);
+            f.text(&if p.pace == Pace::Unknown { "…".into() } else { percent(p.percent as f32 / 100.) }, 13., 600, col);
+            f.gap(14.);
+        }
         Pill::Idle => {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
@@ -1143,6 +1279,27 @@ mod tests {
     }
 
     #[test]
+    fn chat_numbers_only() {
+        assert_eq!(super::unread("Discord.exe", "(12) Server"), Some(12));
+        assert_eq!(super::unread("Telegram.exe", "Telegram (4)"), Some(4));
+        assert_eq!(super::unread("RustCord.exe", "(99+) Chat"), Some(99));
+        assert_eq!(super::unread("editor.exe", "(12) Notes"), None);
+    }
+    #[test]
+    fn explorer_progress_targets_the_copy_dialog() {
+        use super::*;
+        use smooth_platform::tray::{Pace, Progress};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let copy = Progress { pace: Pace::Going, percent: 37 };
+        st.wins.push(smooth_platform::wins::Win { hwnd: 10, title: "Copy".into(), aumid: String::new(), exe: r"C:\Windows\explorer.exe".into(), pid: 1, minimized: false, monitor: 1 });
+        st.native.insert(10, copy);
+        assert_eq!(st.pill(), Pill::Transfer(10, copy));
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Window(10)))));
+        st.native.clear();
+        assert_eq!(st.pill(), Pill::Idle);
+    }
+    #[test]
     fn indexing_does_not_replace_the_pill() {
         use super::*;
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
@@ -1150,6 +1307,28 @@ mod tests {
         st.index.scanning = true;
         assert_eq!(st.pill(), Pill::Idle);
         assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Toggle(What::Home)))));
+    }
+
+    #[test]
+    fn download_rings_follow_the_client_even_when_pinned_or_running_through_a_helper() {
+        use super::*;
+        use smooth_core::tasks::Task;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let pin = Task { id: r"D:\Steam\steam.exe".into(), pinned: true, windows: vec![] };
+        let window = Task { id: "Valve.Steam".into(), windows: vec![123], pinned: false };
+        st.wins.push(smooth_platform::wins::Win { hwnd: 123, title: "Steam".into(), aumid: window.id.clone(), exe: "steamwebhelper.exe".into(), pid: 10, minimized: false, monitor: 1 });
+        let edge = Task { id: "MSEdge".into(), pinned: true, windows: vec![] };
+        st.apps.push(smooth_platform::apps::App { id: edge.id.clone(), target: "msedge.exe".into(), ..Default::default() });
+        let file = smooth_platform::downloads::Download { source: "Edge", name: "File".into(), percent: None, estimated: false, eta: None, bytes: None, speed: None, phase: Default::default() };
+        st.downloads.push(file.clone());
+        assert!(task_download(&st, &pin).is_none());
+        st.downloads.push(smooth_platform::downloads::Download { source: "Steam", percent: Some(72.), ..file });
+        assert_eq!(task_download(&st, &pin).unwrap().percent, Some(72.));
+        assert_eq!(task_download(&st, &window), task_download(&st, &pin));
+        assert_eq!(task_download(&st, &edge).unwrap().percent, None);
+        st.downloads.clear();
+        assert!(task_download(&st, &window).is_none());
     }
 
     #[test]

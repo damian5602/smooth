@@ -35,8 +35,16 @@ impl Heat {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Model {
+    pub layer: Option<u32>,
+    pub total: Option<u32>,
+    file: String,
+    pub thumbnail: Option<std::sync::Arc<Pixels>>,
+}
 #[derive(Clone, Debug)]
 pub struct Report {
+    pub model: Model,
     pub heat: [Heat; 3],
     pub can_home: bool,
     pub phase: Phase,
@@ -45,7 +53,7 @@ pub struct Report {
     pub remaining: Option<i64>,
 }
 
-fn address(raw: &str) -> Option<String> {
+pub(super) fn address(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() || raw.len() > 2048 || raw.contains(['#', '\\', '@']) || raw.contains(char::is_whitespace) || raw.contains(char::is_control) {
         return None;
@@ -172,7 +180,29 @@ fn parse(v: &Value, octo: bool) -> Result<Report, Phase> {
         .unwrap_or_default();
     let heat = [Heat::read(&s["extruder"]), Heat::read(&s["heater_bed"]), chamber];
     let can_home = !octo && phase == Phase::Idle && hooks["state"] == "ready" && matches!(s["idle_timeout"]["state"].as_str(), Some("Idle" | "Ready"));
-    Ok(Report { phase, progress, detail, remaining, heat, can_home })
+    let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+    let info = &job["info"];
+    let model = Model { file: file.unwrap_or_default().into(), layer: number(&info["current_layer"]), total: number(&info["total_layer"]).filter(|n| *n > 0), ..Default::default() };
+    Ok(Report { model, phase, progress, detail, remaining, heat, can_home })
+}
+
+fn thumbnail_path(file: &str, relative: &str) -> Option<String> {
+    use smooth_core::search::encode;
+    let parent = file.rsplit_once('/').map(|(dir, _)| dir);
+    let path = parent
+        .into_iter()
+        .flat_map(|dir| dir.split('/'))
+        .chain(relative.split('/'))
+        .map(|s| (!matches!(s, "" | "." | "..") && !s.contains(['\\', ':']) && !s.contains(char::is_control)).then(|| encode(s)))
+        .collect::<Option<Vec<_>>>()?;
+    Some(format!("/server/files/gcodes/{}", path.join("/")))
+}
+fn thumbnail(p: &Printer, file: &str) -> Option<Pixels> {
+    let metadata = api(p, &format!("/server/files/metadata?filename={}", smooth_core::search::encode(file)), None).ok()?;
+    let item = metadata["result"]["thumbnails"].as_array()?.iter().filter(|t| t["relative_path"].is_string()).min_by_key(|t| t["width"].as_u64().unwrap_or(0).abs_diff(160))?;
+    let path = thumbnail_path(file, item["relative_path"].as_str()?)?;
+    let data = request(&format!("{}{path}", p.url), 2 << 20, |_| {}, Request::Printer(&secret(p).ok()?, None)).ok()?;
+    decode(&data, 160).ok()
 }
 
 fn status(p: &Printer) -> Report {
@@ -184,6 +214,7 @@ fn status(p: &Printer) -> Report {
     let job = api(p, path, None);
     let operational = p.protocol == Protocol::Octoprint && job.as_ref().is_ok_and(|v| v["state"].as_str().is_some_and(|s| s.eq_ignore_ascii_case("Operational")));
     let mut r = job.and_then(|v| parse(&v, p.protocol == Protocol::Octoprint)).unwrap_or_else(|phase| Report {
+        model: Model::default(),
         phase,
         detail: String::new(),
         progress: None,
@@ -271,6 +302,15 @@ fn frame(url: &str) -> Option<Pixels> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn layer_and_preview() {
+        let r = parse(&json!({"result":{"status":{"print_stats":{"state":"printing","info":{"current_layer":4,"total_layer":12}}}}}), false).unwrap();
+        assert_eq!((r.model.layer, r.model.total), (Some(4), Some(12)));
+        assert_eq!(thumbnail_path("a b/x.gcode", ".thumbs/part.png").unwrap(), "/server/files/gcodes/a%20b/.thumbs/part.png");
+        for bad in ["../other", "//example.org/file", "http://example.org"] {
+            assert!(thumbnail_path("file", bad).is_none());
+        }
+    }
     #[test]
     fn moonraker_reports_progress_and_firmware_failures() {
         let mut v = json!({"result":{"status":{"print_stats":{"state":"printing","filename":"jobs/part.gcode","print_duration":60},"virtual_sdcard":{"progress":0.25}}}});

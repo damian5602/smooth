@@ -45,6 +45,9 @@ pub struct Monitor {
     pub reports: HashMap<usize, Report>,
     pending: HashMap<usize, Instant>,
     active_jobs: HashMap<usize, String>,
+    reached: HashMap<usize, u8>,
+    pub temperatures: HashMap<usize, VecDeque<[Option<f64>; 2]>>,
+    pub models: HashMap<usize, std::rc::Rc<Bitmap>>,
     pub(crate) notices: VecDeque<(usize, Phase, String)>,
     camera: Option<Instant>,
     checked: bool,
@@ -84,8 +87,32 @@ impl Monitor {
             return false;
         }
         self.pending.remove(&i);
+        if let Some(pic) = &report.model.thumbnail {
+            if !self.reports.get(&i).and_then(|old| old.model.thumbnail.as_ref()).is_some_and(|old| Arc::ptr_eq(old, pic)) {
+                self.models.insert(i, Bitmap::new(pic.w, pic.h, pic.bgra.clone()));
+            }
+        } else {
+            self.models.remove(&i);
+        }
+        let samples = self.temperatures.entry(i).or_default();
+        samples.push_back([report.heat[0].actual, report.heat[1].actual]);
+        if samples.len() > 60 {
+            samples.pop_front();
+        }
         match report.phase {
             Phase::Printing | Phase::Paused => {
+                let fresh = self.active_jobs.get(&i).is_none_or(|old| !old.is_empty() && !report.detail.is_empty() && old != &report.detail);
+                if fresh {
+                    self.reached.remove(&i);
+                }
+                if let Some(v) = report.progress {
+                    let step = ((v * 4.) as u8).min(3);
+                    let prev = self.reached.entry(i).or_insert(step);
+                    for level in (*prev + 1)..=step {
+                        self.notices.push_back((i, Phase::Printing, format!("{} · {}%", report.detail, level * 25)));
+                    }
+                    *prev = step.max(*prev);
+                }
                 if !report.detail.is_empty() || !self.active_jobs.contains_key(&i) {
                     self.active_jobs.insert(i, report.detail.clone());
                 }
@@ -195,7 +222,8 @@ impl App {
             m.pending.insert(i, token);
             let link = self.link.clone();
             let device = m.devices.entry(i).or_insert_with(|| Arc::new(printer::Device::new(p.clone()))).clone();
-            thread("printer", move || link.send(Msg::Printer(i, token, device.status())));
+            let preview = m.mode.widget && m.selected == i;
+            thread("printer", move || link.send(Msg::Printer(i, token, device.poll(preview))));
         }
         self.dirty |= topic::PRINTERS;
         self.after(Tick::Printers, ms);
@@ -314,7 +342,7 @@ mod tests {
         let mut send = |i, phase, file: &str| {
             let token = Instant::now();
             m.pending.insert(i, token);
-            assert!(m.accept(i, token, Report { phase, detail: file.into(), remaining: None, progress: None, heat: Default::default(), can_home: false }));
+            assert!(m.accept(i, token, Report { model: Default::default(), phase, detail: file.into(), remaining: None, progress: None, heat: Default::default(), can_home: false }));
         };
         send(0, Finished, "old");
         send(0, Printing, "part");
@@ -348,6 +376,16 @@ mod tests {
         );
     }
     #[test]
+    fn milestones_skip_old_values_and_survive_repeated_samples() {
+        let mut m = Monitor::default();
+        for v in [0.2, 0.25, 0.25, 0.76, 0.49, 0.78, 1.] {
+            let time = Instant::now();
+            m.pending.insert(0, time);
+            m.accept(0, time, Report { phase: Phase::Printing, detail: "test".into(), remaining: None, progress: Some(v), model: Default::default(), heat: Default::default(), can_home: false });
+        }
+        assert_eq!(m.notices.iter().map(|n| &n.2).collect::<Vec<_>>(), ["test · 25%", "test · 50%", "test · 75%"]);
+    }
+    #[test]
     fn bar_follows_jobs_and_preserves_manual_selection() {
         use Phase::*;
         let mut m = Monitor::default();
@@ -356,7 +394,7 @@ mod tests {
         {
             let token = Instant::now();
             m.pending.insert(i, token);
-            assert!(m.accept(i, token, Report { phase, detail: String::new(), remaining: None, progress: None, heat: Default::default(), can_home: false }));
+            assert!(m.accept(i, token, Report { model: Default::default(), phase, detail: String::new(), remaining: None, progress: None, heat: Default::default(), can_home: false }));
             assert_eq!(m.on_bar(), expected);
             assert_eq!(m.selected, 0);
         }
@@ -364,7 +402,7 @@ mod tests {
     #[test]
     fn late_printer_replies_are_discarded() {
         let mut m = Monitor::default();
-        let r = Report { phase: Phase::Printing, detail: String::new(), remaining: None, progress: Some(0.4), heat: Default::default(), can_home: false };
+        let r = Report { model: Default::default(), phase: Phase::Printing, detail: String::new(), remaining: None, progress: Some(0.4), heat: Default::default(), can_home: false };
         let token = Instant::now();
         assert!(!m.accept(0, token, r.clone()));
         assert!(m.reports.is_empty());

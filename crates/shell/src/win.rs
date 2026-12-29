@@ -77,6 +77,11 @@ pub enum Call {
     Show = 1,
     Quit = 2,
     Diagnostics = 3,
+    CodexDone,
+    CodexApproval,
+    ClaudeDone,
+    ClaudeApproval,
+    ClaudeIdle,
 }
 
 thread_local! {
@@ -87,7 +92,7 @@ thread_local! {
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     pub static SENSOR: Cell<usize> = const { Cell::new(0) };
     pub static SAMPLE_CPU: Cell<bool> = const { Cell::new(false) };
-    pub static TCTL: Cell<Option<(std::time::Instant, f32)>> = const { Cell::new(None) };
+    pub static TCTL: Cell<Option<(std::time::Instant, f32,Option<f32>)>> = const { Cell::new(None) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
 }
 
@@ -201,10 +206,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     return LRESULT(0);
                 }
                 SENSOR_READY.store(w.0, std::sync::atomic::Ordering::Relaxed);
-                if (1..=12501).contains(&l.0) {
-                    TCTL.set(Some((std::time::Instant::now(), (l.0 - 1) as f32 / 100.)));
+                let temp = l.0 & 65535;
+                let power = l.0 & smooth_platform::pawnio::POWER_CAP != 0;
+                let dw = (l.0 >> 16) & 16383;
+                if (1..=12501).contains(&temp) {
+                    TCTL.set(Some((std::time::Instant::now(), (temp - 1) as f32 / 100., (power && dw > 0).then_some(dw as f32 / 10.))));
                 }
-                return LRESULT(if SAMPLE_CPU.replace(false) { 2 } else { 1 });
+                return LRESULT(if SAMPLE_CPU.replace(false) { 2 + power as isize } else { 1 });
             }
             WM_MOUSEMOVE => {
                 if WATCHED.replace(me) != me {
@@ -347,6 +355,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             _ if m == call && call != 0 => push(Ev::Call(match w.0 {
                 n if n == Call::Quit as usize => Call::Quit,
                 n if n == Call::Diagnostics as usize => Call::Diagnostics,
+                4 => Call::CodexDone,
+                5 => Call::CodexApproval,
+                6 => Call::ClaudeDone,
+                7 => Call::ClaudeApproval,
+                8 => Call::ClaudeIdle,
                 _ => Call::Show,
             })),
             _ => return DefWindowProcW(h, m, w, l),
@@ -684,7 +697,9 @@ pub fn there() -> bool {
 pub fn call(c: Call) -> Option<u32> {
     unsafe {
         let h = FindWindowW(HOST, &home()).ok()?;
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        if c == Call::Show {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)

@@ -148,6 +148,35 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cycle_pill(-i32::from(steps));
             What::Island(Island::Pill)
         }
+        "apps-games" => {
+            st.tasks.truncate(3);
+            st.cfg.bar.folders = vec![vec![st.tasks[1].id.clone(), st.tasks[2].id.clone()]];
+            st.native.insert(1, os::tray::Progress { percent: 62, pace: os::tray::Pace::Going });
+            st.league = Some(121);
+            st.game_status = os::web::league::Match { respawn: 10, score: Some([8, 3]) };
+            st.cs2 = Some(122);
+            st.cs2_status = os::web::cs2::Status::Match(os::web::cs2::Score { ct: 8, t: 5, waiting: true });
+            for (id, h) in [("Discord.exe", 120), ("League of Legends.exe", 121), ("CS2.exe", 122)] {
+                st.tasks.push(Task { id: id.into(), windows: vec![h], pinned: false });
+                st.owner.insert(h, id.into());
+                st.wins.push(os::wins::Win { hwnd: h, title: if h == 120 { "(12) Discord" } else { id }.into(), aumid: String::new(), exe: id.into(), pid: 1, minimized: true, monitor: 1 });
+            }
+            st.in_use.microphone.push("Discord.exe".into());
+            What::Island(Island::Apps)
+        }
+        "widget-assistant" => {
+            st.assistant = Some(vec![("Office".into(), "21.4 °C".into()), ("Hallway".into(), "46 %".into()), ("Studio".into(), "105 W".into())]);
+            What::Widget(Island::Assistant)
+        }
+        "apps-downloads" => {
+            pick(st, "pill-multi")?;
+            st.downloads.last_mut()?.source = "Firefox";
+            st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"));
+            st.tasks.push(Task { id: r"C:\Program Files\Mozilla Firefox\firefox.exe".into(), windows: vec![], pinned: true });
+            st.tasks.push(Task { id: "steam.exe".into(), windows: vec![123], pinned: false });
+            st.cfg.bar.icons.insert("steam.exe".into(), "launcher:Steam".into());
+            What::Island(Island::Apps)
+        }
         "home-downloads" | "pill-multi" => {
             pick(st, "pill-download")?;
             st.timer = Some(Timer { total: 60, ends: Instant::now() + Duration::from_secs(60), paused: None, focus: false });
@@ -360,6 +389,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.printers.reports.insert(
                 0,
                 Report {
+                    model: Default::default(),
                     phase: Phase::Printing,
                     detail: "spool_holder.gcode".into(),
                     progress: Some(0.58),
@@ -371,6 +401,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.printers.reports.insert(
                 1,
                 Report {
+                    model: Default::default(),
                     phase: Phase::Fault,
                     detail: "Heater extruder not heating at expected rate".into(),
                     progress: None,
@@ -379,7 +410,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     can_home: false,
                 },
             );
-            st.printers.reports.insert(2, Report { phase: Phase::Idle, detail: String::new(), progress: None, remaining: None, heat: [heat(24., 0.), heat(23., 0.), heat(22.8, 0.)], can_home: true });
+            st.printers.reports.insert(
+                2,
+                Report { model: Default::default(), phase: Phase::Idle, detail: String::new(), progress: None, remaining: None, heat: [heat(24., 0.), heat(23., 0.), heat(22.8, 0.)], can_home: true },
+            );
+            let model = &mut st.printers.reports.get_mut(&0)?.model;
+            model.layer = Some(116);
+            model.total = Some(200);
+            st.printers.temperatures.insert(
+                0,
+                (0..60)
+                    .map(|i| {
+                        let t = i as f64;
+                        [Some((26. + t * 9.).min(218. + 3. * t.sin())), Some((20. + t * 1.1).min(60.))]
+                    })
+                    .collect(),
+            );
             if name == "settings-bambu" {
                 st.printers.protocol = smooth_core::config::PrinterProtocol::Bambu;
                 What::Settings(Page::Printers)
@@ -889,6 +935,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         temperature: Some(62.0),
         gpu: Some(29.0 / 100.0),
         gpu_temperature: Some(48.0),
+        cpu_watts: Some(71.3),
+        gpu_watts: Some(46.),
         mem_used: 27 * GB,
         mem_total: 32 * GB,
         disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
@@ -903,6 +951,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 at: st.now - ((HISTORY - 1 - i) as i64) * 2,
                 cpu: 0.25 + 0.2 * (t * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 },
                 gpu_temperature: Some(48.0 + 4.0 * (t * 0.18).cos()),
+                cpu_watts: Some(71.3),
+                gpu_watts: Some(46.),
                 gpu: Some(0.19 + 0.11 * (t * 0.55).sin()),
                 temperature: Some(62.0 + 5.0 * (t * 0.16).sin()),
                 down: 6e5 + 5e5 * (i as f64 * 0.3).sin(),

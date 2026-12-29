@@ -669,3 +669,7 @@ Reset island positions = Obnovit polohy ostrovů
 Reset = Obnovit
 Islands are locked. Unlock them above to move them. = Ostrovy jsou zamknuté. Pro přesun je odemkněte výše.
 Drag any island anywhere along the bar. Apps stay centered. = Přetáhněte libovolný ostrov kamkoli na liště. Aplikace zůstanou uprostřed.
+Save resources in games = Šetřit prostředky při hraní
+High temperature = Vysoká teplota
+Resource spikes = Skoky ve využití prostředků
+Next round = Další kolo

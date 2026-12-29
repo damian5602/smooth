@@ -94,6 +94,13 @@ fn main() {
         }
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
+        "--cli-event" => {
+            if let Some(event) = install::cli::event(arg(1), arg(2)) {
+                let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+                let _ = win::call(event);
+                let _ = std::io::Write::write_all(&mut std::io::stdout(), b"{}\n");
+            }
+        }
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),

@@ -668,3 +668,7 @@ Reset island positions = Ripristina posizioni delle isole
 Reset = Ripristina
 Islands are locked. Unlock them above to move them. = Le isole sono bloccate. Sbloccale sopra per spostarle.
 Drag any island anywhere along the bar. Apps stay centered. = Trascina qualsiasi isola ovunque sulla barra. Le app restano centrate.
+Save resources in games = Risparmia risorse durante il gioco
+High temperature = Temperatura elevata
+Resource spikes = Picchi di utilizzo
+Next round = Prossimo round

@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -149,17 +150,34 @@ impl App {
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
+            Act::Group(first, second) => {
+                let pins = self.st.pins().to_vec();
+                self.set(|c| {
+                    if let Some(second) = second {
+                        c.bar.pins = Some(pins);
+                        c.bar.group(&first, &second);
+                    } else {
+                        c.bar.folders.retain(|g| !g.contains(&first));
+                    }
+                });
+            }
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
-                    v.push(id);
+                    v.push(id.clone());
                 }
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.hidden_apps.retain(|p| p != &id);
+                    c.bar.pins = Some(v);
+                });
             }
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
                 v.retain(|p| *p != id);
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.remove_from_folder(&id);
+                    c.bar.pins = Some(v);
+                });
             }
             Act::StartPin(id, on) => {
                 let mut v = crate::views::start::pinned(&self.st);
@@ -179,7 +197,10 @@ impl App {
                     jobs::uninstall(&self.link, a);
                 }
             }
-            Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::HideApp(id) => self.set(|c| {
+                c.bar.remove_from_folder(&id);
+                c.bar.hidden_apps.push(id);
+            }),
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -579,11 +600,22 @@ impl App {
                 });
             }
             Act::Set(f) => self.set(|c| f(c)),
+            Act::CounterStrike(on) => match smooth_platform::web::cs2::configure(on) {
+                Ok(()) => self.set(|c| c.games.cs2 = on),
+                Err(e) => self.say("Counter-Strike 2", &e.to_string()),
+            },
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
                 }
                 self.st.autostart = crate::install::autostart();
+                self.dirty |= topic::VIEW;
+            }
+            Act::Cli(codex, enable) => {
+                if let Err(e) = crate::install::cli::set(codex, enable) {
+                    self.say(tr("That did not work"), &e);
+                }
+                self.st.cli = [true, false].map(crate::install::cli::ready);
                 self.dirty |= topic::VIEW;
             }
             Act::Claude(to) => {
@@ -803,6 +835,24 @@ impl App {
                             c.feeds.calendars.push(url)
                         }
                     });
+                }
+            }
+            Field::HaUrl => self.set_field(Some(Field::HaIds)),
+            Field::HaIds => self.set_field(Some(Field::HaToken)),
+            Field::HaToken => {
+                let st = &self.st;
+                if let Some(a) = smooth_platform::web::assistant::configure(st.draft(Field::HaUrl), st.draft(Field::HaIds), st.draft(Field::HaToken).trim(), st.cfg.feeds.assistant.as_ref()) {
+                    self.set_field(None);
+                    self.st.drafts.remove(&Field::HaToken);
+                    self.set(|c| {
+                        c.feeds.assistant = Some(a);
+                        if !c.bar.order.contains(&Island::Assistant) {
+                            c.bar.order.push(Island::Assistant);
+                        }
+                    });
+                    self.later(crate::app::Tick::Assistant, 0);
+                } else {
+                    self.say("Home Assistant", tr("That did not work"));
                 }
             }
             Field::PrinterName => self.set_field(Some(Field::PrinterUrl)),

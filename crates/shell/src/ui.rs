@@ -139,9 +139,12 @@ pub struct Sprite {
 #[derive(Clone)]
 pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
+    Download(Box<Drawn>, Option<f32>, Color),
+    Decorated(Box<Drawn>, Option<Rc<Bitmap>>, Option<u32>, bool, bool),
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    Folder,
     TaskView(Color),
     /// The mark of Start.
     Mark,
@@ -151,8 +154,20 @@ impl PartialEq for Drawn {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            (Drawn::Download(a, x, c), Drawn::Download(b, y, d)) => a == b && x == y && c == d,
+            (Drawn::Decorated(a, x, n, m, c), Drawn::Decorated(b, y, o, p, d)) => {
+                a == b
+                    && n == o
+                    && m == p
+                    && c == d
+                    && match (x, y) {
+                        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            }
             (Drawn::Dot(a), Drawn::Dot(b)) | (Drawn::TaskView(a), Drawn::TaskView(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Folder, Drawn::Folder) | (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
         }
     }
@@ -412,11 +427,48 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+pub fn download_ring(p: &Painter, c: &Palette, r: Rect, progress: Option<f32>, col: Color) {
+    let radius = r.w / 2. - 1.25;
+    if let Some(value) = progress {
+        p.ring(r.cx(), r.cy(), radius, 2., value, col, c.track);
+    } else {
+        for i in 0..8 {
+            let from = i as f32 / 8.;
+            p.arc(r.cx(), r.cy(), radius, 2., from, from + 0.075, col);
+        }
+    }
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Decorated(icon, pic, count, mic, cam) => {
+            draw_sprite(p, c, icon, r);
+            let mut corner = rect(r.right() - 13., r.bottom() - 13., 13., 13.);
+            if let Some(b) = pic {
+                p.image_fit(b, corner, 1.);
+            } else if let Some(n) = count {
+                let s = if *n > 99 { "99+".into() } else { n.to_string() };
+                corner.w += (s.len() - 1) as f32 * 4.;
+                corner.x = r.right() - corner.w;
+                p.fill(corner, 6.5, c.bad);
+                p.text(&s, corner, Ui::style(9., 700, Color::WHITE, Align::Center));
+            }
+            for (show, glyph, x, col) in [(*mic, g::MIC, r.x, c.warn), (*cam, g::CAMERA, r.right() - 12., c.good)] {
+                if show {
+                    let a = rect(x, r.y, 12., 12.);
+                    p.fill(a, 6., col);
+                    p.icon(glyph, a, 8., Color::BLACK);
+                }
+            }
+        }
+        Drawn::Download(icon, progress, col) => {
+            draw_sprite(p, c, icon, r.inset(3.5, 3.5));
+            download_ring(p, c, r, *progress, *col);
+        }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Folder => p.icon(g::FOLDER, r, r.h * 0.94, c.warn),
         Drawn::TaskView(col) => p.icon(g::TASK_VIEW, r, r.h * 0.8, *col),
         // Four drops around a point.
         Drawn::Mark => {

@@ -1,6 +1,7 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
 mod counters;
 pub mod traffic;
+mod watts;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -30,6 +31,8 @@ pub struct Stats {
     pub temperature: Option<f32>,
     pub gpu: Option<f32>,
     pub gpu_temperature: Option<f32>,
+    pub cpu_watts: Option<f32>,
+    pub gpu_watts: Option<f32>,
     pub at: i64,
     pub mem_used: u64,
     pub mem_total: u64,
@@ -56,11 +59,51 @@ pub struct Sampler {
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
     top_at: Option<Instant>,
+    previous: HashMap<String, (f32, u64)>,
+    pub spike: Option<String>,
+    cpu_ready: bool,
 }
 
 fn ft(t: FILETIME) -> u64 {
     (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64
 }
+/// CPU time of currently live workers. Only queried by --diagnostics on the UI thread.
+pub fn worker_ms() -> std::collections::BTreeMap<String, f64> {
+    let mut totals = std::collections::BTreeMap::new();
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) else { return totals };
+        let mut e = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+        let mut more = Thread32First(s, &mut e).is_ok();
+        while more {
+            if e.th32OwnerProcessID == std::process::id() {
+                if let Ok(h) = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, e.th32ThreadID) {
+                    let (mut created, mut exit, mut kernel, mut user) = Default::default();
+                    if GetProcessIdOfThread(h) == std::process::id() && GetThreadTimes(h, &mut created, &mut exit, &mut kernel, &mut user).is_ok() {
+                        let name = if e.th32ThreadID == GetCurrentThreadId() {
+                            "ui".to_string()
+                        } else if let Ok(p) = GetThreadDescription(h) {
+                            let name = p.to_string().unwrap_or_default();
+                            let _ = LocalFree(Some(HLOCAL(p.0.cast())));
+                            name
+                        } else {
+                            String::new()
+                        };
+                        *totals.entry(if name.is_empty() { "other".into() } else { name }).or_default() += (ft(kernel) + ft(user)) as f64 / 10000.;
+                    }
+                    let _ = CloseHandle(h);
+                }
+            }
+            more = Thread32Next(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    totals
+}
+#[test]
+fn diagnostic_includes_the_calling_thread() {
+    assert!(worker_ms().contains_key("ui"));
+}
+
 fn cpu_times() -> (u64, u64) {
     let (mut i, mut k, mut u) = Default::default();
     unsafe {
@@ -99,6 +142,8 @@ impl Sampler {
             at: crate::util::local_now(),
             temperature,
             gpu_temperature,
+            cpu_watts: None,
+            gpu_watts: self.counters.watts,
             gpu,
             cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 },
             mem_used: m.ullTotalPhys - m.ullAvailPhys,
@@ -126,13 +171,16 @@ impl Sampler {
         self.per_process.clear();
         self.process_total = 0;
         self.top_at = None;
+        self.previous.clear();
+        self.cpu_ready = false;
+        self.spike = None;
     }
 
     /// The hungriest programs, processes of one program added together.
     pub fn top(&mut self, n: usize, by_memory: bool) -> Vec<Process> {
         let now = Instant::now();
         // When the widget was closed (e.g. with no stats island on the bar), old deltas are stale.
-        if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
+        if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(12)) {
             self.clear_top();
         }
         let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
@@ -167,6 +215,20 @@ impl Sampler {
             }
             let _ = CloseHandle(s);
         }
+        self.spike = None;
+        let mut largest = 0.;
+        self.previous.retain(|exe, _| by_exe.contains_key(exe));
+        for (exe, &(cpu, mem)) in &by_exe {
+            if let Some((old, bytes)) = self.previous.insert(exe.clone(), (cpu, mem)) {
+                if let Some((weight, label)) = spike(if self.cpu_ready { cpu - old } else { 0. }, mem.saturating_sub(bytes)) {
+                    if weight > largest {
+                        largest = weight;
+                        self.spike = Some(format!("{} · {label}", crate::util::file_stem(exe)));
+                    }
+                }
+            }
+        }
+        self.cpu_ready = self.top_at.is_some();
         self.per_process = seen;
         self.process_total = total;
         self.top_at = Some(now);
@@ -181,6 +243,22 @@ impl Sampler {
     }
 }
 
+fn spike(cpu: f32, memory: u64) -> Option<(f32, String)> {
+    let mb = memory / (1 << 20);
+    if cpu >= 0.25 && cpu * 4. >= mb as f32 / 512. {
+        Some((cpu * 4., format!("CPU +{:.0} pp", 100. * cpu)))
+    } else if mb >= 512 {
+        Some((mb as f32 / 512., format!("RAM +{mb} MiB")))
+    } else {
+        None
+    }
+}
+#[test]
+fn spike_limits() {
+    assert!(spike(0.24, 511 << 20).is_none());
+    assert!(spike(0.25, 0).unwrap().1.contains("CPU"));
+    assert!(spike(0.1, 512 << 20).unwrap().1.contains("RAM"));
+}
 fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32 {
     match old {
         // Ignore a reused PID so a new process does not inherit an old one's CPU delta.

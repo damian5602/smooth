@@ -4,7 +4,10 @@ use windows::core::*;
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Networking::WinHttp::*;
 
+pub mod assistant;
 pub mod caldav;
+pub mod cs2;
+pub mod league;
 pub mod printer;
 
 struct Handle(*mut c_void);
@@ -61,7 +64,9 @@ pub fn torrents(port: u16) -> Result<Vec<serde_json::Value>> {
 }
 
 enum Request<'a> {
+    League,
     Local,
+    Assistant(&'a str),
     Public,
     Dav(DavRequest<'a>),
     Printer(&'a str, Option<&'static str>),
@@ -69,7 +74,7 @@ enum Request<'a> {
 }
 
 fn request(url: &str, limit: usize, mut so_far: impl FnMut(usize), kind: Request) -> Result<Vec<u8>> {
-    let device = matches!(kind, Request::Printer(..) | Request::Camera | Request::Local);
+    let device = matches!(kind, Request::Printer(..) | Request::Camera | Request::Local | Request::League | Request::Assistant(_));
     let camera = matches!(kind, Request::Camera);
     let motion = matches!(kind, Request::Printer(_, Some(_)));
     let started = std::time::Instant::now();
@@ -106,6 +111,17 @@ fn request(url: &str, limit: usize, mut so_far: impl FnMut(usize), kind: Request
         let r = Handle::new(WinHttpOpenRequest(c.0, method, &path, None, None, std::ptr::null(), if secure { WINHTTP_FLAG_SECURE } else { Default::default() }))?;
         if device {
             WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes()))?;
+            if matches!(kind, Request::League) {
+                if !matches!(url, league::PLAYER | league::PLAYERS) {
+                    return Err(E_INVALIDARG.into());
+                }
+                // Riot serves a self-signed certificate only on this loopback connection.
+                WinHttpSetOption(Some(r.0), WINHTTP_OPTION_SECURITY_FLAGS, Some(&(SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_CN_INVALID).to_ne_bytes()))?;
+            }
+            if let Request::Assistant(token) = &kind {
+                let header = HSTRING::from(format!("Authorization: Bearer {token}\r\n"));
+                WinHttpAddRequestHeaders(r.0, &header, WINHTTP_ADDREQ_FLAG_ADD)?;
+            }
             if let Request::Printer(key, _) = &kind {
                 if !key.is_empty() {
                     let header = HSTRING::from(format!("X-Api-Key: {key}\r\n"));

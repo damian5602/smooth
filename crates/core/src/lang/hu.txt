@@ -669,3 +669,7 @@ Reset island positions = Szigetek pozíciójának visszaállítása
 Reset = Visszaállítás
 Islands are locked. Unlock them above to move them. = A szigetek zárolva vannak. A mozgatáshoz oldja fel őket fent.
 Drag any island anywhere along the bar. Apps stay centered. = Húzza bármelyik szigetet bárhová a sávon. Az alkalmazások középen maradnak.
+Save resources in games = Erőforrások kímélése játék közben
+High temperature = Magas hőmérséklet
+Resource spikes = Hirtelen terhelésnövekedés
+Next round = Következő kör

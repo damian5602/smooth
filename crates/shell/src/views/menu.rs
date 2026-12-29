@@ -33,6 +33,22 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::Group(id) => st
+            .tasks
+            .iter()
+            .filter(|t| t.pinned && &t.id != id && !st.cfg.bar.folders.iter().any(|g| g.contains(&t.id)))
+            .map(|t| i(g::ADD, &st.app_name(&t.id), Act::Group(id.clone(), Some(t.id.clone()))))
+            .collect(),
+        Menu::Folder(id) => {
+            let mut v: Vec<_> =
+                st.folder(id, monitor).into_iter().flatten().filter(|p| st.tasks.iter().any(|t| t.pinned && t.id == **p)).map(|p| i(g::APPS, &st.app_name(p), Act::App(p.clone()))).collect();
+            v.push(None);
+            if st.tasks.iter().any(|t| t.pinned && !st.cfg.bar.folders.iter().any(|g| g.contains(&t.id))) {
+                v.push(i(g::ADD, tr("Add"), Act::Open(What::Menu(Menu::Group(id.clone())))));
+            }
+            v.push(i(g::UNPIN, &format!("{} · {}", tr("Remove"), tr("Folder")), Act::Group(id.clone(), None)));
+            v
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -54,6 +70,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            if t.is_some_and(|t| t.pinned) && st.tasks.iter().any(|other| other.pinned && &other.id != id && !st.cfg.bar.folders.iter().any(|g| g.contains(&other.id))) {
+                v.push(i(g::FOLDER, tr("Folder"), Act::Open(What::Menu(Menu::Group(id.clone())))));
+            }
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
@@ -240,11 +259,14 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
+        if let Act::App(id) = &i.act {
+            ui.picture(&IconRef::App(id.clone()), r.inset(9., 0.).cut_left(20.).center(20., 20.));
+        }
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
-        if i.glyph != NONE {
+        if i.glyph != NONE && !matches!(m, Menu::Folder(_)) {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);

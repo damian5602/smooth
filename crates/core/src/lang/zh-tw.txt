@@ -671,3 +671,7 @@ Reset island positions = 重設小島位置
 Reset = 重設
 Islands are locked. Unlock them above to move them. = 小島已鎖定。請在上方解鎖後再移動。
 Drag any island anywhere along the bar. Apps stay centered. = 可將任意小島拖到列上任意位置。應用程式始終置中。
+Save resources in games = 遊戲時節省資源
+High temperature = 高溫
+Resource spikes = 資源使用量激增
+Next round = 下一回合

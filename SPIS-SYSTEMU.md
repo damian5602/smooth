@@ -11,6 +11,7 @@ Wariant [damian5602/smooth](https://github.com/damian5602/smooth) bazuje na [Smo
 - Wyspy można rozmieścić ręcznie, zablokować lub przywrócić ich domyślne odstępy. Pasek uwzględnia szerokość monitora, przycisk Widoku zadań i ukryte drukarki.
 - Okno wyświetlające pasek pozostawia piksel marginesu dla programów z animowanym tłem. Osobne okno odbiera kliknięcia do samej krawędzi. Po odzyskaniu zasobnika od Eksploratora Smooth prosi aplikacje o brakujące ikony.
 - Pill łączy pobieranie, muzykę, druk 3D i minutnik. Obsługuje zmianę kolejności, przełączanie kółkiem i otwieranie po najechaniu.
+- Wyspa aplikacji i lista pozostałych ikon pokazują postęp pierwszego aktywnego pobierania każdego klienta wokół jego otwartej lub przypiętej ikony. Przerywany pierścień oznacza nieznany procent. Ponowne przypięcie przywraca ukrytą aplikację.
 - Widok pobierania zbiera postępy Steam i Epic, opcjonalnie lokalnego Web UI qBittorrent i rozszerzenia Chrome lub Edge przez Native Messaging. W ustawieniach powiadomień można włączyć odczyt bez rozszerzeń dla Firefoksa (`downloads.json` i `.part`) oraz Chrome, Edge i Brave (dzienniki `shared_proto_db` i `.crdownload` w folderze Pobrane). Pill pokazuje ikonę klienta i pozostały czas w godzinach. Dla pojedynczego pobierania Steam pierwszeństwo ma prędkość sieci z dziennika klienta.
 - Wyspa baterii pokazuje najniższy poziom oraz ikony akcesoriów z poziomem do 15%. Przy ukrytej wyspie i włączonej opcji „Niski poziom baterii” ikony są widoczne w sekcji statusu. Kliknięcie otwiera listę urządzeń.
 - Odczyty akcesoriów pochodzą z Bluetooth, Windows HID, XInput i zgodnych odbiorników Logitech HID++ 2.0. Plik `accessories.json` przechowuje nazwę, rodzaj i metodę odczytu. Lista pokazuje tylko urządzenia z aktualnym odczytem.
@@ -22,7 +23,7 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 
 ## Diagnostyka
 
-- Polecenie `smooth.exe --diagnostics` wysyła żądanie do działającego paska. Plik `%LOCALAPPDATA%\Smooth\memory.json` zawiera liczniki procesu, rozmiary buforów indeksu i wybranych elementów interfejsu w bajtach. Pomiar odbywa się na żądanie, bez zapisu nazw plików lub treści powiadomień.
+- Polecenie `smooth.exe --diagnostics` wysyła żądanie do działającego paska. Plik `%LOCALAPPDATA%\Smooth\memory.json` zawiera liczniki procesu, rozmiary wybranych buforów modułów w bajtach oraz łączny czas CPU żywych wątków według nazwy w milisekundach. Pomiar odbywa się na żądanie, bez zapisu nazw plików lub treści powiadomień.
 
 ## Moduły
 
@@ -33,9 +34,16 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 
 ## Linux
 
+- `linux/monitor/` udostępnia okno GTK 3 z historią obciążenia CPU i GPU, widok tekstowy, JSON i strumień dla Waybara. Odczyty pochodzą z `/proc`, DRM, hwmon, powercap i opcjonalnie biblioteki NVML. Dostępność temperatur i mocy zależy od sterownika i uprawnień.
+- `linux/package.sh` buduje wspólny pakiet monitora i Widoku zadań. `linux/launcher.py` w instalacji użytkownika sprawdza najnowsze wydanie na GitHubie przy starcie, najwyżej raz na dobę. Po weryfikacji wersji, archiwum i SHA-256 podmienia plik `smooth-linux.pyz` na kolejne uruchomienie. Automatyczne aktualizacje można wyłączyć. Pakiet `.deb` aktualizuje się przez menedżer pakietów.
+
 - `linux/task-view/` zawiera samodzielny przycisk „Smooth · Widok zadań” do przypięcia do panelu. GNOME, KDE Plasma i Cinnamon udostępniają przegląd okien przez D-Bus. Xfce otwiera menu okien panelu. Uruchomienie przycisku nie wymaga działającego paska Windows ani procesu w tle.
 
 ## Pasek i skróty
+
+- Przypięte aplikacje można grupować w foldery. Ikony pokazują nakładki Windows, licznik z tytułów komunikatorów Discord, RustCord i Telegram, aktywność mikrofonu i kamery oraz natywny postęp ITaskbarList3. Operacje Eksploratora widać też w pill. Ctrl i kółko myszy regulują sesje dźwiękowe aplikacji.
+- Przy ikonach gier Smooth pokazuje zabójstwa drużyn i czas odrodzenia w LoL z Live Client Data API oraz wynik CT/T i oczekiwanie na rundę w CS2 z opcjonalnego Game State Integration. Przy ikonie CS2 widać też stan połączenia i menu gry. Diagnostyka zapisuje stan odbiornika bez informacji o graczach.
+- Próbkowanie zasobów zależy od aktywności i widoczności. Podczas gry tryb oszczędzania ogranicza pracę w tle. Obsługiwane są odczyty mocy AMD Zen przez PawnIO oraz GPU przez ADL i NVML, ostrzeżenia temperatur i skoków użycia CPU lub RAM przez aplikacje.
 
 - Rozwinięta wyspa stanu zachowuje nawigację między pogodą, szybkimi ustawieniami, dźwiękiem, zasilaniem i kalendarzem. Zaznaczenie przesuwa się między ikonami, a treść zmienia się z animacją. W trybie pływającym do nawigacji służy wyspa na pasku.
 
@@ -44,7 +52,7 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 - Wyspa CPU pokazuje obciążenie i temperaturę CPU oraz opcjonalnie GPU. Smooth odczytuje oznaczone strefy termiczne procesora i dane karty graficznej z Windows. Na procesorach AMD Zen Smooth zapamiętuje wybór PawnIO w konfiguracji paska. Po jednorazowym zatwierdzeniu UAC w ustawieniach procesora Harmonogram zadań uruchamia przy logowaniu osobny czytnik Tctl z Program Files. Pasek działa ze zwykłymi uprawnieniami i może ponowić odczyt bez UAC. Wyłączenie PawnIO lub odinstalowanie Smooth usuwa zadanie i czytnik po zatwierdzeniu UAC. Instalacja brakującego sterownika wymaga potwierdzenia.
 - Wykresy CPU, GPU i sieci pokazują czas i wartości ostatnich 60 pomiarów. Statystyki działają też na widocznym pasku podczas gry. Panel sieci przełącza się między pięcioma aplikacjami z największym pobieraniem w ostatniej minucie i bieżącymi prędkościami pobierania oraz wysyłania. Pomiar na żywo korzysta z osobnego czytnika liczników ETW, uruchamianego na żądanie z Harmonogramu zadań po jednorazowej konfiguracji z UAC.
 - Przypięcia, okna i powiadomienia RustCord korzystają z identyfikatora zainstalowanej aplikacji również po zmianie nazwy procesu przez aktualizator.
-- Pigułka pokazuje pobieranie gier, procent i szacowany czas do końca, gdy są dostępne. Smooth sprawdza aktywne pobierania Steam co 2 s, pozostałe aktywne źródła co 750 ms, a przy braku pobrań co 5 s. Moduł pobierania czyta lokalne manifesty i dzienniki Steam, Epic Games oraz Heroic, a dla wybranych innych klientów procent w tytule okna. Pasek pomija wspólny pakiet Steamworks. Postęp gry w Steam wynika z dziennika pobierania i manifestów. Przy jednej grze między zapisami dziennika Smooth oznacza szacunek na podstawie zapisów procesu Steam znakiem „≈”. Kliknięcie pigułki otwiera panel główny. Kliknięcie alertu przywołuje dostępne okno klienta. Alerty o ukończeniu i błędzie współdzielą kolejkę z drukarkami i respektują wyciszenie. Monitor można wyłączyć w sekcji Powiadomienia.
+- Pigułka pokazuje pobieranie gier, procent i szacowany czas do końca, gdy są dostępne. Smooth sprawdza aktywne pobierania Steam co 2 s, pozostałe aktywne źródła co 750 ms, a przy braku pobrań co 5 s lub co 10 s podczas oszczędzania w grze. Epic 0.139.0 korzysta z kolejki i dziennika eglv2 oraz UI Automation. Moduł pobierania czyta lokalne manifesty i dzienniki Steam, Epic Games oraz Heroic, a dla wybranych innych klientów procent w tytule okna. Pasek pomija wspólny pakiet Steamworks. Postęp gry w Steam wynika z dziennika pobierania i manifestów. Przy jednej grze między zapisami dziennika Smooth oznacza szacunek na podstawie zapisów procesu Steam znakiem „≈”. Kliknięcie pigułki otwiera panel główny. Kliknięcie alertu przywołuje dostępne okno klienta. Alerty o ukończeniu i błędzie współdzielą kolejkę z drukarkami i respektują wyciszenie. Monitor można wyłączyć w sekcji Powiadomienia.
 - Panel powiadomień śledzi zmiany bazy powiadomień Windows i czyta ją w trybie tylko do odczytu. W razie problemu pobiera listę przez systemowe API.
 - Panel multimediów obsługuje sesje odtwarzania Windows, w tym Spotify. Pozwala wybrać sesję lub śledzić domyślną, sterować odtwarzaniem i przewijać, gdy aplikacja to umożliwia.
 - Ustawienia działają w osobnym oknie Windows z zaokrąglonymi rogami bez cienia. Można je przesuwać i minimalizować. Zmiana aktywnego okna oraz otwarcie Startu lub widgetu pozostawiają ustawienia otwarte.
@@ -56,6 +64,10 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 - Przycisk Widok zadań obok Start uruchamia systemowy wybór okien i pulpitów wirtualnych przez Windows UI Automation bez symulacji klawiszy. Korzysta z animacji ikon aplikacji i można go wyłączyć w ustawieniach paska. Niezależnie od tego, czy Widok zadań otwiera przycisk, czy skrót Win+Tab, Smooth pozostawia miejsce na pasek przy wybranej krawędzi ekranu.
 
 ## Dane i integracje
+
+- Opcjonalne hooki Codex CLI i Claude Code przekazują do pill zakończenie tury i prośbę o zgodę, a w Claude także oczekiwanie na odpowiedź. Treść sesji pozostaje poza paskiem.
+- Wyspa Home Assistant odczytuje do sześciu encji przez REST. Pierwszą pokazuje na pasku. Windows chroni token przez DPAPI dla użytkownika i adresu serwera.
+- Monitor druku przechowuje historię temperatur dyszy i stołu, wyświetla dostępne numery warstw i miniaturę Moonraker. Powiadamia o przekroczeniu progów 25%, 50%, 75% i potwierdzonym zakończeniu.
 
 - `scripts/discord_setup.py` obsługuje angielskie kategorie i kanały serwera (Information, Development, Community i Lounge), ikony oraz uprawnienia. Regulamin znajduje się w kanale start-here. Osobne webhooki GitHuba przekazują wydania, zgłoszenia i pull requesty. Skrypt `discord_credential.py` pozwala przechowywać token bota w Menedżerze poświadczeń Windows dla bieżącego użytkownika.
 

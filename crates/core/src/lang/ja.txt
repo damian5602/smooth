@@ -671,3 +671,7 @@ Reset island positions = アイランドの位置をリセット
 Reset = リセット
 Islands are locked. Unlock them above to move them. = アイランドはロックされています。移動するには上でロックを解除してください。
 Drag any island anywhere along the bar. Apps stay centered. = 各アイランドをバー上の好きな位置にドラッグできます。アプリは中央に固定されます。
+Save resources in games = ゲーム中のリソースを節約
+High temperature = 高温
+Resource spikes = リソース使用量の急増
+Next round = 次のラウンド

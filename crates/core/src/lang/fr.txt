@@ -669,3 +669,7 @@ Reset island positions = Réinitialiser les positions des îlots
 Reset = Réinitialiser
 Islands are locked. Unlock them above to move them. = Les îlots sont verrouillés. Déverrouillez-les ci-dessus pour les déplacer.
 Drag any island anywhere along the bar. Apps stay centered. = Faites glisser n’importe quel îlot où vous voulez sur la barre. Les applications restent centrées.
+Save resources in games = Économiser les ressources en jeu
+High temperature = Température élevée
+Resource spikes = Pics de consommation
+Next round = Manche suivante

@@ -44,6 +44,7 @@ pub enum Cmd {
     ToggleMute,
     Device(String),
     Session(String, f32),
+    AppStep(Vec<String>, f32),
     SessionMute(String, bool),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
@@ -268,6 +269,19 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     Cmd::ToggleMute => {
                         let m = v.GetMute().is_ok_and(|m| m.as_bool());
                         let _ = v.SetMute(!m, std::ptr::null());
+                    }
+                    Cmd::AppStep(paths, delta) => {
+                        for (_, volume, exe) in controls(d).unwrap_or_default().iter().filter(|c| !c.2.is_empty()) {
+                            if paths.iter().any(|p| p.eq_ignore_ascii_case(exe)) {
+                                if let Ok(now) = volume.GetMasterVolume() {
+                                    let level = (now + delta).clamp(0., 1.);
+                                    let _ = volume.SetMasterVolume(level, std::ptr::null());
+                                    if *delta > 0. {
+                                        let _ = volume.SetMute(false, std::ptr::null());
+                                    }
+                                }
+                            }
+                        }
                     }
                     Cmd::Session(exe, x) => {
                         for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {

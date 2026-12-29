@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Smooth CPU and GPU
+Name[pl]=Smooth · Procesor i grafika
+Comment=Show processor and graphics load, temperature and power
+Comment[pl]=Pokaż obciążenie, temperaturę i pobór energii CPU i GPU
+Icon=smooth-monitor
+Terminal=false
+Categories=System;Monitor;
+Exec=smooth-monitor

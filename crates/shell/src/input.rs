@@ -681,7 +681,14 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if win::held(VK_CONTROL) {
+            if let Some(Act::App(id)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, _)| &s.act) {
+                let paths = self.st.app_paths(id).map(str::to_owned).collect();
+                let _ = self.to.audio.send(audio::Cmd::AppStep(paths, delta as f32 / 120. * 0.02));
+                return;
+            }
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             if slot == Slot::Bar(Island::Pill) && self.st.activities().count() > 1 {
@@ -898,7 +905,7 @@ impl App {
                     }
                     Some(f) if f.secret() => {
                         self.set_field(None);
-                        if f == Field::PrinterKey {
+                        if matches!(f, Field::PrinterKey | Field::HaToken) {
                             self.st.drafts.remove(&f);
                         } else if f == Field::CalDavPassword {
                             self.forget_calendar_password();
@@ -1182,7 +1189,16 @@ impl App {
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
                 if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
-                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
+                    self.act(
+                        if self.st.folder(&id, at.monitor).is_some() {
+                            Act::Open(What::Menu(Menu::Folder(id)))
+                        } else if new {
+                            Act::NewWindow(id)
+                        } else {
+                            Act::App(id)
+                        },
+                        at,
+                    );
                 }
             }
             Key::VolumeUp => self.volume(2),

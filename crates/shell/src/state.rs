@@ -91,6 +91,8 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Folder(String),
+    Group(String),
     App(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.
@@ -149,6 +151,9 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    HaUrl,
+    HaIds,
+    HaToken,
     Calendar,
     CalDavUrl,
     CalDavUser,
@@ -169,7 +174,7 @@ pub enum Field {
 
 impl Field {
     pub fn secret(self) -> bool {
-        matches!(self, Self::WifiPassword | Self::CalDavPassword | Self::PrinterKey)
+        matches!(self, Self::WifiPassword | Self::CalDavPassword | Self::PrinterKey | Self::HaToken)
     }
 }
 
@@ -281,6 +286,7 @@ pub enum Act {
     StartPin(String, bool),
     Uninstall(String),
     HideApp(String),
+    Group(String, Option<String>),
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
@@ -361,6 +367,8 @@ pub enum Act {
     HomePrinter(usize),
     Set(Change),
     Autostart(bool),
+    CounterStrike(bool),
+    Cli(bool, bool),
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
@@ -489,6 +497,7 @@ pub enum Pill {
     Timer,
     Print,
     Download,
+    Transfer(isize, os::tray::Progress),
     Media,
     /// Start time, title and optional calendar colour.
     Next(i64, String, Option<u32>),
@@ -540,8 +549,13 @@ pub struct State {
     pub pill_transition: Option<(Instant, f32, f32)>,
     pub setting_scroll: std::cell::Cell<Option<f32>>,
     pub downloads: Vec<os::downloads::Download>,
+    pub local_notices: VecDeque<(String, String)>,
     pub download_notices: VecDeque<(os::downloads::Download, bool)>,
     pub island_options: Option<Island>,
+    pub league: Option<isize>,
+    pub cs2: Option<isize>,
+    pub cs2_status: os::web::cs2::Status,
+    pub game_status: os::web::league::Match,
     pub stats: os::stats::Stats,
     pub network_apps: Option<Vec<(String, u64)>>,
     pub rate_mode: bool,
@@ -559,6 +573,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub badges: HashMap<isize, Rc<Bitmap>>,
+    pub native: HashMap<isize, os::tray::Progress>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -573,6 +589,8 @@ pub struct State {
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
+    pub assistant: Option<Vec<(String, String)>>,
+    pub ha_query: Option<Instant>,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     pub preview: Option<Rc<Bitmap>>,
@@ -601,6 +619,7 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    pub cli: [bool; 2],
     pub claude_ready: bool,
     pub autostart: bool,
     pub pawnio_busy: bool,
@@ -647,8 +666,13 @@ impl State {
             pill_transition: None,
             setting_scroll: Default::default(),
             downloads: vec![],
+            local_notices: Default::default(),
             download_notices: VecDeque::new(),
             island_options: None,
+            league: None,
+            cs2: None,
+            cs2_status: Default::default(),
+            game_status: Default::default(),
             stats: Default::default(),
             network_apps: Some(vec![]),
             rate_mode: false,
@@ -663,6 +687,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            badges: HashMap::new(),
+            native: HashMap::new(),
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -676,6 +702,8 @@ impl State {
             screen: Default::default(),
             accounts: vec![],
             found: Default::default(),
+            assistant: None,
+            ha_query: None,
             github: vec![],
             update: Update::default(),
             preview: None,
@@ -699,6 +727,7 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            cli: [false; 2],
             claude_ready: false,
             autostart: false,
             pawnio_busy: false,
@@ -853,6 +882,15 @@ impl State {
         }
     }
 
+    pub fn app_paths<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> {
+        std::iter::once(id)
+            .chain(self.app(id).map(|a| a.target.as_str()))
+            .chain(self.wins.iter().filter(move |w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.exe.as_str()))
+            .filter(|s| !s.is_empty())
+    }
+    pub fn explorer_transfer(&self) -> Option<(isize, os::tray::Progress)> {
+        self.wins.iter().filter(|w| w.exe.rsplit('\\').next().is_some_and(|s| s.eq_ignore_ascii_case("explorer.exe"))).find_map(|w| self.native.get(&w.hwnd).map(|p| (w.hwnd, *p)))
+    }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
             return a.name.clone();
@@ -872,10 +910,35 @@ impl State {
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
-        if !self.own_only(monitor) {
-            return self.tasks.clone();
+        let mut tasks =
+            if self.own_only(monitor) { smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor)) } else { self.tasks.clone() };
+        if !self.own_only(monitor) || monitor == self.main {
+            for group in &self.cfg.bar.folders {
+                let mut members = group.iter().filter(|id| tasks.iter().any(|t| t.pinned && &t.id == *id));
+                let Some(head) = members.next() else { continue };
+                let mut windows = Vec::new();
+                tasks.retain(|t| {
+                    let inside = t.pinned && &t.id != head && group.contains(&t.id);
+                    if inside {
+                        windows.extend_from_slice(&t.windows);
+                    }
+                    !inside
+                });
+                if let Some(task) = tasks.iter_mut().find(|t| &t.id == head) {
+                    task.windows.extend(windows);
+                }
+            }
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        tasks
+    }
+    pub fn folder(&self, id: &str, monitor: isize) -> Option<&Vec<String>> {
+        if self.own_only(monitor) && monitor != self.main {
+            return None;
+        }
+        self.cfg.bar.folders.iter().find(|g| {
+            let mut active = g.iter().filter(|p| self.tasks.iter().any(|t| t.pinned && t.id == **p));
+            active.next().is_some_and(|p| p == id) && active.next().is_some()
+        })
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
@@ -958,6 +1021,8 @@ impl State {
             Pill::Code
         } else if let Some(version) = self.update_offer() {
             Pill::UpdateOffer(version)
+        } else if let Some((h, p)) = self.explorer_transfer() {
+            Pill::Transfer(h, p)
         } else if let Some(active) = self.active_pill() {
             match active {
                 Activity::Timer => Pill::Timer,
@@ -1051,6 +1116,19 @@ mod tests {
         assert_eq!(st.sender(&n), exe);
     }
 
+    #[test]
+    fn folders_keep_windows_and_restore_the_underlying_order() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.bar.pins = Some(vec!["first".into(), "second".into()]);
+        st.tasks = vec![Task { id: "first".into(), pinned: true, windows: vec![10] }, Task { id: "second".into(), pinned: true, windows: vec![11, 12] }];
+        st.cfg.bar.group("first", "second");
+        let shown = st.tasks_on(1);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].windows, [10, 11, 12]);
+        assert_eq!(st.folder("first", 1).unwrap().len(), 2);
+        st.cfg.bar.remove_from_folder("first");
+        assert_eq!(st.tasks_on(1).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

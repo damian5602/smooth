@@ -1,7 +1,7 @@
 //! Optional AMD Zen temperature reader. Only the sensor helper loads PawnIO.
 use crate::{apps, util, web};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{s, w, HRESULT, HSTRING, PCSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::*;
@@ -125,6 +125,16 @@ impl Sensor {
         }
     }
 
+    fn energy(&self) -> Option<(u32, u32)> {
+        let read = |msr: u64| {
+            let (mut value, mut count) = (0, 0);
+            unsafe {
+                (self.execute)(self.handle, s!("ioctl_read_msr"), &msr, 1, &mut value, 1, &mut count).ok().ok()?;
+            }
+            (count == 1).then_some(value as u32)
+        };
+        Some((read(0xC001029B)?, (read(0xC0010299)? >> 8) & 31))
+    }
     fn sample(&self) -> Option<f32> {
         let mut raw = 0u64;
         let mut count = 0;
@@ -140,6 +150,12 @@ impl Sensor {
     }
 }
 
+// Low word is temperature. Advertise the extended protocol even on idle polls.
+pub const POWER_CAP: isize = 1 << 30;
+fn package_watts(old: u32, new: u32, unit: u32, secs: f64) -> Option<f64> {
+    let watts = new.wrapping_sub(old) as f64 * 2f64.powi(-(unit as i32)) / secs;
+    (secs > 0. && secs <= 30. && (0.1..=1500.).contains(&watts)).then_some(watts)
+}
 /// The host requests one sample at a time. No addresses, commands or paths come from the UI.
 pub fn serve(h: HWND, pid: u32, session: usize) {
     if h.is_invalid() || pid == 0 || session == 0 {
@@ -159,14 +175,25 @@ pub fn serve(h: HWND, pid: u32, session: usize) {
         send(FAILED);
         return;
     };
-    let mut demand = send(0);
+    let mut previous = None;
+    let mut demand = send(POWER_CAP);
     let mut misses = 0;
     while demand != 0 {
         let mut sample = 0;
-        if demand == 2 {
+        if demand >= 2 {
             if let Some(t) = sensor.sample() {
                 misses = 0;
                 sample = (t * 100.).round() as isize + 1;
+                if demand == 3 {
+                    if let Some((raw, unit)) = sensor.energy() {
+                        let now = Instant::now();
+                        if let Some((old, at)) = previous.replace((raw, now)) {
+                            if let Some(w) = package_watts(old, raw, unit, now.duration_since(at).as_secs_f64()) {
+                                sample |= ((w * 10.).round() as isize) << 16;
+                            }
+                        }
+                    }
+                }
             } else {
                 misses += 1;
                 if misses >= 5 {
@@ -175,7 +202,7 @@ pub fn serve(h: HWND, pid: u32, session: usize) {
                 }
             }
         }
-        demand = send(sample);
+        demand = send(sample | POWER_CAP);
         std::thread::sleep(Duration::from_millis(750));
     }
 }
@@ -191,4 +218,11 @@ mod tests {
         assert_eq!(tctl(0), None);
         assert_eq!(util::sha256(MODULE), "dae74615761b78bdf064dfb3e136252ddcc6fc727d88f14738d0e5800d427a91");
     }
+}
+
+#[test]
+fn energy_rollover() {
+    assert_eq!(package_watts(u32::MAX - 99, 100, 1, 2.), Some(50.));
+    assert_eq!(package_watts(100, 50, 16, 2.), None);
+    assert_eq!(package_watts(50, 150, 1, 31.), None);
 }

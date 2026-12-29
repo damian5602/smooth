@@ -13,6 +13,8 @@ Pin this standalone launcher to your desktop panel or dock. Clicking it opens th
 
 ## Install
 
+For the monitor and automatic updates, follow the [current Linux installation guide](../README.md). The instructions below cover the standalone launcher.
+
 Choose one method. GNOME, KDE and Cinnamon need `dbus-send` in the desktop session. Xfce uses `xfce4-popup-windowmenu`. If available, `notify-send` displays errors.
 
 - **Current user** — Extract the archive, open a terminal in the folder containing `install.sh` and run `sh install.sh`. No root permissions are needed. Files go under `$XDG_DATA_HOME` or `~/.local/share`.

@@ -671,3 +671,7 @@ Reset island positions = Ada konumlarını sıfırla
 Reset = Sıfırla
 Islands are locked. Unlock them above to move them. = Adalar kilitli. Taşımak için yukarıdan kilidi açın.
 Drag any island anywhere along the bar. Apps stay centered. = Herhangi bir adayı çubuk boyunca istediğiniz yere sürükleyin. Uygulamalar ortada sabit kalır.
+Save resources in games = Oyun sırasında kaynak tasarrufu
+High temperature = Yüksek sıcaklık
+Resource spikes = Ani kaynak kullanımı artışları
+Next round = Sonraki tur

@@ -7,19 +7,22 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/damian5602/smooth/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="https://discord.gg/CBC4t98Etr">Join the Smooth Discord</a></p>
 
-**Linux** · [Download Smooth Task View](https://github.com/damian5602/smooth/releases/tag/linux-task-view-v0.6.25) · [Setup guide](linux/task-view/README.md)
+**Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-Smooth Task View is a standalone launcher for GNOME, KDE Plasma, Cinnamon and Xfce. The full Smooth bar runs on Windows 11.
+## [What's new in 0.6.26](docs/releases/0.6.26.md)
 
-## [What's new in 0.6.25](docs/releases/0.6.25.md)
+On Windows, group pins, adjust app volume with Ctrl and the mouse wheel, and follow transfers, game scores and respawn times on app icons. [See the setup guide](docs/windows-features.md) for CS2, League of Legends, Epic, Home Assistant, Codex CLI, Claude Code, printers and hardware monitoring.
 
-Track [Chrome, Edge, Brave and Firefox downloads](#browser-downloads-without-extensions) without installing an extension.
-The pill shows progress and time remaining when the total size is known. Open Home to see transfer speeds.
+![Windows app bar with sample badges, microphone activity, respawn timer and game scores](docs/images/game-status.png)
+
+Linux includes a CPU/GPU monitor and a Task View launcher for GNOME, KDE Plasma, Cinnamon and Xfce. Per-user installations update automatically. The full bar runs on Windows 11.
 
 <p align="center">
-  <img src="docs/releases/0.6.25/preview.png" width="57%" alt="Browser download switches in Notifications settings">
-  <img src="docs/releases/0.6.23/preview.png" width="39%" alt="Steam and Edge downloads in the home panel">
+  <img src="docs/images/printer-history.png" width="48%" alt="Windows print progress and temperature history">
+  <img src="docs/releases/0.6.26/linux.png" width="45%" alt="Linux CPU and GPU monitor with sample readings">
 </p>
+
+## Smooth for Windows
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. A small guard helps restore the taskbar. Optional hardware readers run separately.
@@ -123,6 +126,8 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
+*Settings → Notifications → CLI* connects Codex CLI and Claude Code to the pill. [How to enable and remove the hooks](docs/windows-features.md#terminal-notifications).
+
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
@@ -215,7 +220,7 @@ The version shown above is an example. Click the version to read the release not
 **Dismiss** skips that version across restarts. You can still install it from **Settings → About**.
 Smooth can restore its previous executable if startup fails.
 
-![The release notes window](docs/releases/0.6.25/news.png)
+![The release notes window](docs/releases/0.6.26/news.png)
 
 ## Optional integrations
 
@@ -237,6 +242,7 @@ Updating the user copy leaves these privileged components in place.
 
 - [Original Smooth](https://github.com/fursonek/smooth) by fursonek and the Smooth contributors. [GPL-3.0-only](LICENSE).
 - [Manual island positions and locking, PR #700](https://github.com/fursonek/smooth/pull/700) by raizelkisuke. Adapted for Task View, printer visibility and expanding widgets.
+- [App badges, PR #1040](https://github.com/fursonek/smooth/pull/1040) by Marco Fariña and [app progress, PR #1549](https://github.com/fursonek/smooth/pull/1549) by MihCWats. Smooth adapts their tray code to this fork's download rings.
 - [Tray icon recovery, PR #1194](https://github.com/fursonek/smooth/pull/1194) by MihCWats.
 - [Wallpaper Engine report #545](https://github.com/fursonek/smooth/issues/545) and [input window fix #415](https://github.com/fursonek/smooth/pull/415). This fork also keeps the visual overlay narrower than the monitor.
 - [Fork source and changes](https://github.com/damian5602/smooth) maintained by damian5602. See [release notes](CHANGELOG.md).
@@ -244,6 +250,8 @@ Updating the user copy leaves these privileged components in place.
 - [PawnIO.Modules 0.2.12](crates/platform/vendor/pawnio/README.md) by namazso. The signed AMD module and corresponding source are included under [LGPL-2.1-or-later](crates/platform/vendor/pawnio/COPYING).
 
 ## What it costs
+
+These measurements predate 0.6.26. New sensors and game integrations may change the results.
 
 Smooth averaged **89 MiB of RAM** in a test profile using Windows Search and **324 MiB** in a daily-use
 profile with **4.8 million files and folders** in the [built-in index](#file-indexing).
@@ -284,6 +292,7 @@ instead of 3.22 seconds. The median time for a `smooth` query rose from 47 to 53
 While Smooth 0.6.24 or later is running, run `smooth.exe --diagnostics`. Smooth writes a local snapshot to
 `%LOCALAPPDATA%\Smooth\memory.json`. If `index_scanning` is `true`, request a fresh snapshot after the scan finishes.
 The report breaks down the index, icons, previews and other buffers. Their sizes only account for part of the working set.
+Smooth also reports cumulative CPU milliseconds for currently running threads, grouped by name in `live_thread_cpu_ms`. Compare two snapshots for the same running workers. Threads that have exited are absent.
 
 ## Privacy
 
@@ -328,6 +337,14 @@ transfers refresh every 750 ms. Very short downloads can finish between checks. 
 only when the partial file disappears and a matching final file appears or changes. An explicit error from
 Firefox can trigger a failure notification.
 
+### Download rings on app icons
+
+![The app bar showing simultaneous Firefox and Steam downloads](docs/images/app-downloads.png)
+
+Open and pinned apps show a ring for the first active download from each client, even while the pill shows something else.
+A dashed ring means the total progress is unknown. Hover over the app icon for the file or game name and percentage.
+Pinning a hidden app again brings it back to the bar.
+
 ## Game downloads
 
 ![Steam download with the client icon and remaining time](docs/releases/0.6.23/pill-download.png)
@@ -341,6 +358,8 @@ Active Steam transfers refresh every two seconds. Other active downloads refresh
 Turn the download monitor on or off under **Settings → Notifications → Downloads**. The pill shows the game, launcher, progress and an estimated time remaining when available. Click the pill to open Home. Click a download notification to return to the launcher window when available. The pill can notify you with a chime on completion or failure, subject to notification and focus settings.
 
 Smooth skips Steamworks Common Redistributables. For a single active Steam game, ≈ before the percentage marks an estimate from Steam process writes since the latest checkpoint. Each new checkpoint replaces the estimate. Smooth reads local Steam manifests, chunk progress journals and content logs, Epic Games Launcher logs and pending installation metadata, and Heroic installation logs. For a fresh Epic installation, the sizes of staged files can provide an approximate percentage. ETA depends on observed changes or a value supplied by the launcher. GOG Galaxy, Battle.net, Ubisoft Connect, EA app, Riot Client and Xbox support is limited to percentages exposed in window titles. For those clients only an observed transition to 100% triggers a completion alert. Closing a window or pausing a transfer does not count as completion.
+
+Smooth also reads the [Epic 0.139.0 queue and accessible progress controls](docs/windows-features.md#epic-games-launcher). Support for older Epic launchers remains available.
 
 ## Accessory batteries
 
@@ -376,7 +395,9 @@ The network widget lists up to five apps by downloaded bytes over the past minut
 Under *Settings → Bar → Processor*, choose whether to show the GPU and a chart on the bar. Hover over the expanded
 history to see a reading and its time. Temperature readings depend on the sensors available on your hardware.
 
-![CPU and GPU readings](docs/releases/0.6.22/widget-cpu-gpu.png)
+Smooth shows power readings where available, temperature warnings and per-app CPU and memory spike detection.
+
+![CPU and GPU readings with power history](docs/images/power-history.png)
 
 On supported AMD Zen processors, open Settings → Bar → Processor and enable PawnIO. If you already enabled it in an earlier build, click **Set up**. Installing a missing PawnIO driver requires separate confirmation.
 
@@ -403,6 +424,10 @@ A manual JPEG or MJPEG URL overrides automatic camera discovery. PrusaLink needs
 With several printers, the bar prioritizes printing, then paused jobs, then faults. Select a different printer in the
 open widget to keep watching it. A confirmed finish or fault after a printing or paused report triggers a single alert.
 Click the alert to open the affected printer. A lost connection or a return to idle alone does not trigger an alert.
+
+Smooth shows layer counts, nozzle and bed history, milestone alerts and Moonraker model thumbnails where available.
+
+![Printer layer and temperature history](docs/images/printer-history.png)
 
 ## Calendars
 

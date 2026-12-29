@@ -672,3 +672,7 @@ Reset island positions = Đặt lại vị trí đảo
 Reset = Đặt lại
 Islands are locked. Unlock them above to move them. = Các đảo đang bị khóa. Mở khóa ở trên để di chuyển.
 Drag any island anywhere along the bar. Apps stay centered. = Kéo bất kỳ đảo nào đến vị trí bạn muốn trên thanh. Ứng dụng luôn ở giữa.
+Save resources in games = Tiết kiệm tài nguyên khi chơi game
+High temperature = Nhiệt độ cao
+Resource spikes = Mức sử dụng tài nguyên tăng đột biến
+Next round = Vòng tiếp theo

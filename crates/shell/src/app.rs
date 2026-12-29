@@ -47,6 +47,20 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
     }
 }
 
+fn heat_crossing(hot: &mut bool, t: f32, limit: f32) -> bool {
+    let was = *hot;
+    if t >= limit {
+        *hot = true;
+    } else if t <= limit - 5. {
+        *hot = false;
+    }
+    !was && *hot
+}
+#[test]
+fn heat_alert_rearms_only_after_cooling() {
+    let mut hot = false;
+    assert_eq!([90., 91., 89., 90., 85., 90.].map(|t| heat_crossing(&mut hot, t, 90.)), [true, false, false, false, false, true]);
+}
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
@@ -83,6 +97,7 @@ pub enum Tick {
     Weather,
     Calendars,
     Github,
+    Assistant,
     Printers,
     Downloads,
     Limits,
@@ -148,6 +163,8 @@ pub struct Services {
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
     pub downloads: Option<Sender<jobs::LauncherTitles>>,
+    cs2: Option<Sender<()>>,
+    league: Option<Sender<()>>,
     pub clips: Sender<()>,
     pub loader: Loader,
     pub index: Option<os::files::Index>,
@@ -223,6 +240,9 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
+    saving: bool,
+    hot: [bool; 2],
+    last_spike: Option<Instant>,
     visible: bool,
     /// How often the computer was measured since the numbers came into view.
     looks: u32,
@@ -292,6 +312,8 @@ impl App {
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
             downloads: None,
+            cs2: None,
+            league: None,
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
             index: None,
@@ -334,6 +356,9 @@ impl App {
             task_view: None,
             revealed: None,
             game: false,
+            saving: false,
+            hot: [false; 2],
+            last_spike: None,
             visible: true,
             looks: 0,
             listening: None,
@@ -375,7 +400,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Downloads, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Assistant, Tick::Limits, Tick::Agents, Tick::Downloads, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -413,7 +438,18 @@ impl App {
             "pid": std::process::id(), "time_unix": util::now(),
             "process_bytes":{"working_set":m.WorkingSetSize,"private":m.PrivateUsage,"peak_working_set":m.PeakWorkingSetSize},
             "index_scanning":st.index.scanning, "index":index,
-            "buffer_bytes":{"icons":icons,"wallpaper":wallpaper,"album_cover":cover,
+            "live_thread_cpu_ms":os::stats::worker_ms(),
+            "cs2":st.cs2.map(|_|match st.cs2_status{
+                os::web::cs2::Status::Connecting=>"connecting",os::web::cs2::Status::Disconnected=>"disconnected",
+                os::web::cs2::Status::Menu=>"menu",os::web::cs2::Status::Match(_)=>"match",
+            }),
+            "buffer_bytes":{"icons":icons,
+                "task_badges":st.badges.values().map(pixels).sum::<usize>(),
+                "printer_thumbnails":st.printers.models.values().map(pixels).sum::<usize>(),
+                "printer_history":st.printers.temperatures.values().map(|q|q.capacity()*size_of::<[Option<f64>;2]>()).sum::<usize>(),
+                "downloads":st.downloads.capacity()*size_of::<os::downloads::Download>()+st.downloads.iter().map(|d|d.name.capacity()).sum::<usize>(),
+                "process_list":st.top.capacity()*size_of::<os::stats::Process>()+st.top.iter().map(|p|p.exe.capacity()).sum::<usize>(),
+                "home_assistant":st.assistant.iter().flatten().map(|(k,v)|k.capacity()+v.capacity()).sum::<usize>(),"wallpaper":wallpaper,"album_cover":cover,
                 "camera":st.printers.image.as_ref().map_or(0,pixels),"release_image":st.preview.as_ref().map_or(0,pixels),
                 "apps":apps,"windows":windows,"calendar_events":events,"notifications":notes,"stats_history":history}
         });
@@ -565,8 +601,17 @@ impl App {
         }
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
         let on_bar = self.on_show() && self.st.cfg.bar.order.iter().any(measured);
-        if let Some(ms) = measure_every(on_bar, widget.is_some_and(|i| measured(&i)), self.game, self.looks) {
-            if !self.waiting(Tick::Stats) {
+        let opened = widget.is_some_and(|i| measured(&i));
+        if let Some(mut ms) = measure_every(on_bar, opened, self.saving, self.looks) {
+            if ms == 2000 {
+                let s = &self.st.stats;
+                if s.cpu > 0.8 || s.gpu.unwrap_or_default() > 0.8 || self.hot.contains(&true) {
+                    ms = 1000;
+                } else if self.st.history.len() >= 4 && self.st.history.iter().rev().take(4).all(|s| s.cpu < 0.12 && s.gpu.unwrap_or_default() < 0.15 && s.down + s.up < 65536.) {
+                    ms = 5000;
+                }
+            }
+            if opened || !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
         } else {
@@ -636,6 +681,11 @@ impl App {
                 let cpu = widget == Some(Island::Cpu) || bar && self.st.cfg.bar.order.contains(&Island::Cpu);
                 win::SAMPLE_CPU.set(cpu && win::SENSOR.get() != 0);
                 let ask = StatsAsk {
+                    spikes: !self.saving
+                        && self.st.cfg.alerts.spikes
+                        && self.st.cfg.alerts.in_pill
+                        && !self.quiet()
+                        && (cpu || widget == Some(Island::Memory) || bar && self.st.cfg.bar.order.contains(&Island::Memory)),
                     network: widget == Some(Island::Network) && !self.st.rate_mode,
                     rates: win::SAMPLE_NETWORK.take(),
                     cpu,
@@ -764,6 +814,28 @@ impl App {
                     let _ = self.to.downloads.get_or_insert_with(|| jobs::downloads(&self.link)).send((titles, alerts.torrent_port, browsers));
                 }
             }
+            Tick::Assistant => {
+                if let Some(cfg) = self.st.cfg.feeds.assistant.clone() {
+                    let open = self.panel() == Some(&What::Widget(Island::Assistant));
+                    if self.st.ha_query.is_none() && (open || self.st.cfg.bar.order.contains(&Island::Assistant) || self.shown.settings.is_some()) {
+                        let token = Instant::now();
+                        self.st.ha_query = Some(token);
+                        self.dirty |= topic::VIEW | topic::GITHUB;
+                        let link = self.link.clone();
+                        util::thread("home-assistant", move || link.send(Msg::Assistant(token, os::web::assistant::states(&cfg))));
+                    }
+                    self.after(
+                        Tick::Assistant,
+                        if open {
+                            10000
+                        } else if self.saving {
+                            120000
+                        } else {
+                            60000
+                        },
+                    );
+                }
+            }
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
@@ -780,7 +852,7 @@ impl App {
                     self.agents_at = now;
                     jobs::agents(&self.link);
                 }
-                self.after(Tick::Agents, 2000);
+                self.after(Tick::Agents, if self.saving { 8000 } else { 2000 });
             }
             Tick::Agents => {
                 (self.agents_at, self.st.agents) = (None, None);
@@ -950,6 +1022,20 @@ impl App {
                 None => self.memory_report(serde_json::Value::Null),
             },
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Call(c) => {
+                if !self.quiet() && self.st.cfg.alerts.in_pill {
+                    let client = if matches!(c, Call::CodexDone | Call::CodexApproval) { "Codex CLI" } else { "Claude Code" };
+                    let msg = match c {
+                        Call::ClaudeIdle => tr("Waiting for your answer"),
+                        Call::CodexDone | Call::ClaudeDone => tr("Finished"),
+                        _ => tr("Waiting for your permission"),
+                    };
+                    if self.st.local_notices.len() < 16 {
+                        self.st.local_notices.push_back((client.into(), msg.into()));
+                        self.next_notice();
+                    }
+                }
+            }
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -1178,9 +1264,13 @@ impl App {
                         if transition.is_some() {
                             self.after(Tick::DownloadFrame, 25);
                         }
-                        self.dirty |= topic::PILL;
+                        self.dirty |= topic::PILL | topic::DOWNLOADS;
                     }
-                    self.at(Tick::Downloads, report.next_poll);
+                    if self.saving && self.st.downloads.is_empty() {
+                        self.after(Tick::Downloads, 10000);
+                    } else {
+                        self.at(Tick::Downloads, report.next_poll);
+                    }
                     if !self.quiet() && self.st.cfg.alerts.in_pill {
                         self.st.download_notices.extend(report.notices);
                         self.next_notice();
@@ -1269,9 +1359,10 @@ impl App {
                     self.say("PawnIO", tr("That did not work"));
                 }
             }
-            Msg::Stats(mut s, top) => {
-                if let Some((_, t)) = win::TCTL.get().filter(|(at, _)| at.elapsed().as_secs() < 4) {
+            Msg::Stats(mut s, top, spike) => {
+                if let Some((_, t, power)) = win::TCTL.get().filter(|(at, ..)| at.elapsed().as_secs() < 8) {
                     s.temperature = Some(t);
+                    s.cpu_watts = power;
                 }
                 if st.history.back().is_some_and(|last| s.at.abs_diff(last.at) > 10) {
                     st.history.clear();
@@ -1281,6 +1372,8 @@ impl App {
                     temperature: s.temperature,
                     gpu: s.gpu,
                     gpu_temperature: s.gpu_temperature,
+                    cpu_watts: s.cpu_watts,
+                    gpu_watts: s.gpu_watts,
                     at: s.at,
                     down: s.down,
                     up: s.up,
@@ -1289,11 +1382,26 @@ impl App {
                 if st.history.len() > HISTORY {
                     st.history.pop_front();
                 }
+                let notify = st.cfg.alerts.in_pill && !st.quiet();
+                for (i, (name, temp, limit)) in [("CPU", s.temperature, 90.), ("GPU", s.gpu_temperature, 85.)].into_iter().enumerate() {
+                    if let Some(t) = temp {
+                        if heat_crossing(&mut self.hot[i], t, limit) && notify && st.cfg.alerts.heat {
+                            st.local_notices.push_back((tr("High temperature").into(), format!("{name} · {t:.0} °C")));
+                        }
+                    }
+                }
+                if let Some(info) = spike.filter(|_| notify && st.cfg.alerts.spikes && self.last_spike.is_none_or(|t| t.elapsed().as_secs() >= 60)) {
+                    self.last_spike = Some(Instant::now());
+                    st.local_notices.push_back((tr("Resource spikes").into(), info));
+                }
                 st.stats = s;
                 if let Some(t) = top {
                     st.top = t;
                 }
                 self.dirty |= topic::STATS;
+                if !st.local_notices.is_empty() {
+                    self.next_notice();
+                }
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
@@ -1427,6 +1535,31 @@ impl App {
                 if matches!(st.discovery, Discovery::Searching(id) if id == request) {
                     st.discovery = Discovery::Finished(result);
                     self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::CounterStrike(h, result) => {
+                if st.cs2 == Some(h) {
+                    match result {
+                        Ok(status) => st.cs2_status = status,
+                        Err(e) => {
+                            st.cs2_status = os::web::cs2::Status::Disconnected;
+                            self.say("Counter-Strike 2", &e);
+                        }
+                    }
+                    self.dirty |= topic::APPS | topic::VIEW;
+                }
+            }
+            Msg::League(h, value) => {
+                if st.league == Some(h) && st.game_status != value.unwrap_or_default() {
+                    st.game_status = value.unwrap_or_default();
+                    self.dirty |= topic::APPS;
+                }
+            }
+            Msg::Assistant(token, data) => {
+                if st.ha_query == Some(token) {
+                    st.ha_query = None;
+                    st.assistant = data;
+                    self.dirty |= topic::GITHUB | topic::VIEW;
                 }
             }
             Msg::Github(v) => {
@@ -1676,6 +1809,8 @@ impl App {
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
+            self.st.native.clear();
+            self.st.badges.clear();
         }
         self.reserve();
     }
@@ -1780,7 +1915,48 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        let game =
+            |name: &str| list.iter().find(|w| w.exe.rsplit(['/', '\\']).next().is_some_and(|s| s.eq_ignore_ascii_case(name)) && tasks.iter().any(|t| t.windows.contains(&w.hwnd))).map(|w| w.hwnd);
+        let league = game("League of Legends.exe").filter(|_| st.cfg.games.league);
+        let cs2 = game("cs2.exe").filter(|_| st.cfg.games.cs2);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if st.cs2 != cs2 {
+            st.cs2 = cs2;
+            st.cs2_status = Default::default();
+            self.to.cs2 = cs2.map(|h| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let link = self.link.clone();
+                util::thread("cs2", move || {
+                    if let Err(e) = os::web::cs2::listen(rx, |score| link.send(Msg::CounterStrike(h, Ok(score)))) {
+                        link.send(Msg::CounterStrike(h, Err(e.to_string())));
+                    }
+                });
+                tx
+            });
+        }
+        if st.league != league {
+            st.league = league;
+            st.game_status = Default::default();
+            self.to.league = league.map(|h| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let link = self.link.clone();
+                util::thread("league", move || {
+                    let mut last = None;
+                    loop {
+                        let value = os::web::league::current();
+                        if last != value {
+                            link.send(Msg::League(h, value));
+                            last = value;
+                        }
+                        let delay = if value.is_none() { 4000 } else { 950 };
+                        if !matches!(rx.recv_timeout(Duration::from_millis(delay)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                            break;
+                        }
+                    }
+                });
+                tx
+            });
+        }
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -1838,7 +2014,8 @@ impl App {
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
             wins::fullscreen(front).is_some() && known || wins::game_running()
         };
-        let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
+        let front_is_shell_overlay = (self.game || self.saving) && !front_is_game && wins::shell_overlay(front);
+        self.saving = step_aside_game(self.st.cfg.games.save_resources, self.saving, !covered.is_empty(), front_is_game, front_is_shell_overlay);
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
         if game != self.game {
             self.game = game;
@@ -2132,6 +2309,7 @@ impl App {
                 self.update_preview();
             }
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Assistant) => self.later(Tick::Assistant, 0),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -2149,9 +2327,14 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                if let Some(ha) = &c.feeds.assistant {
+                    self.st.drafts.insert(Field::HaUrl, TextBox::new(&ha.url));
+                    self.st.drafts.insert(Field::HaIds, TextBox::new(&ha.entities.join(", ")));
+                }
                 self.st.drafts.insert(Field::TorrentPort, TextBox::new(&c.alerts.torrent_port.to_string()));
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+                self.st.cli = [true, false].map(crate::install::cli::ready);
             }
             _ => {}
         }
@@ -2215,6 +2398,7 @@ impl App {
     }
 
     pub fn forget_calendar_password(&mut self) {
+        self.st.drafts.remove(&Field::HaToken);
         self.st.drafts.remove(&Field::CalDavPassword);
         self.st.discovery = Discovery::Idle;
     }
@@ -2311,6 +2495,11 @@ impl App {
         let Some((i, phase, detail)) = self.st.printers.notices.pop_front() else {
             if self.quiet() || !self.st.cfg.alerts.in_pill {
                 self.st.download_notices.clear();
+                self.st.local_notices.clear();
+            }
+            if let Some((title, body)) = self.st.local_notices.pop_front() {
+                self.say(&title, &body);
+                return;
             }
             if let Some((item, failed)) = self.st.download_notices.pop_front() {
                 let body = if item.name.is_empty() { item.source.into() } else { format!("{} · {}", item.source, item.name) };
@@ -2325,7 +2514,16 @@ impl App {
         let name = &self.st.cfg.bar.printers[i].name;
         let body = if detail.is_empty() { name.clone() } else { format!("{name} · {detail}") };
         let failed = phase == os::web::printer::Phase::Fault;
-        self.say(if failed { tr("Print failed") } else { tr("Print finished") }, &body);
+        self.say(
+            if failed {
+                tr("Print failed")
+            } else if phase == os::web::printer::Phase::Printing {
+                tr("3D printers")
+            } else {
+                tr("Print finished")
+            },
+            &if phase == os::web::printer::Phase::Finished { format!("{body} · 100%") } else { body },
+        );
         if let Some(t) = &mut self.st.toast {
             t.to = To::Printer { index: i, failed };
         }
@@ -2406,6 +2604,14 @@ impl App {
 
     fn tray(&mut self, e: tray::Event) {
         match e {
+            tray::Event::Badges(all) => {
+                self.st.badges = all.into_iter().map(|(h, p)| (h, Bitmap::new(p.w, p.h, p.bgra.clone()))).collect();
+                self.dirty |= topic::APPS;
+            }
+            tray::Event::Progress(all) => {
+                self.st.native = all;
+                self.dirty |= topic::PILL | topic::DOWNLOADS;
+            }
             tray::Event::Icons(v) => {
                 self.st.update_tray(v);
                 self.dirty |= topic::TRAY;
@@ -2718,14 +2924,23 @@ impl App {
                 self.dirty |= topic::NOTES;
             }
         }
+        if was.feeds.assistant != now.feeds.assistant {
+            self.st.ha_query = None;
+            self.st.assistant = None;
+            self.later(Tick::Assistant, 0);
+        }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
             self.later(Tick::Github, 0);
         }
-        if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
+        let bar_pins_changed = was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps;
+        if was.games != now.games {
+            self.look_around();
+        }
+        if bar_pins_changed || was.games != now.games {
             self.windows();
         }
-        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
+        if bar_pins_changed || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
         if was.bar.gpu != now.bar.gpu || was.bar.order != now.bar.order || was.bar.disk != now.bar.disk && now.bar.order.contains(&Island::Disk) {
