@@ -27,7 +27,7 @@ Use `"$app" auto-off` to disable background checks, `"$app" auto-on` to resume t
 
 ## Debian or Ubuntu system package
 
-Alternatively, download `smooth-task-view_0.7.29_all.deb` from the [release](https://github.com/damian5602/smooth/releases/tag/v0.7.29) and run `sudo apt install ./smooth-task-view_0.7.29_all.deb`. This upgrades the earlier Task View package and includes the monitor. Install subsequent packages the same way. The system package leaves updates to the package manager. Use `sudo apt remove smooth-task-view` to remove it. Choose one installation method to avoid duplicate launchers.
+Alternatively, download `smooth-task-view_0.7.30_all.deb` from the [release](https://github.com/damian5602/smooth/releases/tag/v0.7.30) and run `sudo apt install ./smooth-task-view_0.7.30_all.deb`. This upgrades the earlier Task View package and includes the monitor. Install subsequent packages the same way. The system package leaves updates to the package manager. Use `sudo apt remove smooth-task-view` to remove it. Choose one installation method to avoid duplicate launchers.
 
 ## Sensors and Waybar
 

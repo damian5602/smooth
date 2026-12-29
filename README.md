@@ -9,11 +9,11 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 **Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-## [What's new in 0.7.29](docs/releases/0.7.29.md)
+## [What's new in 0.7.30](docs/releases/0.7.30.md)
 
-Smooth retries clipboard reads when another app is busy. On smaller screens, scroll the settings sidebar with the wheel or the arrows below the list. Hold **Ctrl** and scroll over an app icon to adjust its volume without moving the icon under the pointer.
+Discord and RustCord icons now count desktop alerts when the window title has no number. Smooth checks for new alerts as soon as Windows signals a change. On Windows 10, a second check catches missed signals.
 
-![Privacy settings with a scrollable sidebar on a short screen](docs/releases/0.7.29/preview.png)
+![Discord and RustCord icons with sample notification counts](docs/releases/0.7.30/preview.png)
 
 ## Windows and Linux features
 
@@ -230,7 +230,7 @@ The version shown above is an example. Click the version to read the release not
 **Dismiss** skips that version across restarts. You can still install it from **Settings → About**.
 Smooth can restore its previous executable if startup fails.
 
-![The release notes window](docs/releases/0.7.29/news.png)
+![The release notes window](docs/releases/0.7.30/news.png)
 
 ## Optional integrations
 

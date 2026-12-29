@@ -175,6 +175,31 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cycle_pill(-i32::from(steps));
             What::Island(Island::Pill)
         }
+        "apps-chat" | "pill-chat" => {
+            st.tasks.truncate(2);
+            st.notes.clear();
+            let rustcord = format!(r"{}\Programs\RustCord\rustcord.exe", std::env::var("LOCALAPPDATA").unwrap_or_default());
+            for (app, id, count) in [("Discord", "com.squirrel.Discord.Discord", 3), ("RustCord", rustcord.as_str(), 1)] {
+                st.tasks.push(Task { id: id.into(), pinned: true, windows: vec![] });
+                for body in ["See you at six!", "Are you joining?", "Game night today"].iter().take(count) {
+                    st.notes.push(os::notify::Note {
+                        id: st.notes.len() as u32 + 1,
+                        app: app.into(),
+                        aumid: id.into(),
+                        title: "Alex".into(),
+                        body: (*body).into(),
+                        at: st.now,
+                        face: None,
+                        link: None,
+                    });
+                }
+            }
+            st.chat_badges.sync(&[], &st.notes, &mut vec![]);
+            if name == "pill-chat" {
+                return pick(st, "pill-toast");
+            }
+            What::Island(Island::Apps)
+        }
         "apps-games" => {
             st.tasks.truncate(3);
             st.cfg.bar.folders = vec![vec![st.tasks[1].id.clone(), st.tasks[2].id.clone()]];
