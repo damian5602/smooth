@@ -689,9 +689,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Assistant => {
-            f.icon(g::HOME, 15., c.accent);
+            let first = st.assistant.as_ref().and_then(|v| v.first());
+            let light = first.and_then(|e| st.lights.preview(e));
+            f.icon(if light.is_some() { g::BULB } else { g::HOME }, 15., if light.is_some_and(|l| l.on) { c.warn } else { c.accent });
             f.gap(6.);
-            let s = st.assistant.as_ref().and_then(|v| v.first()).map_or("—", |r| r.1.as_str());
+            let s = first.map_or_else(|| "—".to_owned(), |e| crate::ha::label(e, light));
             f.text(&s.chars().take(12).collect::<String>(), 13., 600, c.text);
         }
         Island::Github => {

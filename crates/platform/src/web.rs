@@ -66,7 +66,8 @@ pub fn torrents(port: u16) -> Result<Vec<serde_json::Value>> {
 enum Request<'a> {
     League,
     Local,
-    Assistant(&'a str),
+    Assistant(&'a str, Option<&'a str>),
+    Auth(&'a str),
     Public,
     Dav(DavRequest<'a>),
     Printer(&'a str, Option<&'static str>),
@@ -74,7 +75,7 @@ enum Request<'a> {
 }
 
 fn request(url: &str, limit: usize, mut so_far: impl FnMut(usize), kind: Request) -> Result<Vec<u8>> {
-    let device = matches!(kind, Request::Printer(..) | Request::Camera | Request::Local | Request::League | Request::Assistant(_));
+    let device = matches!(kind, Request::Printer(..) | Request::Camera | Request::Local | Request::League | Request::Assistant(..) | Request::Auth(_));
     let camera = matches!(kind, Request::Camera);
     let motion = matches!(kind, Request::Printer(_, Some(_)));
     let started = std::time::Instant::now();
@@ -105,7 +106,7 @@ fn request(url: &str, limit: usize, mut so_far: impl FnMut(usize), kind: Request
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let method = match &kind {
             Request::Dav(q) => q.method,
-            Request::Printer(_, Some(_)) => w!("POST"),
+            Request::Printer(_, Some(_)) | Request::Assistant(_, Some(_)) | Request::Auth(_) => w!("POST"),
             _ => w!("GET"),
         };
         let r = Handle::new(WinHttpOpenRequest(c.0, method, &path, None, None, std::ptr::null(), if secure { WINHTTP_FLAG_SECURE } else { Default::default() }))?;
@@ -118,7 +119,7 @@ fn request(url: &str, limit: usize, mut so_far: impl FnMut(usize), kind: Request
                 // Riot serves a self-signed certificate only on this loopback connection.
                 WinHttpSetOption(Some(r.0), WINHTTP_OPTION_SECURITY_FLAGS, Some(&(SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_CN_INVALID).to_ne_bytes()))?;
             }
-            if let Request::Assistant(token) = &kind {
+            if let Request::Assistant(token, _) = &kind {
                 let header = HSTRING::from(format!("Authorization: Bearer {token}\r\n"));
                 WinHttpAddRequestHeaders(r.0, &header, WINHTTP_ADDREQ_FLAG_ADD)?;
             }
@@ -136,7 +137,11 @@ fn request(url: &str, limit: usize, mut so_far: impl FnMut(usize), kind: Request
             let n = q.body.len() as u32;
             WinHttpSendRequest(r.0, Some(&headers), Some(q.body.as_ptr().cast()), n, n, 0)?;
             207
-        } else if let Request::Printer(_, Some(body)) = kind {
+        } else if let Request::Auth(body) = kind {
+            let n = body.len() as u32;
+            WinHttpSendRequest(r.0, Some(&HSTRING::from("Content-Type: application/x-www-form-urlencoded\r\n")), Some(body.as_ptr().cast()), n, n, 0)?;
+            200
+        } else if let Request::Printer(_, Some(body)) | Request::Assistant(_, Some(body)) = kind {
             let n = body.len() as u32;
             WinHttpSendRequest(r.0, Some(&HSTRING::from("Content-Type: application/json\r\n")), Some(body.as_ptr().cast()), n, n, 0)?;
             200

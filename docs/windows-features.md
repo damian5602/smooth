@@ -1,4 +1,4 @@
-# Windows features in Smooth 0.6.26
+# Windows features in Smooth 0.6.27
 
 Smooth rendered the screenshots with sample data. The game icons use initials in the preview.
 
@@ -39,11 +39,37 @@ Turn each switch off to remove the corresponding Smooth entries. Other hooks and
 
 ## Home Assistant
 
-![Selected Home Assistant sensors](images/home-assistant.png)
+### Light controls
 
-Open **Settings → Weather and accounts → Home Assistant**. Enter the HTTPS base URL, one to six comma-separated entity IDs such as `sensor.office_temperature, sensor.office_power` and a long-lived access token. Select **Connect**. Local testing also accepts HTTP on `127.0.0.1` with an explicit port. Windows DPAPI protects the token for the current user and endpoint.
+![Home Assistant light tiles with sample brightness levels](images/home-assistant.png)
 
-The first value appears on the bar. The widget shows all selected [entity states](https://developers.home-assistant.io/docs/api/rest/) and units. It reads them every 10 seconds while open, every minute on the bar and every two minutes while saving resources in a game. Access is read-only.
+Click a light tile to turn it on or off. Scroll over a dimmable light to adjust brightness in steps of five percentage points. Scrolling up from off starts at 5%. Going down to zero turns the lamp off. Lights with a brightness bar support this control. Simple on/off lights ignore the wheel.
+
+Open **Edit entities** at the bottom of the widget or in **Weather and accounts**. Use **Add**, the trash icon and the up/down arrows to change the selection and order. The first entry appears on the bar. **Apply** saves the list after checking the readings. The gear opens connection settings.
+
+
+### Setup wizard
+
+Open **Settings → Weather and accounts → Home Assistant** or **Open settings** in the widget.
+
+1. Choose your server from the [Zeroconf](https://www.home-assistant.io/integrations/zeroconf/) results. On first setup, Smooth listens for Home Assistant announcements for four seconds. Select **Refresh** to search again. If multicast is unavailable, enter the HTTPS address and select **Continue**.
+2. Check the address before selecting **Sign in**. Complete [Home Assistant authorization](https://contributors.home-assistant.io/core/internals/auth-api/) in your default browser. Smooth waits up to three minutes on a temporary loopback port. Return to Smooth after approval. For a saved server, **Edit** opens the entity list with the existing credential.
+3. Search by name or entity ID. Select **Add** for up to six entities. The first appears on the bar. Select **Apply** to verify the readings and save the connection. Closing the wizard before applying preserves the previous settings.
+
+<p>
+  <img src="images/setup-assistant.png" width="48%" alt="Choosing a discovered Home Assistant server">
+  <img src="images/setup-ha-login.png" width="48%" alt="Sign in with Home Assistant or expand manual setup">
+</p>
+
+![Searching and adding Home Assistant entities](images/setup-ha-entities.png)
+
+Use HTTPS whenever possible. Local HTTP requires an explicit switch and a private IPv4 address with a port. Use it only on a trusted network because credentials and readings travel unencrypted. Login uses PKCE. Windows DPAPI protects the refresh token for the current user and server. Smooth renews access automatically. **Remove** forgets the connection locally and requests revocation of the browser grant. If the server is offline, revoke the session in your Home Assistant profile.
+
+### Manual setup
+
+Enter the base URL, a long-lived access token and one to six comma-separated entity IDs such as `sensor.office_temperature, sensor.office_power`. Select **Connect**. In the wizard, expand **Manual setup** after choosing the address. Leave the ID field empty to load the catalog with a manual token. Smooth keeps existing manual connections and does not revoke manually issued tokens.
+
+The wizard reads the [entity catalog](https://contributors.home-assistant.io/core/internals/rest-api/) during selection. The widget reads only selected entities. It refreshes immediately on opening, every second while open and every 10 seconds on the bar, including during games. Light controls use the [Home Assistant service API](https://contributors.home-assistant.io/core/internals/rest-api/) for the selected light and check the state again after sending a command. Other domains and unavailable lights are read-only.
 
 ## Performance
 

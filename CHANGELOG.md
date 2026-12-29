@@ -2,6 +2,10 @@
 
 Each fork release has its own English notes and screenshots. The same notes appear in Smooth and on GitHub.
 
+## 0.6.27
+
+[Home Assistant setup, light controls and faster state updates](docs/releases/0.6.27.md)
+
 ## 0.6.26
 
 [Windows app icons, game scores, integrations and the Linux monitor](docs/releases/0.6.26.md)

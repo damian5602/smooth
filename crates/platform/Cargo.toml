@@ -8,6 +8,9 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+base64 = "0.22"
+url = "2"
+mdns-sd = { version = "0.13.11", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 printer-link = { path = "../../vendor/plyline/printer-link" }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }

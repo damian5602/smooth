@@ -682,8 +682,13 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let action = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, _)| &s.act);
+        if let Some(Act::Ha(crate::ha::Action::Light(id))) = action {
+            self.ha_light(&id.clone(), Some(delta));
+            return;
+        }
         if win::held(VK_CONTROL) {
-            if let Some(Act::App(id)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, _)| &s.act) {
+            if let Some(Act::App(id)) = action {
                 let paths = self.st.app_paths(id).map(str::to_owned).collect();
                 let _ = self.to.audio.send(audio::Cmd::AppStep(paths, delta as f32 / 120. * 0.02));
                 return;
@@ -870,6 +875,12 @@ impl App {
                 self.dirty |= topic::SEARCH;
             }
             Field::PrinterUser | Field::PrinterUrl => self.dirty |= topic::VIEW,
+            Field::HaUrl => {
+                self.st.ha.http = false;
+                self.st.ha.error = None;
+                self.st.drafts.remove(&Field::HaToken);
+            }
+            Field::HaSearch => self.st.ha.page = 0,
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
@@ -898,7 +909,7 @@ impl App {
                     return self.open(back, None, None);
                 }
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::SettingsSearch) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::SettingsSearch | Field::HaSearch) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);

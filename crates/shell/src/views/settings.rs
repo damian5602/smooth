@@ -29,6 +29,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Calendars => (g::CALENDAR, tr("Calendars")),
         Page::Printers => (g::PRINTER, tr("3D printers")),
+        Page::Assistant => (g::HOME, "Home Assistant"),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -54,7 +55,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     nav.cut_top(4.);
     for x in Page::ALL {
         let r = nav.cut_top(37.0).inset(0.0, 1.5);
-        let on = x == p;
+        let on = x == p || (p == Page::Assistant && x == Page::Feeds);
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
@@ -432,7 +433,8 @@ fn rows(l: &mut List, p: Page) {
                     Island::Disk => l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity)),
                     Island::Printers => l.button(name, tr("Every 30 s, every 5 s while open"), tr("Open settings"), Act::Open(What::Settings(Page::Printers))),
                     Island::Ai => l.button(name, "", tr("Open settings"), Act::Open(What::Settings(Page::Ai))),
-                    Island::Assistant | Island::Github => l.button(name, "", tr("Open settings"), Act::Open(What::Settings(Page::Feeds))),
+                    Island::Assistant => l.button(name, "", tr("Open settings"), Act::Open(What::Settings(Page::Assistant))),
+                    Island::Github => l.button(name, "", tr("Open settings"), Act::Open(What::Settings(Page::Feeds))),
                     _ => {}
                 }
                 (l.a.x, l.a.w) = (x, width);
@@ -653,6 +655,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Calendars => calendars(l),
         Page::Printers => printers(l),
+        Page::Assistant => assistant(l),
         Page::Feeds => {
             l.section(tr("Weather"));
             match &cfg.weather.town {
@@ -667,11 +670,9 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
             l.button(tr("Calendars"), "ICS · CalDAV", tr("Open settings"), Act::Open(What::Settings(Page::Calendars)));
             l.section(tr("Accounts"));
-            l.section("Home Assistant");
-            l.field("URL", "HTTPS", Field::HaUrl, "https://…");
-            l.field("Entity ID", "1–6", Field::HaIds, "sensor.room, light.hall");
-            l.field(tr("API key"), tr("Encrypted by Windows for this user"), Field::HaToken, "••••");
-            let status = if st.ha_query.is_some() {
+            let status = if st.ha_session.as_ref().is_some_and(|s| s.denied()) {
+                tr("Access denied")
+            } else if st.ha_query.is_some() {
                 tr("Connecting…")
             } else if st.assistant.is_some() {
                 tr("Connected")
@@ -680,17 +681,9 @@ fn rows(l: &mut List, p: Page) {
             } else {
                 ""
             };
-            l.button("Home Assistant", status, tr("Connect"), Act::Submit(Field::HaToken));
-            if cfg.feeds.assistant.is_some() {
-                l.button(
-                    "Home Assistant",
-                    "",
-                    tr("Remove"),
-                    Act::Set(Rc::new(|c| {
-                        c.feeds.assistant = None;
-                        c.bar.order.retain(|i| *i != Island::Assistant);
-                    })),
-                );
+            l.button("Home Assistant", status, tr("Open settings"), Act::Open(What::Settings(Page::Assistant)));
+            if let Some(a) = &cfg.feeds.assistant {
+                l.button(tr("Edit entities"), &a.url, tr("Edit"), Act::Ha(crate::ha::Action::Edit));
             }
             l.section("GitHub");
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
@@ -863,6 +856,124 @@ fn printers(l: &mut List) {
             l.ui.icon_button(q.cut_right(38.0).center(34.0, 34.0), g::EDIT, tr("Edit"), Act::EditPrinter(Some(i))).detail = p.name.clone();
         }
     }
+}
+
+fn assistant(l: &mut List) {
+    use crate::ha::Action as A;
+    use smooth_platform::web::assistant::Error;
+    let st = l.ui.st;
+    let setup = &st.ha;
+    let back = Act::Open(What::Settings(Page::Feeds));
+    if let Some(error) = setup.error {
+        l.note(match error {
+            Error::Denied => tr("Access denied"),
+            Error::Failed => tr("Connection failed"),
+            Error::Timeout => tr("Sign-in timed out"),
+        });
+    }
+    if setup.job.is_some() && !setup.scanning {
+        l.button("Home Assistant", tr("Connecting…"), tr("Cancel"), Act::Ha(A::Start));
+        if setup.browser {
+            l.note(tr("Complete sign-in in your browser."));
+        }
+        return;
+    }
+    if let Some(session) = &setup.session {
+        let ids = &session.account().entities;
+        l.button(&format!("3 / 3   ·   {}", tr("Entities")), &session.account().url, tr("Back"), Act::Ha(A::Start));
+        let status = format!("{} / 6", ids.len());
+        if ids.is_empty() {
+            l.note(tr("Choose up to six entities. The first appears on the bar."));
+        } else {
+            l.button(tr("Show on the bar"), &status, tr("Apply"), Act::Ha(A::Save));
+        }
+        for (i, id) in ids.iter().enumerate() {
+            let name = setup.entities.iter().find(|e| &e.id == id).map_or(id.as_str(), |e| e.name.as_str());
+            if let Some(mut r) = l.row(&format!("{}. {name}", i + 1), id, 118.) {
+                l.ui.icon_button(r.cut_right(36.), g::DELETE, tr("Remove"), Act::Ha(A::Toggle(id.clone()))).detail = name.into();
+                let down = r.cut_right(36.);
+                if i + 1 < ids.len() {
+                    l.ui.icon_button(down, g::DOWN, tr("Move down"), Act::Ha(A::Move(i, i + 1))).detail = name.into();
+                }
+                if i > 0 {
+                    l.ui.icon_button(r.cut_right(36.), g::UP, tr("Move up"), Act::Ha(A::Move(i, i - 1))).detail = name.into();
+                }
+            }
+        }
+        if ids.len() == 6 {
+            return;
+        }
+        let query = st.draft(Field::HaSearch).trim().to_lowercase();
+        let hits: Vec<_> = setup.entities.iter().filter(|e| !ids.contains(&e.id) && (query.is_empty() || e.id.contains(&query) || e.name.to_lowercase().contains(&query))).collect();
+        l.field(tr("Search"), &format!("{} {}", tr("Found:"), hits.len()), Field::HaSearch, "sensor.room");
+        const SIZE: usize = 10;
+        let last = hits.len().saturating_sub(1) / SIZE;
+        let page = setup.page.min(last);
+        if last > 0 {
+            l.choose(
+                &format!("{} / {}", page + 1, last + 1),
+                "",
+                &[(tr("Previous").into(), false, Act::Ha(A::EntityPage(page.saturating_sub(1)))), (tr("Next").into(), false, Act::Ha(A::EntityPage((page + 1).min(last))))],
+            );
+        }
+        if hits.is_empty() {
+            l.note(tr("Nothing matches"));
+        }
+        for e in hits.into_iter().skip(page * SIZE).take(SIZE) {
+            l.button(&e.name, &format!("{}   ·   {}", e.id, e.value), tr("Add"), Act::Ha(A::Toggle(e.id.clone())));
+        }
+        return;
+    }
+    let url = st.draft(Field::HaUrl).trim().trim_end_matches('/');
+    if !setup.chosen {
+        l.button(&format!("1 / 3   ·   {}", tr("Server")), "Home Assistant", tr("Back"), back);
+        if let Some(a) = &st.cfg.feeds.assistant {
+            l.button(tr("Edit entities"), &a.url, tr("Edit"), Act::Ha(A::Edit));
+        }
+        if setup.scanning {
+            l.note(tr("Refreshing…"));
+        } else {
+            let status = if setup.servers.is_empty() && st.cfg.feeds.assistant.is_some() {
+                String::new()
+            } else if setup.servers.is_empty() {
+                tr("Nothing found").to_owned()
+            } else {
+                format!("{} {}", tr("Found:"), setup.servers.len())
+            };
+            l.button("Zeroconf · mDNS", &status, tr("Refresh"), Act::Ha(A::Scan));
+            for (name, url) in &setup.servers {
+                l.button(name, url, tr("Choose"), Act::Ha(A::Choose(url.clone())));
+            }
+        }
+        l.field("URL", "HTTPS · HTTP (LAN IPv4)", Field::HaUrl, "https://…");
+        if !url.is_empty() {
+            l.button("Home Assistant", url, tr("Continue"), Act::Ha(A::Choose(url.into())));
+        }
+        if let Some(a) = &st.cfg.feeds.assistant {
+            l.button("Home Assistant", &a.url, tr("Remove"), Act::Ha(A::Remove));
+        }
+        return;
+    }
+    l.button(&format!("2 / 3   ·   {}", tr("Connection")), url, tr("Back"), Act::Ha(A::Start));
+    let plain = url.starts_with("http://");
+    if plain {
+        l.switch(tr("Allow local HTTP"), tr("The token will travel unencrypted."), setup.http, Act::Ha(A::AllowHttp));
+    }
+    let saved = st.cfg.feeds.assistant.as_ref().is_some_and(|a| a.url == url);
+    if plain && !setup.http {
+        return;
+    }
+    if saved {
+        l.button(tr("Entities"), url, tr("Edit"), Act::Ha(A::Existing));
+    }
+    l.button("Home Assistant", tr("Open in the browser"), tr("Sign in"), Act::Ha(A::Login));
+    l.switch(tr("Manual setup"), tr("API key"), setup.advanced, Act::Ha(A::Advanced));
+    if !setup.advanced {
+        return;
+    }
+    l.field(tr("API key"), tr("Encrypted by Windows for this user"), Field::HaToken, "••••");
+    l.field("Entity ID", "1–6", Field::HaIds, "sensor.room, light.hall");
+    l.button("Home Assistant", url, tr("Connect"), Act::Ha(A::Manual));
 }
 
 fn calendars(l: &mut List) {

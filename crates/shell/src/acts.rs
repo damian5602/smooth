@@ -5,7 +5,6 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
-use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -387,6 +386,7 @@ impl App {
                     self.later(Tick::Calendars, 0);
                 }
             }
+            Act::Ha(action) => self.ha_action(action),
             Act::Discover(index) => {
                 let account = match index {
                     Some(i) => self.st.cfg.feeds.caldav.get(i).cloned(),
@@ -837,24 +837,10 @@ impl App {
                     });
                 }
             }
-            Field::HaUrl => self.set_field(Some(Field::HaIds)),
+            Field::HaUrl => self.ha_action(crate::ha::Action::Choose(self.st.draft(f).into())),
             Field::HaIds => self.set_field(Some(Field::HaToken)),
-            Field::HaToken => {
-                let st = &self.st;
-                if let Some(a) = smooth_platform::web::assistant::configure(st.draft(Field::HaUrl), st.draft(Field::HaIds), st.draft(Field::HaToken).trim(), st.cfg.feeds.assistant.as_ref()) {
-                    self.set_field(None);
-                    self.st.drafts.remove(&Field::HaToken);
-                    self.set(|c| {
-                        c.feeds.assistant = Some(a);
-                        if !c.bar.order.contains(&Island::Assistant) {
-                            c.bar.order.push(Island::Assistant);
-                        }
-                    });
-                    self.later(crate::app::Tick::Assistant, 0);
-                } else {
-                    self.say("Home Assistant", tr("That did not work"));
-                }
-            }
+            Field::HaToken => self.ha_action(crate::ha::Action::Manual),
+            Field::HaSearch => self.set_field(None),
             Field::PrinterName => self.set_field(Some(Field::PrinterUrl)),
             Field::PrinterUrl => {
                 use smooth_core::config::PrinterProtocol::*;

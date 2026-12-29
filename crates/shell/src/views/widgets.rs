@@ -33,7 +33,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Network => (400.0, (PAD * 2.0 + 30.0 + 150.0 + 66.0 + 60.0 + 5.0 * 32.0).min(max)),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
-            Island::Assistant => (360., 136. + st.assistant.as_ref().map_or(0, Vec::len) as f32 * 42.),
+            Island::Assistant => {
+                let (cols, rows) = ha_grid(st);
+                let pitch = if cols == 1 { 196. } else { 160. };
+                (PAD * 2. + cols as f32 * pitch - 10., (114. + rows as f32 * pitch).min(max))
+            }
             Island::Github => (400.0, 260.0),
             Island::Printers => (
                 400.0,
@@ -52,6 +56,110 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             _ => (300.0, 200.0),
         },
         _ => (300.0, 200.0),
+    }
+}
+
+fn ha_grid(st: &State) -> (usize, usize) {
+    let count = st.assistant.as_ref().map_or_else(|| st.cfg.feeds.assistant.as_ref().map_or(1, |a| a.entities.len()), Vec::len).clamp(1, 6);
+    let columns = match count {
+        1 => 1,
+        2 | 4 => 2,
+        _ => 3,
+    };
+    (columns, count.div_ceil(columns))
+}
+
+fn assistant(ui: &mut Ui, mut a: Rect) {
+    use crate::ha::Action;
+    use smooth_core::color::rgb;
+    let (st, c) = (ui.st, ui.c);
+    let mut head = a.cut_top(30.);
+    ui.icon_button(head.cut_right(30.), g::SETTINGS, tr("Open settings"), Act::Open(What::Settings(Page::Assistant))).tip = Some(tr("Open settings").into());
+    ui.text("Home Assistant", head, 15., 600, c.text);
+    a.cut_top(10.);
+    ui.button(a.cut_bottom(36.), Some(g::EDIT), tr("Edit entities"), Kind::Normal, Act::Ha(Action::Edit));
+    a.cut_bottom(12.);
+    let Some(rows) = &st.assistant else {
+        let status = if st.ha_session.as_ref().is_some_and(|s| s.denied()) {
+            tr("Access denied")
+        } else if st.ha_query.is_some() {
+            tr("Connecting…")
+        } else if st.cfg.feeds.assistant.is_some() {
+            tr("Connection failed")
+        } else {
+            tr("Open settings")
+        };
+        ui.center(status, a, 13., 400, c.dim);
+        return;
+    };
+    let (cols, lines) = ha_grid(st);
+    let side = ((a.w + 10.) / cols as f32).min((a.h + 10.) / lines as f32) - 10.;
+    let start = a.cx() - (cols as f32 * (side + 10.) - 10.) / 2.;
+    for (i, e) in rows.iter().enumerate() {
+        let tile = rect(start + (i % cols) as f32 * (side + 10.), a.y + (i / cols) as f32 * (side + 10.), side, side);
+        let light = st.lights.preview(e);
+        let on = light.is_some_and(|l| l.on);
+        let bulb = e.id.starts_with("light.");
+        let warm = if c.dark { rgb(0xffcf70) } else { rgb(0x965300) };
+        let tint = if on {
+            warm
+        } else if bulb {
+            c.dim
+        } else {
+            c.accent
+        };
+        let glyph = if bulb {
+            g::BULB
+        } else if e.value.ends_with("°C") || e.value.ends_with("°F") {
+            g::SUN
+        } else if e.value.ends_with(" W") || e.value.ends_with(" kWh") {
+            g::BOLT
+        } else if e.id.starts_with("switch.") {
+            g::POWER
+        } else if e.id.starts_with("camera.") {
+            g::CAMERA
+        } else if e.id.starts_with("lock.") {
+            g::LOCK
+        } else {
+            g::SPEED
+        };
+        ui.p.fill(tile, 18., c.card);
+        if on {
+            ui.p.fill_gradient(tile, 18., &[(0., warm.alpha(0.18)), (1., warm.alpha(0.04))], false);
+            ui.p.stroke(tile, 18., 1., warm.alpha(0.35));
+        }
+        let icon = rect(tile.x + 13., tile.y + 12., 38., 38.);
+        ui.p.circle(icon.cx(), icon.cy(), 19., tint.alpha(0.13));
+        ui.p.icon(glyph, icon, 21., tint);
+        if let Some(l) = light {
+            let switch = rect(tile.right() - 45., tile.y + 22., 32., 18.);
+            ui.p.fill(switch, 9., if on { warm } else { c.track });
+            ui.p.circle(
+                if on { switch.right() - 9. } else { switch.x + 9. },
+                switch.cy(),
+                6.,
+                if on && c.dark {
+                    rgb(0x422a12)
+                } else if on {
+                    rgb(0xffffff)
+                } else {
+                    c.dim
+                },
+            );
+            let spot = ui.spot(tile, &e.name, 18., Act::Ha(Action::Light(e.id.clone())));
+            spot.role = Role::Toggle(l.on);
+            spot.detail = crate::ha::label(e, light);
+            spot.tip = Some(if l.dimmable { format!("{} · {}", e.name, tr("Scroll to adjust brightness")) } else { e.name.clone() });
+            if l.dimmable {
+                let track = rect(tile.x + 14., tile.bottom() - 14., side - 28., 4.);
+                ui.p.fill(track, 2., c.track);
+                if let Some(p) = l.percent {
+                    ui.p.fill(rect(track.x, track.y, (track.w * p as f32 / 100.).max(4.), track.h), 2., warm);
+                }
+            }
+        }
+        ui.para(&e.name, rect(tile.x + 14., tile.y + 55., side - 28., (side - 104.).max(16.)), 13., c.text);
+        ui.text(&crate::ha::label(e, light), rect(tile.x + 14., tile.bottom() - 44., side - 28., 22.), 14., 600, tint);
     }
 }
 
@@ -231,33 +339,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
-        Island::Assistant => {
-            title(ui, &mut a, "Home Assistant", "");
-            ui.button(a.cut_bottom(36.), Some(g::SETTINGS), tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
-            if let Some(rows) = &st.assistant {
-                for (name, value) in rows {
-                    let mut r = a.cut_top(42.);
-                    ui.card(r.inset(0., 2.));
-                    r = r.inset(10., 2.);
-                    ui.right(value, r.cut_right(118.), 13., 600, c.accent);
-                    ui.text(name, r, 13., 500, c.text);
-                }
-            } else {
-                ui.center(
-                    if st.ha_query.is_some() {
-                        tr("Connecting…")
-                    } else if st.cfg.feeds.assistant.is_some() {
-                        tr("Connection failed")
-                    } else {
-                        tr("Open settings")
-                    },
-                    a,
-                    13.,
-                    400,
-                    c.dim,
-                );
-            }
-        }
+        Island::Assistant => assistant(ui, a),
         Island::Github => github(ui, a),
         Island::Printers => printers(ui, a),
         Island::ScreenTime => screen(ui, a),

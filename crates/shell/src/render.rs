@@ -164,8 +164,37 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.in_use.microphone.push("Discord.exe".into());
             What::Island(Island::Apps)
         }
+        "settings-assistant" | "settings-ha-login" | "settings-ha-entities" => {
+            let url = "https://home.example.org".to_owned();
+            st.ha.servers.push(("Home".into(), url.clone()));
+            st.ha.chosen = name != "settings-assistant";
+            if st.ha.chosen {
+                st.drafts.insert(Field::HaUrl, TextBox::new(&url));
+            }
+            if name == "settings-ha-entities" {
+                use os::web::assistant::{Entity, Session};
+                st.ha.session = Some(Session::new(smooth_core::config::Assistant { url, entities: vec!["sensor.office".into(), "sensor.hall".into()], token: Vec::new() }));
+                st.ha.entities = [("sensor.office", "Office", "21.4 °C"), ("sensor.hall", "Hallway", "46 %"), ("sensor.power", "Studio", "105 W"), ("sensor.terrace", "Terrace", "14.2 °C")]
+                    .into_iter()
+                    .map(|(id, name, value)| Entity { id: id.into(), name: name.into(), value: value.into(), light: None })
+                    .collect();
+            }
+            What::Settings(Page::Assistant)
+        }
         "widget-assistant" => {
-            st.assistant = Some(vec![("Office".into(), "21.4 °C".into()), ("Hallway".into(), "46 %".into()), ("Studio".into(), "105 W".into())]);
+            use os::web::assistant::{Entity, Light};
+            st.assistant = Some(
+                [("Office", true, true), ("Reading light", false, true), ("Living room", true, false), ("Hallway", false, false)]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (name, on, dimmable))| Entity {
+                        id: format!("light.lamp{i}"),
+                        name: name.into(),
+                        value: if on { "on" } else { "off" }.into(),
+                        light: Some(Light { on, dimmable, percent: (on && dimmable).then_some(65) }),
+                    })
+                    .collect(),
+            );
             What::Widget(Island::Assistant)
         }
         "apps-downloads" => {

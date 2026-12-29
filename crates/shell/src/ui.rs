@@ -50,6 +50,7 @@ pub mod g {
     pub const PRINTER: char = smooth_compose::painter::PRINTER_3D;
     pub const CAMERA: char = '\u{E722}';
     pub const MIC: char = '\u{E720}';
+    pub const BULB: char = '\u{EA80}';
     pub const SUN: char = '\u{E706}';
     pub const NIGHT: char = '\u{F08C}';
     pub const TIMER: char = '\u{E916}';

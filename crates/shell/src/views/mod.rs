@@ -181,6 +181,8 @@ pub fn key(st: &State, w: &What) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
+        What::Settings(Page::Assistant) if st.ha.session.is_some() => ("settings".into(), format!("ha-entities-{}", st.ha.page)),
+        What::Settings(Page::Assistant) if st.ha.chosen => ("settings".into(), "ha-login".into()),
         What::Settings(Page::Calendars) if !matches!(st.discovery, Discovery::Idle) => ("settings".into(), "discovery".into()),
         What::Settings(_) if !st.draft(Field::SettingsSearch).trim().is_empty() => ("settings".into(), format!("find {}", st.draft(Field::SettingsSearch))),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),

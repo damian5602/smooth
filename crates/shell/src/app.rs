@@ -449,7 +449,7 @@ impl App {
                 "printer_history":st.printers.temperatures.values().map(|q|q.capacity()*size_of::<[Option<f64>;2]>()).sum::<usize>(),
                 "downloads":st.downloads.capacity()*size_of::<os::downloads::Download>()+st.downloads.iter().map(|d|d.name.capacity()).sum::<usize>(),
                 "process_list":st.top.capacity()*size_of::<os::stats::Process>()+st.top.iter().map(|p|p.exe.capacity()).sum::<usize>(),
-                "home_assistant":st.assistant.iter().flatten().map(|(k,v)|k.capacity()+v.capacity()).sum::<usize>(),"wallpaper":wallpaper,"album_cover":cover,
+                "home_assistant":st.assistant.iter().flatten().map(|e|e.name.capacity()+e.id.capacity()+e.value.capacity()).sum::<usize>(),"wallpaper":wallpaper,"album_cover":cover,
                 "camera":st.printers.image.as_ref().map_or(0,pixels),"release_image":st.preview.as_ref().map_or(0,pixels),
                 "apps":apps,"windows":windows,"calendar_events":events,"notifications":notes,"stats_history":history}
         });
@@ -817,23 +817,27 @@ impl App {
             Tick::Assistant => {
                 if let Some(cfg) = self.st.cfg.feeds.assistant.clone() {
                     let open = self.panel() == Some(&What::Widget(Island::Assistant));
-                    if self.st.ha_query.is_none() && (open || self.st.cfg.bar.order.contains(&Island::Assistant) || self.shown.settings.is_some()) {
+                    if self.st.ha_query.is_none()
+                        && !self.st.ha_session.as_ref().is_some_and(|s| s.denied())
+                        && (open || self.st.cfg.bar.order.contains(&Island::Assistant) || self.shown.settings.is_some())
+                    {
                         let token = Instant::now();
                         self.st.ha_query = Some(token);
                         self.dirty |= topic::VIEW | topic::GITHUB;
                         let link = self.link.clone();
-                        util::thread("home-assistant", move || link.send(Msg::Assistant(token, os::web::assistant::states(&cfg))));
+                        let mut session = self.st.ha_session.take().unwrap_or_else(|| os::web::assistant::Session::new(cfg));
+                        let command = self.st.lights.next_command();
+                        util::thread("home-assistant", move || {
+                            if let Some((id, target)) = command {
+                                let result = session.set_light(&id, target);
+                                link.send(Msg::Light(token, session, result));
+                            } else {
+                                let data = session.states().ok();
+                                link.send(Msg::Assistant(token, session, data));
+                            }
+                        });
                     }
-                    self.after(
-                        Tick::Assistant,
-                        if open {
-                            10000
-                        } else if self.saving {
-                            120000
-                        } else {
-                            60000
-                        },
-                    );
+                    self.after(Tick::Assistant, if open { 1_000 } else { 10_000 });
                 }
             }
             Tick::Github => {
@@ -1555,11 +1559,19 @@ impl App {
                     self.dirty |= topic::APPS;
                 }
             }
-            Msg::Assistant(token, data) => {
+            Msg::HaSetup(job, result) => self.ha_result(job, result),
+            Msg::Light(token, session, result) => self.light_result(token, session, result),
+            Msg::Assistant(token, session, data) => {
                 if st.ha_query == Some(token) {
                     st.ha_query = None;
+                    st.ha_session = Some(session);
                     st.assistant = data;
                     self.dirty |= topic::GITHUB | topic::VIEW;
+                    if st.assistant.is_none() {
+                        st.lights = Default::default();
+                    } else if st.lights.waiting() {
+                        self.after(Tick::Assistant, 0);
+                    }
                 }
             }
             Msg::Github(v) => {
@@ -2178,7 +2190,9 @@ impl App {
             self.show_focus(None);
             let existing = self.shown.settings.as_ref();
             let monitor = existing.map_or(monitor, |p| p.monitor);
-            if existing.is_some_and(|p| p.what == What::Settings(Page::Printers) && p.what != what) {
+            if existing.is_some_and(|p| p.what == What::Settings(Page::Assistant) && p.what != what) {
+                self.ha_clear();
+            } else if existing.is_some_and(|p| p.what == What::Settings(Page::Printers) && p.what != what) {
                 self.edit_printer(None);
             } else if existing.is_some_and(|p| p.what == What::Settings(Page::Calendars) && p.what != what) {
                 self.forget_calendar_password();
@@ -2327,14 +2341,13 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
-                if let Some(ha) = &c.feeds.assistant {
-                    self.st.drafts.insert(Field::HaUrl, TextBox::new(&ha.url));
-                    self.st.drafts.insert(Field::HaIds, TextBox::new(&ha.entities.join(", ")));
-                }
                 self.st.drafts.insert(Field::TorrentPort, TextBox::new(&c.alerts.torrent_port.to_string()));
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
                 self.st.cli = [true, false].map(crate::install::cli::ready);
+                if *w == What::Settings(Page::Assistant) {
+                    self.ha_action(crate::ha::Action::Start);
+                }
             }
             _ => {}
         }
@@ -2388,6 +2401,7 @@ impl App {
         }
         self.later(Tick::Trim, 5000);
         self.edit_printer(None);
+        self.ha_clear();
         self.forget_calendar_password();
         self.dirty |= topic::VIEW;
     }
@@ -2398,7 +2412,6 @@ impl App {
     }
 
     pub fn forget_calendar_password(&mut self) {
-        self.st.drafts.remove(&Field::HaToken);
         self.st.drafts.remove(&Field::CalDavPassword);
         self.st.discovery = Discovery::Idle;
     }
@@ -2926,6 +2939,8 @@ impl App {
         }
         if was.feeds.assistant != now.feeds.assistant {
             self.st.ha_query = None;
+            self.st.ha_session = None;
+            self.st.lights = Default::default();
             self.st.assistant = None;
             self.later(Tick::Assistant, 0);
         }

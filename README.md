@@ -9,7 +9,16 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 **Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-## [What's new in 0.6.26](docs/releases/0.6.26.md)
+## [What's new in 0.6.27](docs/releases/0.6.27.md)
+
+[Connect Home Assistant](docs/windows-features.md#home-assistant) on Windows. Click a light to switch it, scroll to adjust brightness or choose **Edit entities** to reorder the tiles. Readings refresh every second while the widget is open and every 10 seconds on the bar.
+
+<p align="center">
+  <img src="docs/images/home-assistant.png" width="36%" alt="Home Assistant light tiles with brightness controls">
+  <img src="docs/images/setup-ha-entities.png" width="54%" alt="Selecting Home Assistant entities and changing their order">
+</p>
+
+## Windows and Linux features
 
 On Windows, group pins, adjust app volume with Ctrl and the mouse wheel, and follow transfers, game scores and respawn times on app icons. [See the setup guide](docs/windows-features.md) for CS2, League of Legends, Epic, Home Assistant, Codex CLI, Claude Code, printers and hardware monitoring.
 
@@ -40,6 +49,7 @@ For code changes, see [Contributing](CONTRIBUTING.md).
 | Feature | Guide |
 |---|---|
 | Search | [Built-in file index and Windows Search](#file-indexing) |
+| Home Assistant | [Windows setup wizard, light tiles, wheel dimming and entity editing](docs/windows-features.md#home-assistant) |
 | Calendar | [CalDAV account discovery, ICS, refresh intervals and event colours](#calendars) |
 | Bar | [Island positions](#island-positions), [Pill controls](#pill-controls), [battery levels](#accessory-batteries), [appearance and settings search](#appearance-and-settings) |
 | Activity | [Game downloads](#game-downloads), [browser downloads and qBittorrent](#optional-integrations), [3D printing](#3d-printers) |
@@ -220,7 +230,7 @@ The version shown above is an example. Click the version to read the release not
 **Dismiss** skips that version across restarts. You can still install it from **Settings → About**.
 Smooth can restore its previous executable if startup fails.
 
-![The release notes window](docs/releases/0.6.26/news.png)
+![The release notes window](docs/releases/0.6.27/news.png)
 
 ## Optional integrations
 
@@ -307,6 +317,7 @@ GitHub receives the client’s IP address and user agent. You can disable these 
 | Local browser downloads | The optional readers use browser download metadata and file sizes. Smooth does not save download URLs or read the contents of downloaded files. |
 | Chrome, Edge and qBittorrent | The extension uses local native messaging. qBittorrent uses the local Web UI. |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
+| Home Assistant | Local mDNS discovery during first setup or manual refresh. The selected server handles sign-in, provides entity states and receives light commands from tile clicks and wheel adjustments. |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add, or your CalDAV user name, app password and requested date range sent to your calendar server over HTTPS |
 | AI plan limits | the `https://` addresses you add, if any |

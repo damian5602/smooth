@@ -66,7 +66,9 @@ Powłoka Windows 11 w Rust. Obsługuje pasek na wielu monitorach, Start, przeł�
 ## Dane i integracje
 
 - Opcjonalne hooki Codex CLI i Claude Code przekazują do pill zakończenie tury i prośbę o zgodę, a w Claude także oczekiwanie na odpowiedź. Treść sesji pozostaje poza paskiem.
-- Wyspa Home Assistant odczytuje do sześciu encji przez REST. Pierwszą pokazuje na pasku. Windows chroni token przez DPAPI dla użytkownika i adresu serwera.
+- Kreator Home Assistant w oknie ustawień wykrywa serwery przez Zeroconf (mDNS), umożliwia logowanie w przeglądarce z PKCE i automatycznie odnawia dostęp. Obsługuje też ręczny adres i token. Windows chroni dane dostępowe przez DPAPI dla użytkownika i adresu serwera.
+- Przycisk „Edytuj encje” w widżecie i ustawieniach otwiera listę Home Assistant z wyszukiwaniem, dodawaniem, usuwaniem i zmianą kolejności. Wyspa pokazuje do sześciu kwadratowych kafelków, a pasek pokazuje stan pierwszej encji. Odczyt następuje przy otwarciu widżetu, potem co sekundę, a po zamknięciu co 10 sekund.
+- Kliknięcie kafelka światła wywołuje w Home Assistant akcję włączenia lub wyłączenia wybranej lampy. Dla lamp z regulacją jasności kółko myszy zmienia ją co 5 punktów procentowych. Smooth łączy szybkie ruchy i ponownie odczytuje stan po wysłaniu polecenia. Pozostałe encje służą do odczytu.
 - Monitor druku przechowuje historię temperatur dyszy i stołu, wyświetla dostępne numery warstw i miniaturę Moonraker. Powiadamia o przekroczeniu progów 25%, 50%, 75% i potwierdzonym zakończeniu.
 
 - `scripts/discord_setup.py` obsługuje angielskie kategorie i kanały serwera (Information, Development, Community i Lounge), ikony oraz uprawnienia. Regulamin znajduje się w kanale start-here. Osobne webhooki GitHuba przekazują wydania, zgłoszenia i pull requesty. Skrypt `discord_credential.py` pozwala przechowywać token bota w Menedżerze poświadczeń Windows dla bieżącego użytkownika.
