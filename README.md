@@ -7,16 +7,14 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/damian5602/smooth/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="https://discord.gg/CBC4t98Etr">Join the Smooth Discord</a></p>
 
-## [What's new in 0.6.24](docs/releases/0.6.24.md)
+## [What's new in 0.6.25](docs/releases/0.6.25.md)
 
-- The [compact file index](#file-indexing) uses less memory. See [RAM measurements with and without the index](#what-it-costs).
-- [Accessory batteries](#accessory-batteries) now include the Logitech PRO X3 SUPERSTRIKE over USB. Red device icons appear at 15% or below.
-- The [update prompt](#getting-it) waits for you to approve the download or skip the version.
+Track [Chrome, Edge, Brave and Firefox downloads](#browser-downloads-without-extensions) without installing an extension.
+The pill shows progress and time remaining when the total size is known. Open Home to see transfer speeds.
 
 <p align="center">
-  <img src="docs/releases/0.6.24/preview.png" width="32%" alt="Battery levels for five accessories">
-  <img src="docs/releases/0.6.23/preview.png" width="36%" alt="Steam and Edge downloads in the home panel">
-  <img src="docs/releases/0.6.22/widget-printers.png" width="30%" alt="Temperatures and progress for a print">
+  <img src="docs/releases/0.6.25/preview.png" width="57%" alt="Browser download switches in Notifications settings">
+  <img src="docs/releases/0.6.23/preview.png" width="39%" alt="Steam and Edge downloads in the home panel">
 </p>
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
@@ -204,7 +202,7 @@ with the setup program or run the install command above. Background checks norma
 Turn them on or off in **Settings → About**.
 
 - **Version 0.6.23** can install updates automatically. Clear **Install updates automatically** to stop automatic installation.
-- **Version 0.6.24** checks release metadata and waits for your choice in the pill.
+- **Version 0.6.24 and later** check release metadata and wait for your choice in the pill.
 
 <img src="docs/releases/0.6.24/pill-update-offer.png" width="357" alt="Example update prompt with Update now and Dismiss buttons">
 
@@ -213,7 +211,7 @@ The version shown above is an example. Click the version to read the release not
 **Dismiss** skips that version across restarts. You can still install it from **Settings → About**.
 Smooth can restore its previous executable if startup fails.
 
-![The release notes window](docs/releases/0.6.24/news.png)
+![The release notes window](docs/releases/0.6.25/news.png)
 
 ## Optional integrations
 
@@ -224,7 +222,8 @@ Updating the user copy leaves these privileged components in place.
 
 - **Settings → Notifications** enables downloads from the local qBittorrent Web UI. Enter its loopback port, or 0 to turn it off.
   Smooth only reads a local API already accessible without credentials. Keep your authentication settings enabled.
-- For Chrome or Edge, enable browser downloads there and load the opened folder as an unpacked extension in developer mode
+- Enable [browser downloads without extensions](#browser-downloads-without-extensions) there for Firefox, Chrome, Edge or Brave.
+- For the optional Chrome or Edge extension, enable **Browser downloads** (Native Messaging) there and load the opened folder in developer mode
   at chrome://extensions or edge://extensions. The extension sends file names and counters to the local Smooth host.
   It skips private downloads. Remove the extension in the browser when you no longer want it.
 - Enable the Batteries island to see supported Bluetooth, HID and XInput devices. Coarse readings are shown in steps.
@@ -292,7 +291,8 @@ GitHub receives the client’s IP address and user agent. You can disable these 
 | New versions | Release metadata, optional preview and executable from [GitHub](https://github.com/damian5602/smooth/releases) |
 | Accessory batteries | Smooth saves names, device types and reading methods locally in `%LOCALAPPDATA%\Smooth\accessories.json`. It keeps no charge history. |
 | 3D printers | Status, camera and supported controls go to the printer or server you configure |
-| Browser downloads and qBittorrent | The extension uses local native messaging. qBittorrent uses the local Web UI. |
+| Local browser downloads | The optional readers use browser download metadata and file sizes. Smooth does not save download URLs or read the contents of downloaded files. |
+| Chrome, Edge and qBittorrent | The extension uses local native messaging. qBittorrent uses the local Web UI. |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add, or your CalDAV user name, app password and requested date range sent to your calendar server over HTTPS |
@@ -304,6 +304,25 @@ leaves out what password managers mark as private. AI plan limits come from file
 your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
+
+## Browser downloads without extensions
+
+Open **Settings → Notifications**, turn on **Downloads**, then enable
+**Firefox** or **Chrome · Edge · Brave**. Both switches are off by default. Neither requires developer mode.
+
+![Local download tracking in Notifications settings](docs/releases/0.6.25/preview.png)
+
+- **Chrome, Edge and Brave** — Smooth matches `.crdownload` files in the Windows Downloads folder to entries in
+  the browser's local `shared_proto_db` logs for `Default` and numbered profiles. It skips unmatched files
+  and downloads saved elsewhere. If the Chrome or Edge extension also reports the same download, it takes priority.
+- **Firefox** — Smooth checks the profiles in `%APPDATA%\Mozilla\Firefox\profiles.ini` for `downloads.json`.
+  It skips private entries and tracks the matching `.part` file on a local drive.
+
+The pill shows a download once the file grows. Open Home for transferred bytes and speed.
+Progress and time remaining require a known total size. Idle checks run every five seconds and active
+transfers refresh every 750 ms. Very short downloads can finish between checks. Smooth reports completion
+only when the partial file disappears and a matching final file appears or changes. An explicit error from
+Firefox can trigger a failure notification.
 
 ## Game downloads
 
