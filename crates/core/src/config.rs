@@ -193,6 +193,7 @@ pub struct General {
     pub name: String,
     pub size: Size,
     pub replace_taskbar: bool,
+    pub strict_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
@@ -211,6 +212,7 @@ pub struct Look {
     pub theme: Theme,
     pub glass_theme: bool,
     pub live_refraction: bool,
+    pub recording_glass: bool,
     pub glass_accent: bool,
     pub glass_fps: u16,
     pub reflections: u8,
@@ -527,6 +529,7 @@ impl Default for General {
             name: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
+            strict_taskbar: false,
             win_key: true,
             alt_tab: true,
             media_keys: true,
@@ -539,6 +542,14 @@ impl Default for General {
     }
 }
 impl Look {
+    pub fn max_glass_fps(&self) -> u16 {
+        if self.recording_glass {
+            60
+        } else {
+            265
+        }
+    }
+
     pub fn palette(&self, dark: bool, accent: Color) -> Palette {
         let mut p = Palette::new(dark, accent, self.tint);
         if !self.glass_theme {
@@ -581,6 +592,7 @@ impl Default for Look {
             theme: Theme::Auto,
             glass_theme: false,
             live_refraction: false,
+            recording_glass: false,
             glass_accent: true,
             glass_fps: 60,
             reflections: 60,
@@ -883,6 +895,7 @@ impl Config {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
+        self.general.strict_taskbar &= self.general.replace_taskbar;
         for setting in self.feeds.calendar_settings.values_mut() {
             if !CALENDAR_INTERVALS.contains(&setting.minutes) {
                 setting.minutes = CalendarSettings::default().minutes;
@@ -951,7 +964,9 @@ impl Config {
     /// Keep account data, private URLs and machine-specific permissions out of settings transfers.
     pub fn use_local(&mut self, local: &Self) {
         self.general.welcomed = local.general.welcomed;
+        self.general.strict_taskbar = self.general.replace_taskbar && local.general.strict_taskbar;
         self.look.live_refraction = local.look.live_refraction;
+        self.look.recording_glass = local.look.recording_glass;
         self.bar.printers.clone_from(&local.bar.printers);
         self.bar.pawnio = local.bar.pawnio;
         self.bar.network_reader = local.bar.network_reader;
@@ -976,6 +991,20 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_taskbar_is_local_and_requires_replacement() {
+        let mut c = Config::parse("[general]\nreplace_taskbar = true");
+        assert!(!c.general.strict_taskbar);
+        c.general.strict_taskbar = true;
+        let mut saved = Config::parse(&toml::to_string(&c).unwrap());
+        assert!(saved.general.strict_taskbar);
+        saved.use_local(&Config::default());
+        assert!(!saved.general.strict_taskbar);
+        c.general.replace_taskbar = false;
+        c.repair();
+        assert!(!c.general.strict_taskbar);
+    }
     #[test]
     fn notch_is_opt_in_and_delays_are_bounded() {
         let c = Config::parse("[bar]\npill_hover = false");
@@ -997,6 +1026,7 @@ mod tests {
         let mut c = Config::parse("[look]\ntheme='light'\naccent='#4ade80'\ntint=0.47\nreflections=150");
         assert!(!c.look.glass_theme);
         assert_eq!(c.look.glass_fps, 60);
+        assert!(!c.look.recording_glass);
         assert_eq!(Config::parse("[look]\nglass_fps = 0").look.glass_fps, 30);
         assert_eq!(Config::parse("[look]\nglass_fps = 500").look.glass_fps, 265);
         let accent = Color::parse(&c.look.accent).unwrap();
@@ -1089,9 +1119,10 @@ mod tests {
         current.ai.sources.push("private".into());
         current.bar.pawnio = true;
         current.look.live_refraction = true;
+        current.look.recording_glass = true;
         let mut copy = current.clone();
         copy.use_local(&Config::default());
-        assert!(!copy.look.live_refraction);
+        assert!(!copy.look.live_refraction && !copy.look.recording_glass);
         let serialized = toml::to_string(&copy).unwrap();
         assert!(!serialized.contains("private"));
         let mut imported = Config::given(&serialized).unwrap();

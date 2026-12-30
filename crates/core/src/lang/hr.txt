@@ -776,3 +776,7 @@ Shadow under the pill = Sjena ispod kapsule
 Drop width = Širina kapljice
 Drop height = Visina kapljice
 Dot on the drop = Točka na kapljici
+Recording = Snimanje
+Captures the background locally. Smooth stays visible in recordings. = Lokalno snima pozadinu. Smooth ostaje vidljiv na snimkama.
+Strict taskbar replacement = Stalna zamjena programske trake
+Starts at sign-in, checks all displays and restarts after a crash = Pokreće se pri prijavi, provjerava sve zaslone i ponovno se pokreće nakon pada

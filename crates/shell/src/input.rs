@@ -727,7 +727,7 @@ impl App {
             Slide::DropHeight => self.set(|c| c.bar.drop_height = 8 + (v * 16.).round() as u16),
             Slide::NotchDelay => self.set(|c| c.bar.notch_delay_ms = (v * 12.).round() as u16 * 50),
             Slide::NotchHide => self.set(|c| c.bar.notch_hide_ms = 100 + (v * 28.).round() as u16 * 50),
-            Slide::GlassFps => self.set(|c| c.look.glass_fps = 30 + (v * 235.).round() as u16),
+            Slide::GlassFps => self.set(|c| c.look.glass_fps = 30 + (v * (c.look.max_glass_fps() - 30) as f32).round() as u16),
             Slide::Reflections => self.set(|c| c.look.reflections = (v * 100.).round() as u8),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }

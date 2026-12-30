@@ -774,3 +774,7 @@ Shadow under the pill = Тінь під капсулою
 Drop width = Ширина краплі
 Drop height = Висота краплі
 Dot on the drop = Крапка на краплі
+Recording = Запис
+Captures the background locally. Smooth stays visible in recordings. = Захоплює тло локально. Smooth залишається видимим на записах.
+Strict taskbar replacement = Постійна заміна панелі завдань
+Starts at sign-in, checks all displays and restarts after a crash = Запуск під час входу, перевірка всіх екранів і перезапуск після збою

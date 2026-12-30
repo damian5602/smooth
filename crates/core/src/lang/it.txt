@@ -766,3 +766,7 @@ Shadow under the pill = Ombra sotto la pillola
 Drop width = Larghezza della goccia
 Drop height = Altezza della goccia
 Dot on the drop = Punto sulla goccia
+Recording = Registrazione
+Captures the background locally. Smooth stays visible in recordings. = Cattura lo sfondo in locale. Smooth resta visibile nelle registrazioni.
+Strict taskbar replacement = Sostituzione permanente della barra delle applicazioni
+Starts at sign-in, checks all displays and restarts after a crash = Avvio all’accesso, controllo di tutti gli schermi e riavvio dopo un arresto

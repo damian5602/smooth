@@ -2,6 +2,10 @@
 
 Each fork release has its own English notes and screenshots. The same notes appear in Smooth and on GitHub.
 
+## 0.7.35
+
+[Recordable Liquid Glass, automatic capture recovery and strict taskbar replacement on Windows](docs/releases/0.7.35.md)
+
 ## 0.7.34
 
 [Optional Notch, grouped settings and faster startup on Windows](docs/releases/0.7.34.md)

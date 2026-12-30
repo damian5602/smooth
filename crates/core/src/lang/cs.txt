@@ -767,3 +767,7 @@ Shadow under the pill = Stín pod pilulkou
 Drop width = Šířka kapky
 Drop height = Výška kapky
 Dot on the drop = Tečka na kapce
+Recording = Záznam
+Captures the background locally. Smooth stays visible in recordings. = Snímá pozadí místně. Smooth zůstane v záznamech viditelný.
+Strict taskbar replacement = Důsledné nahrazení hlavního panelu
+Starts at sign-in, checks all displays and restarts after a crash = Spustí se při přihlášení, hlídá všechny obrazovky a po pádu se obnoví

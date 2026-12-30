@@ -770,3 +770,7 @@ Shadow under the pill = Bóng dưới nút trung tâm
 Drop width = Chiều rộng giọt nước
 Drop height = Chiều cao giọt nước
 Dot on the drop = Chấm trên giọt nước
+Recording = Ghi hình
+Captures the background locally. Smooth stays visible in recordings. = Chụp nền cục bộ. Smooth vẫn hiển thị trong bản ghi.
+Strict taskbar replacement = Duy trì thay thế thanh tác vụ
+Starts at sign-in, checks all displays and restarts after a crash = Chạy khi đăng nhập, kiểm tra mọi màn hình và khởi động lại sau sự cố

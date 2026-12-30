@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [theme=glass|liquid] [neutral] [notch]`
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [theme=glass|liquid] [neutral] [notch] [recording]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -45,6 +45,7 @@ pub fn run(args: &[String]) -> Result<()> {
             st.notch_open = st.cfg.bar.notch.then_some(1);
             if matches!(val("theme"), Some("glass" | "liquid")) {
                 st.cfg.look.live_refraction = val("theme") == Some("liquid");
+                st.cfg.look.recording_glass = has("recording");
                 st.cfg.look.glass_theme = true;
                 st.cfg.look.glass_accent = !has("neutral");
                 st.pal = st.cfg.look.palette(st.pal.dark, st.accent);
@@ -61,7 +62,8 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| !matches!(a.as_str(), "light" | "neutral" | "notch") && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
+            let names: Vec<_> =
+                args[2.min(args.len())..].iter().filter(|a| !matches!(a.as_str(), "light" | "neutral" | "notch" | "recording") && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -178,6 +180,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.alerts.chromium_downloads = true;
             st.cfg.alerts.firefox_downloads = true;
             What::Settings(Page::Downloads)
+        }
+        "settings-strict" => {
+            st.autostart = true;
+            st.cfg.general.strict_taskbar = true;
+            What::Settings(Page::General)
         }
         "settings-find" => {
             st.drafts.insert(Field::SettingsSearch, TextBox::new(tr("Blur")));

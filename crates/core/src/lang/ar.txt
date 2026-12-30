@@ -778,3 +778,7 @@ Shadow under the pill = ظل أسفل الكبسولة
 Drop width = عرض القطرة
 Drop height = ارتفاع القطرة
 Dot on the drop = نقطة على القطرة
+Recording = التسجيل
+Captures the background locally. Smooth stays visible in recordings. = يلتقط الخلفية محليًا. يظل Smooth ظاهرًا في التسجيلات.
+Strict taskbar replacement = استبدال شريط المهام الصارم
+Starts at sign-in, checks all displays and restarts after a crash = بدء عند تسجيل الدخول وفحص كل الشاشات وإعادة التشغيل بعد التعطل

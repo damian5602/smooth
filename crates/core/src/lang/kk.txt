@@ -774,3 +774,7 @@ Shadow under the pill = Капсула астындағы көлеңке
 Drop width = Тамшы ені
 Drop height = Тамшы биіктігі
 Dot on the drop = Тамшыдағы нүкте
+Recording = Жазу
+Captures the background locally. Smooth stays visible in recordings. = Фонды жергілікті түрде түсіреді. Smooth жазбада көрінеді.
+Strict taskbar replacement = Тапсырмалар тақтасын тұрақты ауыстыру
+Starts at sign-in, checks all displays and restarts after a crash = Жүйеге кіргенде қосылады, барлық экранды тексереді және ақаудан кейін қайта қосылады

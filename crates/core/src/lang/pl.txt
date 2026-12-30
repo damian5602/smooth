@@ -766,3 +766,7 @@ Shadow under the pill = Cień pod pigułką
 Drop width = Szerokość kropli
 Drop height = Wysokość kropli
 Dot on the drop = Kropka na kropli
+Recording = Nagrywanie
+Captures the background locally. Smooth stays visible in recordings. = Pobiera tło lokalnie. Smooth pozostaje widoczny na nagraniach.
+Strict taskbar replacement = Ścisłe zastępowanie paska zadań
+Starts at sign-in, checks all displays and restarts after a crash = Włącza start przy logowaniu, sprawdza wszystkie ekrany i wznawia pracę po awarii

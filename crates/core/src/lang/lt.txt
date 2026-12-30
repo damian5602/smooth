@@ -775,3 +775,7 @@ Shadow under the pill = Šešėlis po kapsule
 Drop width = Lašelio plotis
 Drop height = Lašelio aukštis
 Dot on the drop = Taškas ant lašelio
+Recording = Įrašymas
+Captures the background locally. Smooth stays visible in recordings. = Fonas fiksuojamas vietoje. „Smooth“ matoma įrašuose.
+Strict taskbar replacement = Nuolatinis užduočių juostos pakeitimas
+Starts at sign-in, checks all displays and restarts after a crash = Paleidžia prisijungus, tikrina visus ekranus ir po strigties paleidžia iš naujo

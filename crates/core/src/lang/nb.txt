@@ -774,3 +774,7 @@ Shadow under the pill = Skygge under pillen
 Drop width = Bredde på dråpen
 Drop height = Høyde på dråpen
 Dot on the drop = Prikk på dråpen
+Recording = Opptak
+Captures the background locally. Smooth stays visible in recordings. = Henter bakgrunnen lokalt. Smooth er synlig i opptak.
+Strict taskbar replacement = Fast erstatning av oppgavelinjen
+Starts at sign-in, checks all displays and restarts after a crash = Starter ved pålogging, sjekker alle skjermer og starter på nytt etter krasj

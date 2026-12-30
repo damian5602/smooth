@@ -769,3 +769,7 @@ Shadow under the pill = कैप्सूल के नीचे छाया
 Drop width = बूँद की चौड़ाई
 Drop height = बूँद की ऊँचाई
 Dot on the drop = बूँद पर बिंदु
+Recording = रिकॉर्डिंग
+Captures the background locally. Smooth stays visible in recordings. = पृष्ठभूमि को स्थानीय रूप से कैप्चर करता है। रिकॉर्डिंग में Smooth दिखता है।
+Strict taskbar replacement = टास्कबार को स्थायी रूप से बदलें
+Starts at sign-in, checks all displays and restarts after a crash = लॉगिन पर शुरू होता है, सभी स्क्रीन जाँचता है और क्रैश के बाद फिर चलता है

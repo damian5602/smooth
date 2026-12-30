@@ -774,3 +774,7 @@ Shadow under the pill = Schaduw onder de pil
 Drop width = Breedte van de druppel
 Drop height = Hoogte van de druppel
 Dot on the drop = Stip op de druppel
+Recording = Opname
+Captures the background locally. Smooth stays visible in recordings. = Legt de achtergrond lokaal vast. Smooth blijft zichtbaar in opnamen.
+Strict taskbar replacement = Taakbalk blijvend vervangen
+Starts at sign-in, checks all displays and restarts after a crash = Start bij aanmelden, controleert alle schermen en herstart na een crash

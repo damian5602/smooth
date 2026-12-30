@@ -1079,7 +1079,8 @@ mod tests {
         for (glass, dark, reflections) in [(false, true, 60), (true, true, 60), (true, false, 100), (true, false, 0), (false, false, 60)] {
             st.cfg.look.glass_theme = glass;
             st.cfg.look.reflections = reflections;
-            st.cfg.look.live_refraction = glass && reflections == 100;
+            st.cfg.look.live_refraction = glass && reflections != 0;
+            st.cfg.look.recording_glass = reflections == 60;
             st.pal = st.cfg.look.palette(dark, st.accent);
             st.adjusting = glass.then_some(Slide::Reflections);
             let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx, scale: 1., lens: &lens };

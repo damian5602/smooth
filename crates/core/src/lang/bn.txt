@@ -772,3 +772,7 @@ Shadow under the pill = পিলের নিচে ছায়া
 Drop width = ফোঁটার প্রস্থ
 Drop height = ফোঁটার উচ্চতা
 Dot on the drop = ফোঁটার উপর বিন্দু
+Recording = রেকর্ডিং
+Captures the background locally. Smooth stays visible in recordings. = পটভূমি স্থানীয়ভাবে ধারণ করে। রেকর্ডিংয়ে Smooth দেখা যায়।
+Strict taskbar replacement = টাস্কবারের কঠোর প্রতিস্থাপন
+Starts at sign-in, checks all displays and restarts after a crash = লগইনে চালু হয়, সব স্ক্রিন পরীক্ষা করে এবং ক্র্যাশের পর আবার চলে

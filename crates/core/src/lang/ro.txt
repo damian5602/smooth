@@ -771,3 +771,7 @@ Shadow under the pill = Umbră sub pastilă
 Drop width = Lățimea picăturii
 Drop height = Înălțimea picăturii
 Dot on the drop = Punct pe picătură
+Recording = Înregistrare
+Captures the background locally. Smooth stays visible in recordings. = Captează fundalul local. Smooth rămâne vizibil în înregistrări.
+Strict taskbar replacement = Înlocuirea permanentă a barei de activități
+Starts at sign-in, checks all displays and restarts after a crash = Pornește la conectare, verifică toate ecranele și repornește după o eroare

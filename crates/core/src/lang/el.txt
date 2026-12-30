@@ -773,3 +773,7 @@ Shadow under the pill = Σκιά κάτω από την κάψουλα
 Drop width = Πλάτος σταγόνας
 Drop height = Ύψος σταγόνας
 Dot on the drop = Κουκκίδα στη σταγόνα
+Recording = Εγγραφή
+Captures the background locally. Smooth stays visible in recordings. = Καταγράφει το φόντο τοπικά. Το Smooth φαίνεται στις εγγραφές.
+Strict taskbar replacement = Αυστηρή αντικατάσταση γραμμής εργασιών
+Starts at sign-in, checks all displays and restarts after a crash = Εκκίνηση στη σύνδεση, έλεγχος όλων των οθονών και επανεκκίνηση μετά από σφάλμα

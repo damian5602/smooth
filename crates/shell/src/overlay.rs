@@ -169,7 +169,8 @@ pub struct Overlay {
     panels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
-    capture_failed: bool,
+    capture_retry: Option<(bool, Instant)>,
+    recording_thread: Option<Rc<std::thread::JoinHandle<()>>>,
     pub start_from_game: bool,
     pub hdr: bool,
     wall: Option<Layer>,
@@ -242,7 +243,8 @@ impl Overlay {
             bars,
             panels,
             touch,
-            capture_failed: false,
+            capture_retry: None,
+            recording_thread: None,
             start_from_game: false,
             hdr: smooth_platform::power::hdr_active(&m.name),
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
@@ -334,8 +336,7 @@ impl Overlay {
             return false;
         }
         self.hdr = hdr;
-        self.capture_failed = false;
-        self.style.capture = None;
+        self.reset_capture();
         true
     }
 
@@ -345,6 +346,15 @@ impl Overlay {
 
     pub fn glass_frames(&self) -> Option<u64> {
         self.style.capture.as_ref().map(|c| c.frames.get())
+    }
+
+    pub fn capture_deadline(&self) -> Option<Instant> {
+        self.capture_retry.map(|(_, at)| at).or_else(|| self.style.capture.as_ref().map(|c| c.deadline()))
+    }
+
+    pub fn reset_capture(&mut self) {
+        self.capture_retry = None;
+        self.style.capture = None;
     }
 
     pub fn sync_capture(&mut self, st: &State, motion: Motion, visible: bool, settings: bool) -> Result<()> {
@@ -359,25 +369,43 @@ impl Overlay {
             && look.live_refraction
             && look.glass == smooth_core::config::Glass::Live
             && smooth_platform::util::win11();
-        if !active {
-            self.capture_failed = false;
-        } else if let Some(cap) = &self.style.capture {
-            self.capture_failed |= cap.failed.get();
-            cap.limit(look.glass_fps);
+        let now = Instant::now();
+        if !active || self.capture_retry.is_some_and(|(mode, at)| mode != look.recording_glass || at <= now) {
+            self.capture_retry = None;
         }
-        let wanted = active && !self.capture_failed;
+        let mut changed = changed;
+        if let Some(cap) = &self.style.capture {
+            let switch = cap.recording() != look.recording_glass;
+            if active && !switch && (cap.failed.get() || cap.deadline() <= now) {
+                self.capture_retry = Some((look.recording_glass, now + Duration::from_secs(2)));
+            }
+            if switch {
+                // Drop the old session and its display exclusions before registering a replacement.
+                self.style.capture = None;
+                changed = true;
+            } else {
+                cap.limit(look.glass_fps);
+            }
+        }
+        let wanted = active && self.capture_retry.is_none();
         if wanted == self.style.capture.is_some() {
             return if changed { self.redo(st, motion) } else { Ok(()) };
         }
         if wanted {
-            let Ok(capture) = smooth_compose::live::Capture::start(&self.gfx, self.m.id, (self.m.x, self.m.y), self.show, self.settings_hwnd(), self.hdr) else {
-                self.capture_failed = true;
+            // Starting WGC while Magnification is releasing a moved window can block the UI.
+            if self.recording_thread.as_ref().is_some_and(|thread| !thread.is_finished()) {
+                self.capture_retry = Some((look.recording_glass, now + Duration::from_millis(16)));
+                return if changed { self.redo(st, motion) } else { Ok(()) };
+            }
+            let Ok(capture) = smooth_compose::live::Capture::start(&self.gfx, self.m.id, (self.m.x, self.m.y), self.show, self.settings_hwnd(), self.hdr, look.recording_glass) else {
+                self.capture_retry = Some((look.recording_glass, now + Duration::from_secs(5)));
                 return self.redo(st, motion);
             };
             capture.limit(look.glass_fps);
             if game && !motion.reduced {
                 capture.reveal_on_frame(self._target.Root()?, motion.content_out())?;
             }
+            self.recording_thread = capture.recording_thread();
             self.style.capture = Some(capture);
         } else {
             self.style.capture = None;
@@ -1131,6 +1159,7 @@ impl Overlay {
             self.thumbs.show(&list, 9.0 * self.scale);
         }
         soon(self.thumbs_at);
+        soon(self.capture_deadline());
         let panels = &self.panels;
         self.fading_drags.retain(|(v, t)| {
             if now >= *t {
@@ -1261,6 +1290,43 @@ mod tests {
     fn register_once() {
         static CLASSES: std::sync::Once = std::sync::Once::new();
         CLASSES.call_once(|| win::register().unwrap());
+    }
+
+    #[test]
+    #[ignore = "uses the primary monitor and Windows capture permissions"]
+    fn failed_gpu_session_restarts_and_can_switch_source() {
+        let e = crate::ui::tests::Easel::new();
+        register_once();
+        let m = smooth_platform::util::monitors().into_iter().find(|m| m.primary).unwrap();
+        let mut st = crate::ui::tests::state();
+        st.cfg.look.glass_theme = true;
+        st.cfg.look.live_refraction = true;
+        st.cfg.look.glass = smooth_core::config::Glass::Live;
+        let mut o = Overlay::new(&e.gfx, &st, &m).unwrap();
+        o.side = Side::Here;
+        let sync = |o: &mut Overlay, st: &State| o.sync_capture(st, Motion::default(), true, false).unwrap();
+        sync(&mut o, &st);
+        o.style.capture.as_ref().unwrap().failed.set(true);
+        sync(&mut o, &st);
+        assert!(o.style.capture.is_none());
+        let retry = o.capture_deadline().unwrap();
+        assert!(retry > Instant::now());
+        sync(&mut o, &st);
+        assert_eq!(o.capture_deadline(), Some(retry));
+        o.capture_retry.as_mut().unwrap().1 = Instant::now();
+        sync(&mut o, &st);
+        assert!(!o.style.capture.as_ref().unwrap().failed.get());
+        st.cfg.look.recording_glass = true;
+        sync(&mut o, &st);
+        assert!(o.style.capture.as_ref().unwrap().recording());
+        st.cfg.look.recording_glass = false;
+        sync(&mut o, &st);
+        if o.style.capture.is_none() {
+            assert!(o.capture_deadline().is_some());
+        }
+        st.cfg.look.live_refraction = false;
+        sync(&mut o, &st);
+        assert!(o.capture_deadline().is_none());
     }
 
     #[test]

@@ -774,3 +774,7 @@ Shadow under the pill = Varjo pillerin alla
 Drop width = Pisaran leveys
 Drop height = Pisaran korkeus
 Dot on the drop = Piste pisarassa
+Recording = Tallennus
+Captures the background locally. Smooth stays visible in recordings. = Kaappaa taustan paikallisesti. Smooth näkyy tallenteissa.
+Strict taskbar replacement = Tehtäväpalkin pysyvä korvaus
+Starts at sign-in, checks all displays and restarts after a crash = Käynnistyy kirjauduttaessa, tarkistaa kaikki näytöt ja palautuu kaatumisesta

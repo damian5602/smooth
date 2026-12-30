@@ -9,13 +9,11 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 **Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-## [What's new in 0.7.34](docs/releases/0.7.34.md)
+## [What's new in 0.7.35](docs/releases/0.7.35.md)
 
-On Windows, try **Settings → Bar and islands → Pill / Notch → Notch**. The drop at the top of your screen opens into a player or a notification. Hover to reveal playback controls. The app icons on your bottom bar stay in place.
+Choose **Recording** in [Liquid Glass settings](#liquid-glass) to keep Smooth visible in screenshots and screen recordings. **GPU** mode retains HDR and higher frame limits. Both modes recover automatically if capture stalls.
 
-![Notch demo with playback controls and a notification](docs/releases/0.7.34/notch.gif)
-
-Settings now has seven collapsible groups. Search includes pages in closed groups. Smooth can show your last bar layout and cached icons while it loads integrations.
+[Strict taskbar replacement](#taskbar-recovery) starts Smooth at sign-in, checks all displays and retries early crashes.
 
 ## Windows and Linux features
 
@@ -92,6 +90,8 @@ are available. Choose their priority in *Settings → Bar and islands → Pill /
 
 On Windows, choose **Notch** on that page to move the pill to the top centre of the screen. Hover over the drop for 200 ms or click it to expand. It folds back 450 ms after you leave. The expanded Notch stays attached to the top edge. Set **Drop width** from 30 to 120 px and **Drop height** from 8 to 24 px. The default is 40 × 15 px. You can hide the dot, adjust both delays, turn off the stretch animation and control the two shadows separately. **Shadow under the pill** also applies to the classic pill. New notifications and track changes appear automatically. Move onto the player to reveal the playback controls. In full-screen games, notifications stay at the bottom.
 
+![Notch demo with playback controls and a notification](docs/releases/0.7.34/notch.gif)
+
 ![Notch controls and the grouped settings sidebar](docs/releases/0.7.34/preview.png)
 
 **The pill** can show a sound wave, a timer, an event, a notification, a volume change, microphone or camera activity,
@@ -155,11 +155,22 @@ Adjust **Reflections** to change their intensity. A subtle glow follows the poin
 Set **Transparency** from 5% to 100% independently of blur and reflections. At 100% the background tint disappears. In HDR games, live notifications retain some tint for readability.
 Both themes support light, dark and automatic colours. Keep your accent or choose *Automatic* to match the wallpaper.
 
-![Liquid Glass GPU with a neutral background and green controls](docs/images/glass-settings.png)
+### Liquid Glass
 
-On Windows 11, choose **Glass → Live** and enable **Liquid Glass GPU** to bend the actual background along the edges of the bar and panels. Turn off **Accent on background** to keep the glass tint neutral while buttons and sliders retain your accent. Set the frame limit from **30 to 265 FPS** (default 60). The actual rate depends on new frames from Windows, display refresh and GPU load. On HDR displays, Liquid Glass uses 16-bit floating-point colours. In automatic game mode, Liquid Glass GPU runs only while the notification island is visible. Smooth uses system blur if GPU capture is unavailable.
+![Liquid Glass in Recording mode with a neutral background and green controls](docs/images/glass-settings.png)
 
-This optional mode captures the display locally. Smooth processes frames on the GPU without saving or sending them. While Liquid Glass GPU is active, Windows excludes the bar, Start, the tray and settings from screen captures to prevent visual feedback. To include Smooth in screenshots and recordings, turn off **Liquid Glass GPU**. Smooth asks Windows for permission to hide the capture border. The border remains if access is denied or another app requires it. Select **Wallpaper** to refract just the wallpaper without capturing the display.
+On Windows 11, open **Settings → Appearance → Glass**, choose the **Glass** theme and **Live** background, then turn on **Liquid Glass**. Choose a mode according to what you want to capture.
+
+| Mode | Frame limit | Screenshots and recordings |
+| --- | --- | --- |
+| **GPU** | 30–265 FPS | Windows hides Smooth to prevent the bar from reflecting itself. This mode keeps frames on the GPU and supports 16-bit floating-point HDR. |
+| **Recording** | 30–60 FPS | Smooth stays visible. Windows Magnification samples the areas behind the islands and panels, excluding Smooth only from its own view. This mode uses 8-bit pixels and samples less often when the background is still. |
+
+Both modes apply refraction on the GPU. Smooth processes frames locally without saving or sending them. If capture stalls, Smooth uses system blur while it retries. In automatic game mode, capture runs only while the notification island is visible. GPU mode asks Windows for permission to hide the capture border. The border remains if access is denied or another app requires it.
+
+Turn off **Accent on background** to keep the glass neutral while buttons and sliders retain your accent. Select **Wallpaper** to refract just the wallpaper without capturing the display.
+
+The Recording mode was inspired by the [Magnification approach in 123gg456atonix/smooth](https://github.com/123gg456atonix/smooth/blob/c8ba182245dcdab1b4cb2293506675ba6e6cd8a5/crates/platform/src/wallpaper.rs#L74).
 
 ![A white line on the wallpaper bends at the edges of a Smooth notification](docs/images/liquid-glass.png)
 
@@ -208,9 +219,15 @@ Drag the group to move it. When space runs out, select the count to see the rest
 
 ## Taskbar recovery
 
-Smooth saves the taskbar state before hiding it. A guard process restores the Windows taskbar when Smooth exits.
-After a crash it can restart Smooth if the bar had been running for over a minute.
-To restore the taskbar manually, run `smooth.exe --restore`.
+In **Settings → General → Basics → Windows**, enable **Replace the taskbar**, then **Strict taskbar replacement**. Smooth keeps Explorer running so your desktop, tray and Task View remain available.
+
+![Strict taskbar replacement in General settings](docs/images/strict-taskbar.png)
+
+Strict mode enables **Start with Windows** and takes over the taskbar before loading integrations. The scheduled task has no added delay. Windows may still show its taskbar briefly during sign-in. If task registration is unavailable, Smooth uses the Windows startup list. You can turn off startup separately.
+
+Smooth responds when an Explorer taskbar reappears. Strict mode also checks every display once a second in case Windows misses an event. You can still choose which monitors show Smooth under **Bar and islands**.
+
+A guard restores the Windows taskbar when you quit. In strict mode it also retries crashes during the first minute. After three consecutive crashes it leaves the Windows taskbar visible. To restore the taskbar manually, run `smooth.exe --restore`.
 
 ## Getting it
 

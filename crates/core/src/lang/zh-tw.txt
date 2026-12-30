@@ -769,3 +769,7 @@ Shadow under the pill = 膠囊列下方的陰影
 Drop width = 水滴寬度
 Drop height = 水滴高度
 Dot on the drop = 在水滴上顯示圓點
+Recording = 錄影
+Captures the background locally. Smooth stays visible in recordings. = 在本機擷取背景。錄影時仍可看到 Smooth。
+Strict taskbar replacement = 嚴格取代工作列
+Starts at sign-in, checks all displays and restarts after a crash = 登入時啟動，檢查所有顯示器並在當機後重新啟動

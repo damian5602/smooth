@@ -775,3 +775,7 @@ Shadow under the pill = Ēna zem kapsulas
 Drop width = Piliena platums
 Drop height = Piliena augstums
 Dot on the drop = Punkts uz piliena
+Recording = Ieraksts
+Captures the background locally. Smooth stays visible in recordings. = Fonu tver lokāli. Smooth ir redzams ierakstos.
+Strict taskbar replacement = Pastāvīga uzdevumjoslas aizstāšana
+Starts at sign-in, checks all displays and restarts after a crash = Startējas piesakoties, pārbauda visus ekrānus un atsāk darbu pēc avārijas

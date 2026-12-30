@@ -438,6 +438,7 @@ pub enum Act {
     HomePrinter(usize),
     Set(Change),
     Autostart(bool),
+    StrictTaskbar(bool),
     CounterStrike(bool),
     Cli(bool, bool),
     /// Write the settings into a file of the user's choice, or take them from one.

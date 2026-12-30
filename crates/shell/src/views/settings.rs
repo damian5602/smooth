@@ -434,6 +434,14 @@ fn rows(l: &mut List, p: Page) {
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+            if cfg.general.replace_taskbar {
+                l.switch(
+                    tr("Strict taskbar replacement"),
+                    tr("Starts at sign-in, checks all displays and restarts after a crash"),
+                    cfg.general.strict_taskbar,
+                    Act::StrictTaskbar(!cfg.general.strict_taskbar),
+                );
+            }
         }
         Page::Games => {
             l.section(tr("Games"));
@@ -469,13 +477,20 @@ fn rows(l: &mut List, p: Page) {
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
             if cfg.look.glass_theme && cfg.look.glass == Glass::Live && smooth_platform::util::win11() {
-                l.toggle("Liquid Glass GPU", tr("Captures this display locally. Hides Smooth from recordings."), cfg.look.live_refraction, |c| c.look.live_refraction ^= true);
+                let hint = if cfg.look.recording_glass {
+                    tr("Captures the background locally. Smooth stays visible in recordings.")
+                } else {
+                    tr("Captures this display locally. Hides Smooth from recordings.")
+                };
+                l.toggle("Liquid Glass", hint, cfg.look.live_refraction, |c| c.look.live_refraction ^= true);
+                l.pick(tr("Mode"), "", picks!(cfg.look.recording_glass,look.recording_glass; "GPU" => false, tr("Recording") => true));
                 if cfg.look.live_refraction {
                     l.toggle(tr("Accent on background"), "", cfg.look.glass_accent, |c| c.look.glass_accent ^= true);
-                    let fps = cfg.look.glass_fps;
-                    if let Some(mut q) = l.row("FPS", "30 – 265", 350.) {
+                    let max = cfg.look.max_glass_fps();
+                    let fps = cfg.look.glass_fps.min(max);
+                    if let Some(mut q) = l.row("FPS", &format!("30 – {max}"), 350.) {
                         l.ui.right(&fps.to_string(), q.cut_right(48.), 13., 600, l.ui.c.text);
-                        l.ui.slider(q.cut_right(300.).center(300., 28.), (fps as f32 - 30.) / 235., "FPS", Slide::GlassFps);
+                        l.ui.slider(q.cut_right(300.).center(300., 28.), (fps as f32 - 30.) / (max - 30) as f32, "FPS", Slide::GlassFps);
                     }
                 }
             }

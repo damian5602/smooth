@@ -767,3 +767,7 @@ Shadow under the pill = Árnyék a pirula alatt
 Drop width = Csepp szélessége
 Drop height = Csepp magassága
 Dot on the drop = Pont a cseppen
+Recording = Felvétel
+Captures the background locally. Smooth stays visible in recordings. = Helyben rögzíti a hátteret. A Smooth látható a felvételeken.
+Strict taskbar replacement = A tálca tartós lecserélése
+Starts at sign-in, checks all displays and restarts after a crash = Belépéskor elindul, figyeli a kijelzőket és összeomlás után újraindul

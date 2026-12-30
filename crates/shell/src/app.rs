@@ -436,6 +436,10 @@ impl App {
 
     fn start_services(&mut self) {
         let run = self.run;
+        let early = self.st.cfg.general.strict_taskbar && !run.trial;
+        if early {
+            self.take_over();
+        }
         LazyCell::force(&self.to);
         self.refresh_power();
         self.refresh_apps();
@@ -454,7 +458,9 @@ impl App {
         crate::startup::reload_icons(&self.st, &self.to.loader);
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
-        self.take_over();
+        if !early {
+            self.take_over();
+        }
         // Everything else arrives while the bar is already there.
         wins::watch(self.link.post(Msg::Windows));
         os::privacy::watch(self.link.post(Msg::InUse));
@@ -502,8 +508,10 @@ impl App {
             "index_scanning":st.index.scanning, "index":index,
             "startup":self.startup.report(),
             "live_thread_cpu_ms":os::stats::worker_ms(),
+            "strict_taskbar": !self.run.trial && st.cfg.general.strict_taskbar,
             "glass_hdr": self.screens.iter().map(|s|s.hdr).collect::<Vec<_>>(),
             "glass_frames": self.screens.iter().map(|s|s.glass_frames()).collect::<Vec<_>>(),
+            "glass_recording": self.st.cfg.look.recording_glass,
             "glass_border_required": self.screens.iter().map(|s|s.glass_border_required()).collect::<Vec<_>>(),
             "cs2":st.cs2.map(|_|match st.cs2_status{
                 os::web::cs2::Status::Connecting=>"connecting",os::web::cs2::Status::Disconnected=>"disconnected",
@@ -607,7 +615,8 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
-        if self.dirty != 0 {
+        let now = Instant::now();
+        if self.dirty != 0 || self.screens.iter().any(|s| s.capture_deadline().is_some_and(|at| at <= now)) {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
@@ -1143,6 +1152,10 @@ impl App {
             }
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
+                for screen in &mut self.screens {
+                    screen.reset_capture();
+                }
+                self.dirty |= topic::CLOCK;
                 self.st.printers.mode = Default::default();
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
@@ -2199,10 +2212,11 @@ impl App {
         if on && g.replace_taskbar {
             // Let Explorer hide first. A slow Explorer must not block input or the tray.
             let link = self.link.clone();
-            taskbar::hide(move || link.send(Msg::TrayReady));
+            taskbar::hide(g.strict_taskbar, move || link.send(Msg::TrayReady));
             self.after(Tick::StartTray, 300);
             self.after(Tick::Cover, 500);
         } else if on {
+            self.cancel(Tick::Cover);
             self.cancel(Tick::StartTray);
             tray::stop();
             taskbar::give_back(Duration::ZERO);
@@ -3361,7 +3375,7 @@ impl App {
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            (hides, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (hides, g.replace_taskbar, g.strict_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

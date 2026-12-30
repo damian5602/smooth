@@ -769,3 +769,7 @@ Shadow under the pill = ピルの下に影を表示
 Drop width = しずくの幅
 Drop height = しずくの高さ
 Dot on the drop = しずくに点を表示
+Recording = 録画
+Captures the background locally. Smooth stays visible in recordings. = 背景をローカルで取得します。録画には Smooth が映ります。
+Strict taskbar replacement = タスクバーの置き換えを維持
+Starts at sign-in, checks all displays and restarts after a crash = サインイン時に起動し、全画面を確認してクラッシュ後に再起動します

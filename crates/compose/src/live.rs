@@ -1,4 +1,6 @@
-//! Opt-in GPU background for Glass. Frames never leave the graphics device.
+//! Both live backgrounds share the GPU refraction pass. Only the recording
+//! mode reads pixels through system memory.
+mod recording;
 use crate::{Gfx, Shape};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -25,10 +27,15 @@ thread_local! {
     static SCREENS: RefCell<HashMap<isize, Weak<Capture>>> = RefCell::default();
 }
 
+enum Source {
+    Monitor { pool: Direct3D11CaptureFramePool, session: GraphicsCaptureSession },
+    Filtered(recording::Worker),
+}
+
 pub struct Capture {
     format: DirectXPixelFormat,
-    pool: Direct3D11CaptureFramePool,
-    session: GraphicsCaptureSession,
+    source: Source,
+    last: Cell<Instant>,
     surfaces: CompositionGraphicsDevice,
     dc: ID2D1DeviceContext,
     show: isize,
@@ -48,25 +55,29 @@ fn exclude(h: isize, active: bool) -> Result<()> {
 }
 
 impl Capture {
-    pub fn start(gfx: &Gfx, monitor: isize, origin: (i32, i32), show: isize, settings: Option<isize>, hdr: bool) -> Result<Rc<Self>> {
+    pub fn start(gfx: &Gfx, monitor: isize, origin: (i32, i32), show: isize, settings: Option<isize>, hdr: bool, recording: bool) -> Result<Rc<Self>> {
         unsafe {
-            let item: GraphicsCaptureItem = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(HMONITOR(monitor as _))?;
             let mut dev = None;
             D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, None)?;
             let dxgi = dev.ok_or_else(Error::empty)?.cast::<IDXGIDevice>()?;
             let device = gfx.factory.CreateDevice(&dxgi)?;
             let dc = device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let surfaces = gfx.compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
-            let winrt = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast::<IDirect3DDevice>()?;
-            // Keep scRGB highlights above 1.0 through capture, distortion and presentation.
-            let format = if hdr { DirectXPixelFormat::R16G16B16A16Float } else { DirectXPixelFormat::B8G8R8A8UIntNormalized };
-            let pool = Direct3D11CaptureFramePool::Create(&winrt, format, 2, item.Size()?)?;
-            let session = pool.CreateCaptureSession(&item)?;
-            session.SetIsCursorCaptureEnabled(false)?;
+            let format = if hdr && !recording { DirectXPixelFormat::R16G16B16A16Float } else { DirectXPixelFormat::B8G8R8A8UIntNormalized };
+            let source = if recording {
+                Source::Filtered(recording::Worker::start(show)?)
+            } else {
+                let item: GraphicsCaptureItem = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(HMONITOR(monitor as _))?;
+                let winrt = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast::<IDirect3DDevice>()?;
+                let pool = Direct3D11CaptureFramePool::Create(&winrt, format, 2, item.Size()?)?;
+                let session = pool.CreateCaptureSession(&item)?;
+                session.SetIsCursorCaptureEnabled(false)?;
+                Source::Monitor { pool, session }
+            };
             let cap = Rc::new(Self {
                 format,
-                pool,
-                session,
+                source,
+                last: Cell::new(Instant::now()),
                 surfaces,
                 dc,
                 show,
@@ -79,13 +90,19 @@ impl Capture {
                 failed: Cell::new(false),
                 frames: Cell::new(0),
             });
-            exclude(show, true)?;
-            cap.settings(settings)?;
             SCREENS.with(|screens| screens.borrow_mut().insert(show, Rc::downgrade(&cap)));
-            cap.pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
+            cap.limit(60);
+            cap.settings(settings)?;
+            let Source::Monitor { pool, session } = &cap.source else { return Ok(cap) };
+            exclude(show, true)?;
+            pool.FrameArrived(&TypedEventHandler::new(move |sender: Ref<Direct3D11CaptureFramePool>, _| {
                 let cap = SCREENS.with(|s| s.borrow().get(&show).and_then(Weak::upgrade));
                 if let Some(cap) = cap {
-                    if let Err(e) = cap.draw() {
+                    let Source::Monitor { pool, .. } = &cap.source else { return Ok(()) };
+                    if sender.as_ref() != Some(pool) {
+                        return Ok(());
+                    }
+                    if let Err(e) = cap.draw(pool) {
                         eprintln!("Glass GPU: {e:?}");
                         cap.failed.set(true);
                     }
@@ -94,37 +111,56 @@ impl Capture {
             }))?;
             // A consent dialog must never block the UI. Keep the system border on denial or failure.
             if let Ok(request) = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless) {
-                let session = cap.session.clone();
+                let session = session.clone();
                 let _ = request.when(move |status| {
                     if matches!(status, Ok(AppCapabilityAccessStatus::Allowed)) {
                         let _ = session.SetIsBorderRequired(false);
                     }
                 });
             }
-            cap.session.StartCapture()?;
-            cap.limit(60);
+            session.StartCapture()?;
             Ok(cap)
         }
     }
 
     pub fn border_required(&self) -> Result<bool> {
-        self.session.IsBorderRequired()
+        match &self.source {
+            Source::Monitor { session, .. } => session.IsBorderRequired(),
+            Source::Filtered(_) => Ok(false),
+        }
+    }
+
+    pub fn recording(&self) -> bool {
+        matches!(self.source, Source::Filtered(_))
+    }
+
+    pub fn recording_thread(&self) -> Option<Rc<std::thread::JoinHandle<()>>> {
+        match &self.source {
+            Source::Filtered(worker) => Some(worker.thread.clone()),
+            Source::Monitor { .. } => None,
+        }
+    }
+
+    pub fn deadline(&self) -> Instant {
+        self.last.get() + Duration::from_secs(if self.frames.get() == 0 { 3 } else { 8 })
     }
 
     pub fn limit(&self, fps: u16) {
-        let period = Duration::from_secs_f64(1. / fps.clamp(30, 265) as f64);
+        let period = Duration::from_secs_f64(1. / fps.clamp(30, if self.recording() { 60 } else { 265 }) as f64);
         if self.period.replace(period) == period {
             return;
         }
         // Allow for refresh rates that are not a multiple of the requested rate.
-        let _ = self.session.SetMinUpdateInterval(crate::glass::span(period / 2));
+        if let Source::Monitor { session, .. } = &self.source {
+            let _ = session.SetMinUpdateInterval(crate::glass::span(period / 2));
+        }
     }
 
     pub fn settings(&self, h: Option<isize>) -> Result<()> {
-        if let Some(h) = h {
+        if let (Some(h), Source::Monitor { session, .. }) = (h, &self.source) {
             exclude(h, true).inspect_err(|_| {
                 self.failed.set(true);
-                let _ = self.session.Close();
+                let _ = session.Close();
             })?;
         }
         self.settings.set(h);
@@ -132,7 +168,8 @@ impl Capture {
     }
 
     pub(crate) fn pane(&self, visual: &SpriteVisual, blur: f32) -> Rc<Pane> {
-        let pane = Rc::new(Pane { visual: visual.clone(), shape: Cell::new(None), settings: Cell::new(false), blur, buffer: RefCell::new(None) });
+        let pane =
+            Rc::new(Pane { visual: visual.clone(), shape: Cell::new(None), settings: Cell::new(false), blur, requested: Cell::new(None), last_patch: Cell::new(None), buffer: RefCell::new(None) });
         self.panes.borrow_mut().push(Rc::downgrade(&pane));
         pane
     }
@@ -145,8 +182,8 @@ impl Capture {
         Ok(())
     }
 
-    fn draw(&self) -> Result<()> {
-        let Ok(frame) = self.pool.TryGetNextFrame() else { return Ok(()) };
+    fn draw(&self, pool: &Direct3D11CaptureFramePool) -> Result<()> {
+        let Ok(frame) = pool.TryGetNextFrame() else { return Ok(()) };
         let now = Instant::now();
         if self.failed.get() || now < self.next.get() {
             return frame.Close();
@@ -160,26 +197,34 @@ impl Capture {
             let Ok(mut panes) = self.panes.try_borrow_mut() else { return Ok(()) };
             panes.retain(|p| p.strong_count() > 0);
             for p in panes.iter().filter_map(Weak::upgrade) {
-                p.draw(self, &image)?;
-            }
-            self.frames.set(self.frames.get() + 1);
-            if let Some((root, deadline, fade)) = self.reveal.take() {
-                if Instant::now() < deadline {
-                    let _ = crate::glass::fade(&root, Some(0.01), 1., fade, Duration::ZERO);
+                if let Some(shape) = p.position(self) {
+                    p.draw(self, &image, shape)?;
                 }
             }
+            self.presented();
             Ok(())
         })();
         frame.Close()?;
         result
+    }
+
+    fn presented(&self) {
+        self.last.set(Instant::now());
+        self.frames.set(self.frames.get() + 1);
+        if let Some((root, deadline, fade)) = self.reveal.take() {
+            if Instant::now() < deadline {
+                let _ = crate::glass::fade(&root, Some(0.01), 1., fade, Duration::ZERO);
+            }
+        }
     }
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
         SCREENS.with(|s| s.borrow_mut().remove(&self.show));
-        let _ = self.session.Close();
-        let _ = self.pool.Close();
+        let Source::Monitor { pool, session } = &self.source else { return };
+        let _ = session.Close();
+        let _ = pool.Close();
         let _ = exclude(self.show, false);
         if let Some(h) = self.settings.get() {
             let _ = exclude(h, false);
@@ -192,26 +237,32 @@ pub(crate) struct Pane {
     pub shape: Cell<Option<Shape>>,
     pub settings: Cell<bool>,
     blur: f32,
+    requested: Cell<Option<RECT>>,
+    last_patch: Cell<Option<(RECT, Shape)>>,
     buffer: RefCell<Option<Buffer>>,
 }
 
 impl Pane {
-    fn draw(&self, cap: &Capture, image: &ID2D1Bitmap1) -> Result<()> {
-        let Some(mut s) = self.shape.get() else { return Ok(()) };
+    fn position(&self, cap: &Capture) -> Option<Shape> {
+        let mut s = self.shape.get()?;
         if s.rect.w < 1. || s.rect.h < 1. {
-            return Ok(());
+            return None;
         }
         if self.settings.get() {
-            let Some(h) = cap.settings.get() else { return Ok(()) };
+            let h = cap.settings.get()?;
             let mut pos = RECT::default();
             unsafe {
                 if IsIconic(HWND(h as _)).as_bool() || GetWindowRect(HWND(h as _), &mut pos).is_err() {
-                    return Ok(());
+                    return None;
                 }
             }
             s.rect.x = (pos.left - cap.origin.0) as f32;
             s.rect.y = (pos.top - cap.origin.1) as f32;
         }
+        Some(s)
+    }
+
+    fn draw(&self, cap: &Capture, image: &ID2D1Bitmap1, s: Shape) -> Result<()> {
         let mut slot = self.buffer.borrow_mut();
         let key = (s.rect.w as u32, s.rect.h as u32, s.radius);
         if slot.as_ref().is_none_or(|b| b.key != key) {

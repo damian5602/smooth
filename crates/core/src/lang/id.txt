@@ -772,3 +772,7 @@ Shadow under the pill = Bayangan di bawah pil
 Drop width = Lebar tetesan
 Drop height = Tinggi tetesan
 Dot on the drop = Titik pada tetesan
+Recording = Rekaman
+Captures the background locally. Smooth stays visible in recordings. = Menangkap latar secara lokal. Smooth tetap terlihat di rekaman.
+Strict taskbar replacement = Penggantian bilah tugas ketat
+Starts at sign-in, checks all displays and restarts after a crash = Mulai saat masuk, memeriksa semua layar, dan memulai ulang setelah macet

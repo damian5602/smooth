@@ -768,3 +768,7 @@ Shadow under the pill = 캡슐 아래 그림자
 Drop width = 물방울 너비
 Drop height = 물방울 높이
 Dot on the drop = 물방울에 점 표시
+Recording = 녹화
+Captures the background locally. Smooth stays visible in recordings. = 배경을 로컬에서 캡처합니다. 녹화에 Smooth가 표시됩니다.
+Strict taskbar replacement = 작업 표시줄 대체 유지
+Starts at sign-in, checks all displays and restarts after a crash = 로그인 시 시작하고 모든 화면을 확인하며 충돌 후 다시 시작합니다

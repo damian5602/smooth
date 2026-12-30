@@ -37,7 +37,7 @@ Under **Settings → Notifications and games → Games**, turn on the games you 
 
 ![C4 explosion in the CS2 score display](images/cs2-exploded.png)
 
-While a full-screen game is in the foreground and automatic game mode is active, Smooth shows notifications as a single silent island centred along the bottom of the game display, even when the bar is at the top. Clicks pass through to the game. With Liquid Glass GPU enabled, only the notification island renders refraction during gameplay. Capture pauses when the island closes. HDR notifications use a stronger tint for readability. Opening Start from a game gives the search field focus immediately. With Liquid Glass GPU enabled, the bar and Start appear together when the first frame arrives, with a 200 ms fallback. Switching to another app restores regular notifications. Do Not Disturb still applies.
+While a full-screen game is in the foreground and automatic game mode is active, Smooth shows notifications as a single silent island centred along the bottom of the game display, even when the bar is at the top. Clicks pass through to the game. With Liquid Glass enabled, only the notification island renders refraction during gameplay. Capture pauses when the island closes. HDR notifications use a stronger tint for readability. Opening Start from a game gives the search field focus immediately. With Liquid Glass enabled, the bar and Start appear together when the first frame arrives, with a 200 ms fallback. Switching to another app restores regular notifications. Do Not Disturb still applies.
 
 ![Next round notification during a game](images/cs2-round.png)
 

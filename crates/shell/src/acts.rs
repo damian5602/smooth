@@ -704,6 +704,16 @@ impl App {
                 Ok(()) => self.set(|c| c.games.cs2 = on),
                 Err(e) => self.say("Counter-Strike 2", &e.to_string()),
             },
+            Act::StrictTaskbar(on) => {
+                if on && !self.run.trial && !self.run.hands_off {
+                    if let Err(e) = crate::install::set_autostart(true) {
+                        self.say(tr("That did not work"), &e.message());
+                        return;
+                    }
+                    self.st.autostart = true;
+                }
+                self.set(|c| c.general.strict_taskbar = on);
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());

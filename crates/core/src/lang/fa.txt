@@ -778,3 +778,7 @@ Shadow under the pill = سایه زیر کپسول
 Drop width = عرض قطره
 Drop height = ارتفاع قطره
 Dot on the drop = نقطه روی قطره
+Recording = ضبط
+Captures the background locally. Smooth stays visible in recordings. = پس‌زمینه را محلی دریافت می‌کند. Smooth در ضبط‌ها دیده می‌شود.
+Strict taskbar replacement = جایگزینی دائمی نوار وظیفه
+Starts at sign-in, checks all displays and restarts after a crash = اجرا هنگام ورود، بررسی همهٔ نمایشگرها و راه‌اندازی دوباره پس از خرابی

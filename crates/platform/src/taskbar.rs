@@ -22,17 +22,24 @@ fn note() -> PathBuf {
 
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
 pub fn explorer_bars() -> Vec<HWND> {
+    bars(false)
+}
+
+fn bars(visible_only: bool) -> Vec<HWND> {
     let mut out = vec![];
     unsafe {
         for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
             let mut after = None;
             while let Ok(h) = FindWindowExW(None, after, class, None) {
+                after = Some(h);
+                if visible_only && !IsWindowVisible(h).as_bool() {
+                    continue;
+                }
                 let mut pid = 0;
                 GetWindowThreadProcessId(h, Some(&mut pid));
                 if pid != GetCurrentProcessId() && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\explorer.exe")) {
                     out.push(h);
                 }
-                after = Some(h);
             }
         }
     }
@@ -156,14 +163,46 @@ fn set_state(state: u32) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Watch {
+    Off,
+    WaitingForExplorer,
+    Watching,
+}
+
 /// Whoever asks Explorer for something waits for its answer, and on some computers that takes very long. So a thread
 /// of its own does the asking, one thing after the other, and the interface never stands still for it.
-fn ask(what: impl FnOnce() + Send + 'static) {
-    type Job = Box<dyn FnOnce() + Send>;
+fn ask(what: impl FnOnce(&mut Watch) + Send + 'static) {
+    type Job = Box<dyn FnOnce(&mut Watch) + Send>;
     static ASKER: OnceLock<Sender<Job>> = OnceLock::new();
     let asker = ASKER.get_or_init(|| {
         let (tx, rx) = channel::<Job>();
-        crate::util::thread("taskbar", move || rx.into_iter().for_each(|job| job()));
+        crate::util::thread("taskbar", move || {
+            let mut watch = Watch::Off;
+            while let Ok(job) = rx.recv() {
+                job(&mut watch);
+                let mut next = Instant::now() + Duration::from_secs(1);
+                while watch != Watch::Off {
+                    let wait = next.saturating_duration_since(Instant::now());
+                    if !wait.is_zero() {
+                        match rx.recv_timeout(wait) {
+                            Ok(job) => {
+                                job(&mut watch);
+                                continue;
+                            }
+                            Err(RecvTimeoutError::Disconnected) => return,
+                            Err(RecvTimeoutError::Timeout) => (),
+                        }
+                    }
+                    if watch == Watch::WaitingForExplorer {
+                        watch = hide_once(true);
+                    } else {
+                        cover();
+                    }
+                    next = Instant::now() + Duration::from_secs(1);
+                }
+            }
+        });
         tx
     });
     let _ = asker.send(Box::new(what));
@@ -171,7 +210,7 @@ fn ask(what: impl FnOnce() + Send + 'static) {
 /// Wait until all that was asked so far is done, but not for longer than that.
 pub fn finish(time: Duration) -> bool {
     let (tx, rx) = channel();
-    ask(move || {
+    ask(move |_| {
         let _ = tx.send(());
     });
     let since = Instant::now();
@@ -193,38 +232,48 @@ static RETURNED: AtomicBool = AtomicBool::new(false);
 pub fn hidden() -> bool {
     note().exists()
 }
-pub fn hide(done: impl FnOnce() + Send + 'static) {
-    ask(|| {
-        let state = (!hidden()).then(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
-        if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
-            return;
-        }
-        RETURNED.store(false, SeqCst);
-        // Out of sight first: that needs no answer.
-        cover();
-        set_state(ABS_AUTOHIDE);
-        cover();
+pub fn hide(strict: bool, done: impl FnOnce() + Send + 'static) {
+    ask(move |watch| {
+        *watch = hide_once(strict);
+        done();
     });
-    ask(done);
+}
+
+fn hide_once(strict: bool) -> Watch {
+    // At logon an absent Explorer would report a bogus initial auto-hide state.
+    if strict && !hidden() && explorer_bars().is_empty() {
+        return Watch::WaitingForExplorer;
+    }
+    let state = (!hidden()).then(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
+    if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
+        return Watch::Off;
+    }
+    RETURNED.store(false, SeqCst);
+    cover();
+    set_state(ABS_AUTOHIDE);
+    cover();
+    if strict {
+        Watch::Watching
+    } else {
+        Watch::Off
+    }
 }
 /// Hide what Explorer has shown again.
 pub fn cover() {
     if RETURNED.load(SeqCst) || !hidden() {
         return;
     }
-    for h in explorer_bars() {
+    for h in bars(true) {
+        // Never block the interface on an unresponsive Explorer.
         unsafe {
-            if IsWindowVisible(h).as_bool() {
-                // Not waiting: if Explorer hangs, the bar must not hang with it.
-                let _ = ShowWindowAsync(h, SW_HIDE);
-            }
+            let _ = ShowWindowAsync(h, SW_HIDE);
         }
     }
 }
 /// After Explorer restarted: its new taskbar knows nothing of the old one.
 pub fn cover_again() {
     cover();
-    ask(|| {
+    ask(|_| {
         if !RETURNED.load(SeqCst) && hidden() {
             set_state(ABS_AUTOHIDE);
             cover();
@@ -233,7 +282,10 @@ pub fn cover_again() {
 }
 /// Put everything back, without waiting for Explorer longer than that. The guard does what is not done by then.
 pub fn give_back(time: Duration) {
-    ask(restore);
+    ask(|watch| {
+        *watch = Watch::Off;
+        restore();
+    });
     if !time.is_zero() {
         finish(time);
     }
@@ -320,7 +372,7 @@ pub struct Strip {
 }
 impl Strip {
     pub fn new(hwnd: isize, message: u32) -> Strip {
-        ask(move || {
+        ask(move |_| {
             let mut d = data(crate::util::hwnd(hwnd));
             d.uCallbackMessage = message;
             unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
@@ -331,7 +383,7 @@ impl Strip {
         let rc = strip_rect(m, top, height);
         let edge = if top { ABE_TOP } else { ABE_BOTTOM };
         let hwnd = self.hwnd;
-        ask(move || {
+        ask(move |_| {
             let mut d = data(crate::util::hwnd(hwnd));
             d.uEdge = edge;
             d.rc = rc;
@@ -343,7 +395,7 @@ impl Strip {
 impl Drop for Strip {
     fn drop(&mut self) {
         let h = self.hwnd;
-        ask(move || {
+        ask(move |_| {
             unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(h))) };
         });
     }
@@ -489,11 +541,11 @@ mod tests {
         let (tx, rx) = channel::<()>();
         let (done, order) = channel();
         let first = done.clone();
-        ask(move || {
+        ask(move |_| {
             let _ = rx.recv();
             let _ = first.send(1);
         });
-        ask(move || {
+        ask(move |_| {
             let _ = done.send(2);
         });
         assert!(!finish(Duration::from_millis(30)), "it is still busy, and we go on");

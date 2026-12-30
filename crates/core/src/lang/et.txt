@@ -773,3 +773,7 @@ Shadow under the pill = Vari kapsli all
 Drop width = Tilga laius
 Drop height = Tilga kõrgus
 Dot on the drop = Täpp tilgal
+Recording = Salvestamine
+Captures the background locally. Smooth stays visible in recordings. = Jäädvustab tausta kohapeal. Smooth jääb salvestistel nähtavaks.
+Strict taskbar replacement = Tegumiriba range asendamine
+Starts at sign-in, checks all displays and restarts after a crash = Käivitub sisselogimisel, kontrollib kõiki kuvasid ja taaskäivitub tõrke korral

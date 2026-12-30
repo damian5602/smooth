@@ -35,12 +35,14 @@ pub fn detach(pid: u32) {
     spawn("--watch", pid, crashes());
 }
 
-/// Come back after a crash, but not in circles, and not when somebody ended it on purpose. Says how many crashes in a row
-/// that makes. After the third the taskbar stays with Windows.
-fn again(code: u32, lived: Duration, before: u32) -> Option<u32> {
-    let crashed = code == PANIC || code >= 0xC000_0000;
-    let row = if lived < Duration::from_secs(60 * 60) { before + 1 } else { 1 };
-    (crashed && lived > Duration::from_secs(60) && row < 3).then_some(row)
+fn crashed(code: u32) -> bool {
+    code == PANIC || (code >= 0xC000_0000 && code != STATUS_CONTROL_C_EXIT.0 as u32)
+}
+
+/// After three crashes within short runs, leave the taskbar to Windows.
+fn again(code: u32, lived: Duration, before: u32, strict: bool) -> Option<u32> {
+    let row = if lived < Duration::from_secs(60 * 60) { before.saturating_add(1) } else { 1 };
+    (crashed(code) && (strict || lived > Duration::from_secs(60)) && row < 3).then_some(row)
 }
 
 /// The guard itself.
@@ -69,12 +71,19 @@ pub fn watch(pid: u32) {
             taskbar::settle();
         }
     };
-    put_back();
-    let row = end.and_then(|(code, lived)| again(code, lived, before));
-    if let (Some(row), false, Ok(exe)) = (row, running(), std::env::current_exe()) {
-        let _ = Command::new(exe).env(CRASHES, row.to_string()).spawn();
-        return;
+    if let Some((code, lived)) = end.filter(|(code, _)| crashed(*code)) {
+        let strict = smooth_core::config::Config::load(&crate::app::file("config.toml")).general.strict_taskbar;
+        if let (Some(row), Ok(exe)) = (again(code, lived, before, strict), std::env::current_exe()) {
+            if !strict {
+                put_back();
+            }
+            // The new copy handles recovery on startup. Don't wait for Explorer to settle first.
+            if !running() && Command::new(exe).env(CRASHES, row.to_string()).spawn().is_ok() {
+                return;
+            }
+        }
     }
+    put_back();
     // Explorer itself may be down, or just starting. Wait until there is a taskbar to give back.
     for _ in 0..300 {
         if !taskbar::hidden() || running() {
@@ -121,14 +130,25 @@ mod tests {
     #[test]
     fn only_a_crash_that_did_not_come_at_once_is_followed_by_a_new_start() {
         let (soon, late) = (Duration::from_secs(5), Duration::from_secs(300));
-        assert!(again(PANIC, late, 0).is_some() && again(0xC000_0005, late, 0).is_some());
-        assert!(again(PANIC, soon, 0).is_none() && again(0xC000_0005, soon, 0).is_none());
-        assert!(again(0, late, 0).is_none() && again(1, late, 0).is_none(), "ended by somebody");
+        assert!(again(PANIC, late, 0, false).is_some() && again(0xC000_0005, late, 0, false).is_some());
+        assert!(again(PANIC, soon, 0, false).is_none() && again(0xC000_0005, soon, 0, false).is_none());
+        assert!(again(0, late, 0, false).is_none() && again(1, late, 0, false).is_none(), "ended by somebody");
     }
+    #[test]
+    fn strict_mode_retries_early_crashes_but_respects_exit_and_the_crash_limit() {
+        let soon = Duration::from_secs(2);
+        for code in [PANIC, 0xC000_0005] {
+            assert_eq!([0, 1, 2].map(|n| again(code, soon, n, true)), [Some(1), Some(2), None]);
+        }
+        for code in [0, 1, STATUS_CONTROL_C_EXIT.0 as u32] {
+            assert_eq!(again(code, soon, 0, true), None);
+        }
+    }
+
     #[test]
     fn whoever_keeps_crashing_leaves_the_taskbar_to_windows() {
         let (late, day) = (Duration::from_secs(300), Duration::from_secs(86_400));
-        assert_eq!([0, 1, 2].map(|n| again(PANIC, late, n)), [Some(1), Some(2), None]);
-        assert_eq!(again(PANIC, day, 2), Some(1), "it went well for long");
+        assert_eq!([0, 1, 2].map(|n| again(PANIC, late, n, false)), [Some(1), Some(2), None]);
+        assert_eq!(again(PANIC, day, 2, false), Some(1), "it went well for long");
     }
 }

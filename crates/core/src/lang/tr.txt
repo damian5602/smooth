@@ -769,3 +769,7 @@ Shadow under the pill = Kapsülün altında gölge
 Drop width = Damla genişliği
 Drop height = Damla yüksekliği
 Dot on the drop = Damlanın üzerindeki nokta
+Recording = Kayıt
+Captures the background locally. Smooth stays visible in recordings. = Arka planı yerel olarak yakalar. Smooth kayıtlarda görünür.
+Strict taskbar replacement = Görev çubuğunu kalıcı olarak değiştir
+Starts at sign-in, checks all displays and restarts after a crash = Oturum açınca başlar, tüm ekranları denetler ve çökme sonrası yeniden başlar

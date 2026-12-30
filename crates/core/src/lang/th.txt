@@ -774,3 +774,7 @@ Shadow under the pill = เงาใต้ Pill
 Drop width = ความกว้างของหยดน้ำ
 Drop height = ความสูงของหยดน้ำ
 Dot on the drop = จุดบนหยดน้ำ
+Recording = บันทึกหน้าจอ
+Captures the background locally. Smooth stays visible in recordings. = จับภาพพื้นหลังในเครื่อง โดย Smooth ยังปรากฏในวิดีโอ
+Strict taskbar replacement = แทนที่แถบงานแบบถาวร
+Starts at sign-in, checks all displays and restarts after a crash = เริ่มเมื่อลงชื่อเข้าใช้ ตรวจสอบทุกหน้าจอ และเริ่มใหม่หลังขัดข้อง
