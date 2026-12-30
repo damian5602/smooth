@@ -15,6 +15,10 @@ Choose **Recording** in [Liquid Glass settings](#liquid-glass) to keep Smooth vi
 
 [Strict taskbar replacement](#taskbar-recovery) starts Smooth at sign-in, checks all displays and retries early crashes.
 
+## Optional Smooth Shell integration
+
+The source build can open [Smooth Shell](https://github.com/damian5602/smooth-shell) from **Settings → About** when the module manager is installed. Choose Arke for folders and Argus for task manager actions there. The optional desktop session provides its own window switcher, Show Desktop and Run. The bar keeps its existing tray and update channel. Explorer remains the default shell.
+
 ## Windows and Linux features
 
 On Windows, group pins, adjust app volume with Ctrl and the mouse wheel, and follow transfers, game scores and respawn times on app icons. In game mode, new notifications appear silently in a single, click-through island at the bottom centre of the active full-screen game. [See the setup guide](docs/windows-features.md) for CS2, League of Legends, Epic, Home Assistant, Codex CLI, Claude Code, printers and hardware monitoring.

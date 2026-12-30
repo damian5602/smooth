@@ -306,6 +306,9 @@ pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
+    if !admin && args.is_empty() && crate::shell_modules::open(target) {
+        return true;
+    }
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     unsafe {
         let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
@@ -318,6 +321,9 @@ pub fn edit(path: &str) -> bool {
 }
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
+    if crate::shell_modules::reveal(path) {
+        return;
+    }
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
 

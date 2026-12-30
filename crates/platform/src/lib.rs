@@ -20,6 +20,7 @@ pub mod ocr;
 pub mod pawnio;
 pub mod power;
 pub mod privacy;
+pub mod shell_modules;
 pub mod sqlite;
 pub mod stats;
 pub mod taskbar;

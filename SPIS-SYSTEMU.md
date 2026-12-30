@@ -4,6 +4,8 @@ Wariant [damian5602/smooth](https://github.com/damian5602/smooth) bazuje na [Smo
 
 ## Pasek i aktualizacje
 
+- Opcjonalny [Smooth Shell](https://github.com/damian5602/smooth-shell) udostępnia wspólne ustawienia modułów w sekcji „O programie”. Moduł `shell_modules` wybiera Arke lub Argusa dla akcji paska i obsługuje widok zadań, pulpit oraz okno Uruchom w sesji Smooth Shell. Zasobnik i aktualizator paska pozostają częścią Smooth.
+
 - Windows wyświetla pasek z bieżących ustawień i zapisanych ikon przed uruchomieniem integracji. Plik `bar.cache` przechowuje kolejność aplikacji, przypięcia i ikony. Po starcie Smooth sprawdza otwarte okna, odświeża ikony i synchronizuje przypięcia z Eksploratorem, jeśli użytkownik nie ustawił własnych.
 
 - Katalog `docs/releases/` zawiera osobny opis każdej wersji i zrzuty widoków po angielsku. Z tego opisu korzystają GitHub i okno nowości. README pokazuje aktualny wygląd aplikacji.

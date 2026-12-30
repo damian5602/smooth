@@ -56,7 +56,7 @@ fn command(bar: HWND, id: usize) -> bool {
 }
 /// Hide all windows, or bring back those that were hidden. Explorer keeps track of them.
 pub fn toggle_desktop() -> bool {
-    explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))
+    crate::shell_modules::switcher("--desktop") || explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))
 }
 fn task_view_button() -> Result<IUIAutomationElement> {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
@@ -75,6 +75,9 @@ fn task_view_button() -> Result<IUIAutomationElement> {
 }
 /// Toggle Explorer's own Task View button on a COM worker, even while the taskbar is hidden.
 pub fn task_view() -> Result<()> {
+    if crate::shell_modules::switcher("") {
+        return Ok(());
+    }
     unsafe { task_view_button()?.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)?.Toggle() }
 }
 
@@ -123,6 +126,9 @@ pub fn fit_task_view(front: isize, screens: &[(crate::util::Monitor, i32)], top:
 }
 /// Open the window that runs a command, and bring it to the front. Waits for it, so not for the interface.
 pub fn run_dialog() -> bool {
+    if crate::shell_modules::switcher("--run") {
+        return true;
+    }
     let Some(bar) = explorer_bars().first().copied() else { return false };
     let mut explorer = 0;
     unsafe { GetWindowThreadProcessId(bar, Some(&mut explorer)) };

@@ -977,6 +977,9 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::About => {
             l.section(smooth_core::APP);
+            if let Some(path) = smooth_platform::shell_modules::manager() {
+                l.button("Smooth Shell", "", tr("Open"), Act::Url(path.to_string_lossy().into_owned()));
+            }
             let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));

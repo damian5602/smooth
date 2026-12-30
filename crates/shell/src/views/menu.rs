@@ -120,7 +120,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 ),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
-                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
+                if smooth_platform::shell_modules::session() {
+                    smooth_platform::shell_modules::manager().and_then(|p| i(g::SETTINGS, "Smooth Shell", Act::Url(p.to_string_lossy().into_owned())))
+                } else {
+                    i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer)
+                },
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
