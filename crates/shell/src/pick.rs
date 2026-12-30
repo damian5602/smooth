@@ -28,13 +28,46 @@ fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR) -> Option<Stri
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }
 }
+// A cancellation must not bring up a second picker.
+fn reply(mode: &str, code: Option<i32>, output: Vec<u8>) -> std::result::Result<Option<String>, ()> {
+    if code == Some(2) {
+        return Ok(None);
+    }
+    if code != Some(0) {
+        return Err(());
+    }
+    let name = String::from_utf8(output).map_err(|_| ())?;
+    let path = std::path::Path::new(&name);
+    let ext = path.extension().and_then(|s| s.to_str()).ok_or(())?.to_ascii_lowercase();
+    let accepted = match mode {
+        "--picture" => matches!(ext.as_str(), "png" | "ico" | "jpg" | "jpeg" | "webp" | "bmp"),
+        "--open" | "--save" => ext == "toml",
+        _ => false,
+    };
+    if !accepted || !path.is_absolute() || name.contains(['\r', '\n', '\0']) {
+        return Err(());
+    }
+    Ok(Some(name))
+}
+
+fn choose(mode: &str, native: impl FnOnce() -> Option<String>) -> Option<String> {
+    if let Some(exe) = smooth_platform::shell_modules::file_picker() {
+        if let Ok(output) = std::process::Command::new(exe).arg(mode).output() {
+            if let Ok(selected) = reply(mode, output.status.code(), output.stdout) {
+                return selected;
+            }
+        }
+    }
+    native()
+}
+
 pub fn picture() -> Option<String> {
-    ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null())
+    choose("--picture", || ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null()))
 }
 /// A file with settings, to write into or to read from.
 pub fn settings(save: bool) -> Option<String> {
     let (kind, suggest) = if save { (&FileSaveDialog, w!("Smooth.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };
-    ask(kind, tr("Settings"), w!("*.toml"), suggest)
+    choose(if save { "--save" } else { "--open" }, || ask(kind, tr("Settings"), w!("*.toml"), suggest))
 }
 
 /// Where the pointer is while a colour is being picked: x above, y below.
@@ -137,4 +170,18 @@ pub fn colour(link: &Link) {
         }
         STATE.store(IDLE, SeqCst);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reply;
+    #[test]
+    fn picker_distinguishes_cancel_from_failure_and_validates_the_result() {
+        assert_eq!(reply("--open", Some(2), vec![]), Ok(None));
+        assert!(reply("--open", Some(1), vec![]).is_err());
+        assert!(reply("--save", Some(0), b"relative.toml".to_vec()).is_err());
+        assert!(reply("--open", Some(0), br"C:\bad.exe".to_vec()).is_err());
+        let name = r"C:\Zdjęcia\Łódź.PNG";
+        assert_eq!(reply("--picture", Some(0), name.as_bytes().to_vec()), Ok(Some(name.into())));
+    }
 }

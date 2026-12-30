@@ -13,6 +13,11 @@ pub fn manager() -> Option<PathBuf> {
     Some(local()?.join(r"Programs\SmoothShell\SmoothShell.exe")).filter(|p| p.is_file())
 }
 
+pub fn file_picker() -> Option<PathBuf> {
+    let exe = local()?.join(r"Programs\SmoothShell\SmoothFilePicker.exe");
+    (exe.is_file() && enabled("FilePicker", true)).then_some(exe)
+}
+
 pub fn session() -> bool {
     unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, w!("Local\\SmoothShell.Active")).map(|h| CloseHandle(h)).is_ok() }
 }
@@ -23,7 +28,11 @@ fn enabled(name: &str, fallback: bool) -> bool {
     if !path.exists() {
         return fallback;
     }
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| v.get(name)?.as_bool()).unwrap_or(false)
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.as_object().map(|settings| settings.get(name).map_or(fallback, |flag| flag.as_bool().unwrap_or(false))))
+        .unwrap_or(false)
 }
 
 pub fn switcher(arg: &str) -> bool {

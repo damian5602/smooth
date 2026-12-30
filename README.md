@@ -19,6 +19,8 @@ Choose **Recording** in [Liquid Glass settings](#liquid-glass) to keep Smooth vi
 
 The source build can open [Smooth Shell](https://github.com/damian5602/smooth-shell) from **Settings → About** when the module manager is installed. Choose Arke for folders and Argus for task manager actions there. The optional desktop session provides its own window switcher, Show Desktop and Run. The bar keeps its existing tray and update channel. Explorer remains the default shell.
 
+[Smooth File Picker](https://github.com/damian5602/smooth-file-picker) adds an Arke-inspired dialog for choosing application icons and opening or saving Smooth settings. Turn it off under **Smooth Shell → Modules** to keep using Windows dialogs.
+
 ## Windows and Linux features
 
 On Windows, group pins, adjust app volume with Ctrl and the mouse wheel, and follow transfers, game scores and respawn times on app icons. In game mode, new notifications appear silently in a single, click-through island at the bottom centre of the active full-screen game. [See the setup guide](docs/windows-features.md) for CS2, League of Legends, Epic, Home Assistant, Codex CLI, Claude Code, printers and hardware monitoring.
