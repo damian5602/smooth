@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [theme=glass|liquid]`
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [theme=glass|liquid] [neutral] [notch]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -41,9 +41,12 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let make = |wall| {
             let mut st = demo(!has("light"), wall, val("accent").and_then(Color::parse));
+            st.cfg.bar.notch = has("notch");
+            st.notch_open = st.cfg.bar.notch.then_some(1);
             if matches!(val("theme"), Some("glass" | "liquid")) {
                 st.cfg.look.live_refraction = val("theme") == Some("liquid");
                 st.cfg.look.glass_theme = true;
+                st.cfg.look.glass_accent = !has("neutral");
                 st.pal = st.cfg.look.palette(st.pal.dark, st.accent);
             }
             st
@@ -58,7 +61,7 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| !matches!(a.as_str(), "light" | "neutral" | "notch") && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -79,14 +82,13 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if let Some(What::Settings(p)) = list.first() {
+            st.settings_group = Some(*p);
+        }
         if name == "widget-printers" {
             st.printers.image = val("camera").and_then(|path| os::image::load(path, 1024).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
         }
-        // The pill is as wide as before somebody pointed at it.
-        if let Some(k) = st.keys.take() {
-            let ctx = Ctx { apps: 0, monitor: k.monitor, w: 1920.0, h: 1080.0 };
-            st.keys = Some(Keys { width: views::bar::size(&st, &gfx.shared, ctx, Island::Pill).0, ..k });
-        }
+        size_player(&mut st, &gfx.shared);
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -106,6 +108,14 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 }
 
+// Hover controls keep the width of the player before the pointer arrived.
+fn size_player(st: &mut State, sh: &smooth_compose::painter::Shared) {
+    if let Some(k) = st.keys.take() {
+        let ctx = Ctx { apps: 0, monitor: k.monitor, w: 1920.0, h: 1080.0 };
+        st.keys = Some(Keys { width: views::bar::size(st, sh, ctx, Island::Pill).0, ..k });
+    }
+}
+
 /// Words made up for the picture.
 fn sing(st: &mut State) {
     let words = ["Lamps along the harbour", "Swaying in the rain", "", "Somebody is humming", "Waiting for a train", "All the windows glowing", "Someone waves goodbye"];
@@ -122,7 +132,7 @@ fn over(st: &State) -> Toast {
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
-    let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
+    let page = |s: &str| Page::all().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
@@ -167,8 +177,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.alerts.downloads = true;
             st.cfg.alerts.chromium_downloads = true;
             st.cfg.alerts.firefox_downloads = true;
-            st.setting_scroll.set(Some(322.));
-            What::Settings(Page::Alerts)
+            What::Settings(Page::Downloads)
         }
         "settings-find" => {
             st.drafts.insert(Field::SettingsSearch, TextBox::new(tr("Blur")));
@@ -609,6 +618,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
+                    "drop" => {
+                        st.cfg.bar.notch = true;
+                        st.notch_open = None;
+                    }
                     "over" => st.toast = Some(over(st)),
                     "codex" => {
                         let note = os::notify::Note { title: "Codex CLI".into(), body: tr("Waiting for your permission").into(), ..over(st).note };
@@ -775,6 +788,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             eprintln!("unknown view: {name}");
             continue;
         };
+        size_player(&mut st, sh);
         let number = value.parse::<f32>().ok();
         match (name, number) {
             ("pill-volume", Some(v)) => st.sound.volume = v,

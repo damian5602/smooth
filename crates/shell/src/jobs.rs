@@ -42,6 +42,7 @@ pub enum Msg {
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
     Unheard(String),
+    TrayReady,
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Printer(usize, Instant, os::web::printer::Report),

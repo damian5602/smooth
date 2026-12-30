@@ -2,6 +2,7 @@
 //!
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
+mod drop_shape;
 use crate::effect::Effect;
 use crate::gfx::Gfx;
 use crate::{Bitmap, Layer};
@@ -110,6 +111,7 @@ pub struct Glass {
     backdrop: SpriteVisual,
     tint: SpriteVisual,
     light: RefCell<Option<(SpriteVisual, bool)>>,
+    notch: RefCell<Option<drop_shape::Notch>>,
     shadow: SpriteVisual,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -191,6 +193,7 @@ impl Glass {
             backdrop,
             tint,
             light: RefCell::new(None),
+            notch: RefCell::new(None),
             shadow,
             rim,
             content,
@@ -222,8 +225,15 @@ impl Glass {
         Ok(x)
     }
 
-    pub fn hide_shadow(&self) -> Result<()> {
-        self.shadow.SetIsVisible(false)
+    pub fn shadow_visible(&self) -> Result<bool> {
+        self.notch.borrow().as_ref().map_or(&self.shadow, |n| &n.shadow).IsVisible()
+    }
+
+    pub fn set_shadow(&self, visible: bool) -> Result<()> {
+        if self.shadow_visible()? != visible {
+            self.notch.borrow().as_ref().map_or(&self.shadow, |n| &n.shadow).SetIsVisible(visible)?;
+        }
+        Ok(())
     }
 
     pub fn refract(&self, shape: Shape, settings: bool, live: bool) -> Result<()> {
@@ -392,10 +402,15 @@ impl Glass {
 
     /// Head for a shape. `None` jumps there.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
+        self.stretch_to(s, spring, spring)
+    }
+    /// The drop falls before it spreads. Keep the centre pinned on both axes.
+    pub fn stretch_to(&self, s: Shape, horizontal: Option<Spring>, vertical: Option<Spring>) -> Result<()> {
         let now = Instant::now();
         let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
         for (i, a) in vals.iter_mut().enumerate() {
+            let spring = if matches!(i, 0 | 2) { horizontal } else { vertical };
             if a.target() == target[i] && (spring.is_some() || a.settled(now)) {
                 continue;
             }
@@ -438,13 +453,16 @@ impl Glass {
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
     }
+    fn feedback_center(&self) -> Vector3 {
+        let r = self.target().rect;
+        Vector3 { X: r.cx(), Y: if self.notch.borrow().is_some() { r.y } else { r.cy() }, Z: 0. }
+    }
     /// Pulse the glass and its contents together, without moving neighbouring islands.
     pub fn pulse(&self, time: Duration) -> Result<()> {
         if time.is_zero() || self.pressed.get() {
             return Ok(());
         }
-        let r = self.target().rect;
-        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0. })?;
+        self.root.SetCenterPoint(self.feedback_center())?;
         let a = self.gfx.compositor.CreateScalarKeyFrameAnimation()?;
         a.InsertKeyFrame(0., 1.)?;
         a.InsertKeyFrame(0.35, 1.035)?;
@@ -457,8 +475,7 @@ impl Glass {
         if self.pressed.replace(down) == down {
             return Ok(());
         }
-        let r = self.target().rect;
-        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        self.root.SetCenterPoint(self.feedback_center())?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
     /// Rise towards the pointer by `dy` pixels; 0 to lie down again.

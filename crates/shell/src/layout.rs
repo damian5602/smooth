@@ -16,10 +16,12 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let mut placed = if st.cfg.bar.free_layout { free_placed(st, sh, ctx, grown) } else { classic_placed(st, sh, ctx, grown) };
+    let notch = st.notch_on(ctx.monitor);
+    let row_panel = grown.filter(|(i, _)| !notch || *i != Island::Pill);
+    let mut placed = if st.cfg.bar.free_layout { free_placed(st, sh, ctx, row_panel) } else { classic_placed(st, sh, ctx, row_panel) };
     // With an expanded panel the meter must fit the existing slot. In particular,
     // the tray would otherwise move the whole row back to keep its switches still.
-    if grown.is_none() && volume_slot(st, *ctx).is_some() {
+    if !notch && grown.is_none() && volume_slot(st, *ctx).is_some() {
         fit_volume(&mut placed, bar::size(st, sh, *ctx, Island::Pill).0, ctx.w);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
@@ -34,7 +36,39 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
-    placed.into_iter().map(place).collect()
+    if !notch {
+        return placed.into_iter().map(place).collect();
+    }
+
+    // The top drop occupies no space on a bottom bar, including during volume changes.
+    let (w, h) = match grown {
+        Some((Island::Pill, size)) => size,
+        _ => bar::size(st, sh, *ctx, Island::Pill),
+    };
+    let w = w.min((ctx.w - 2. * MARGIN).max(1.));
+    let x = ((ctx.w - w) * 0.5).round();
+    let y = if matches!(grown, Some((Island::Pill, _))) { MARGIN } else { 0. };
+    let drop = rect(x, y, w, h);
+    let mut lower = false;
+    if !bottom {
+        // Preserve manual positions and only move neighbours that touch the notch.
+        let at = placed.partition_point(|p| p.x + p.w / 2. < ctx.w / 2.);
+        placed.insert(at, Placed { kind: Island::Pill, x, w });
+        let shifted = grow_free(&placed, Island::Pill, w, ctx.w, GAP, MARGIN);
+        lower = placed.iter().any(|p| (p.kind == Island::Apps || row_panel.is_some_and(|(i, _)| i == p.kind)) && !shifted.iter().any(|q| q.kind == p.kind));
+        if !lower {
+            placed = shifted;
+        }
+        placed.retain(|p| p.kind != Island::Pill);
+    }
+    let mut result: Vec<_> = placed.into_iter().map(place).collect();
+    if lower {
+        for (_, r) in &mut result {
+            r.y += drop.bottom() + GAP;
+        }
+    }
+    result.push((Island::Pill, drop));
+    result
 }
 
 fn volume_slot(st: &State, ctx: Ctx) -> Option<f32> {
@@ -81,6 +115,9 @@ fn island_width(st: &State, sh: &Shared, ctx: Ctx, kind: Island, open: Option<Is
         return None;
     }
     if kind == Island::Pill {
+        if st.notch_on(ctx.monitor) {
+            return None;
+        }
         if let Some(width) = volume_slot(st, ctx) {
             return Some(width);
         }
@@ -275,7 +312,7 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-    let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - inset - h } else { inset };
+    let y = if st.cfg.bar.edge == Edge::Bottom && !(st.notch_on(ctx.monitor) && from.cy() < ctx.h / 2.) { ctx.h - inset - h } else { inset };
     rect(x, y, w, h)
 }
 
@@ -283,7 +320,11 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
     let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
+    let y = if st.cfg.bar.edge == Edge::Bottom && !(st.notch_on(ctx.monitor) && from.cy() < ctx.h / 2.) {
+        from.y.min(bottom + 3.0) - gap - s.1
+    } else {
+        from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap
+    };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
@@ -310,6 +351,46 @@ mod tests {
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }
+    #[test]
+    fn notch_stays_centered_and_never_reserves_a_bottom_slot() {
+        let sh = shared();
+        for edge in [Edge::Top, Edge::Bottom] {
+            for free in [true, false] {
+                let (mut ctx, mut st) = screen(1440., 900.);
+                st.cfg.bar.notch = true;
+                st.cfg.bar.edge = edge;
+                st.cfg.bar.free_layout = free;
+                st.cfg.bar.order = vec![Island::Pill, Island::Apps, Island::Status];
+                let find = |row: &[(Island, Rect)], id| row.iter().find(|p| p.0 == id).unwrap().1;
+                let before = islands(&st, &sh, &mut ctx, None);
+                let closed = find(&before, Island::Pill);
+                assert_eq!((closed.cx(), closed.bottom()), (720., 15.));
+                for (width, height) in [(30, 8), (120, 8), (120, 24), (30, 24)] {
+                    st.cfg.bar.drop_width = width;
+                    st.cfg.bar.drop_height = height;
+                    let drop = find(&islands(&st, &sh, &mut ctx, None), Island::Pill);
+                    assert_eq!((drop.cx(), drop.bottom()), (720., f32::from(height)));
+                    assert_eq!(drop.w, f32::from(width));
+                }
+                st.notch_open = Some(0);
+                assert!(st.notch_closed(1));
+                let open = islands(&st, &sh, &mut ctx, None);
+                let expanded = find(&open, Island::Pill);
+                assert!(expanded.w > closed.w && (expanded.cx() - 720.).abs() <= 0.5 && expanded.y == 0.);
+                let panel = islands(&st, &sh, &mut ctx, Some((Island::Pill, (420., 500.))));
+                assert_eq!(find(&panel, Island::Pill), rect(510., MARGIN, 420., 500.));
+                for row in [before.as_slice(), open.as_slice(), panel.as_slice()] {
+                    let app = find(row, Island::Apps);
+                    let pill = find(row, Island::Pill);
+                    assert!(app.right() <= pill.x || app.x >= pill.right() || app.y >= pill.bottom());
+                    if edge == Edge::Bottom {
+                        assert_eq!(app, find(&before, Island::Apps));
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn app_volume_keeps_the_same_icons_under_the_pointer() {
         use smooth_core::config::Island::*;

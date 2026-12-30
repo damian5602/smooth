@@ -117,6 +117,10 @@ pub enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Pill,
+    Motion,
+    Games,
+    Downloads,
     General,
     Look,
     Bar,
@@ -134,8 +138,18 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Quick, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Calendars, Page::Printers, Page::Privacy, Page::About];
+    pub const GROUPS: [&[Page]; 7] = [
+        &[Page::General, Page::Keys],
+        &[Page::Bar, Page::Pill],
+        &[Page::Look, Page::Motion],
+        &[Page::Search, Page::Home, Page::Quick],
+        &[Page::Alerts, Page::Games],
+        &[Page::Feeds, Page::Calendars, Page::Printers, Page::Assistant, Page::Downloads, Page::Ai],
+        &[Page::Privacy, Page::About],
+    ];
+    pub fn all() -> impl Iterator<Item = Page> {
+        Self::GROUPS.into_iter().flatten().copied()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -256,6 +270,10 @@ pub enum Slide {
     Blur,
     Reflections,
     GlassFps,
+    DropWidth,
+    DropHeight,
+    NotchDelay,
+    NotchHide,
     IconSize,
 }
 
@@ -304,8 +322,10 @@ pub enum Claude {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    RevealNotch,
     FindSetting(Page, Option<Island>, f32),
     SettingsNav(Page, usize),
+    SettingsGroup(Option<Page>),
     BrowserDownloads(bool),
     None,
     Open(What),
@@ -644,6 +664,8 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub hint: Option<Hint>,
+    pub notch_open: Option<isize>,
+    pub notch_song: bool,
     pub keys: Option<Keys>,
     /// The words of the song that plays. None of them can be known, too; `None` means nobody has said yet.
     pub lyrics: Option<Arc<[Line]>>,
@@ -665,6 +687,7 @@ pub struct State {
     pub pill_choice: Option<Activity>,
     pub pill_transition: Option<(Instant, f32, f32)>,
     pub setting_scroll: std::cell::Cell<Option<f32>>,
+    pub settings_group: Option<Page>,
     pub settings_nav: Option<(Page, usize)>,
     pub downloads: Vec<os::downloads::Download>,
     pub local_notices: VecDeque<(String, String, To)>,
@@ -822,6 +845,8 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             hint: None,
+            notch_open: None,
+            notch_song: false,
             keys: None,
             lyrics: None,
             track: None,
@@ -841,6 +866,7 @@ impl State {
             pill_choice: None,
             pill_transition: None,
             setting_scroll: Default::default(),
+            settings_group: Some(Page::General),
             settings_nav: None,
             downloads: vec![],
             local_notices: Default::default(),
@@ -1117,6 +1143,18 @@ impl State {
     /// What the settings call a screen.
     fn key(&self, monitor: isize) -> &str {
         self.choice().iter().find(|d| d.monitor == monitor).map_or("", |d| &d.key)
+    }
+    pub fn notch_on(&self, monitor: isize) -> bool {
+        self.cfg.bar.notch && self.game_monitor != Some(monitor)
+    }
+    pub fn notch_closed(&self, monitor: isize) -> bool {
+        self.notch_on(monitor)
+            && self.notch_open != Some(monitor)
+            && match self.pill() {
+                Pill::Toast | Pill::Volume | Pill::Hint | Pill::Shot | Pill::Code | Pill::Update => false,
+                Pill::Media => !self.notch_song,
+                _ => true,
+            }
     }
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.key(monitor))

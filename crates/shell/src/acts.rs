@@ -109,6 +109,18 @@ impl App {
                 }
                 Err(e) => self.say(tr("That did not work"), &e.to_string()),
             },
+            Act::RevealNotch => {
+                self.st.notch_open = Some(at.monitor);
+                self.cancel(Tick::NotchOpen);
+                self.dirty |= topic::PILL;
+            }
+            Act::SettingsGroup(group) => {
+                self.st.settings_group = group;
+                self.st.settings_nav = None;
+                self.show_focus(None);
+                self.hover = None;
+                self.dirty |= topic::VIEW;
+            }
             Act::SettingsNav(page, first) => self.scroll_settings_nav(page, first),
             Act::FindSetting(page, island, y) => {
                 self.st.settings_nav = None;

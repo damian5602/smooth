@@ -18,17 +18,17 @@ Smooth rendered the screenshots with sample data. The game icons use initials in
 
 ## Bar and quick settings
 
-Under **Settings → Bar**, choose which islands appear on each screen and whether the mouse wheel switches desktops. Drop files onto app icons to open them. Rearrange tiles in **Settings → Quick settings** or use one brightness slider for supported screens. The Bluetooth panel can connect and disconnect supported headphones.
+Under **Settings → Bar and islands → Bar**, choose which islands appear on each screen and whether the mouse wheel switches desktops. Drop files onto app icons to open them. Rearrange tiles in **Settings → Quick settings** or use one brightness slider for supported screens. The Bluetooth panel can connect and disconnect supported headphones.
 
 ![Quick settings with brightness and volume sliders](releases/0.7.32/quick.png)
 
-Under **Settings → Home**, choose a reminder interval for calendar events and configure song progress, lyrics and hover controls. Click a reminder to open the calendar or use **Join** for a meeting link. A timer alert opens Home and a resource alert opens the CPU panel.
+Choose the calendar reminder interval under **Settings → Panels → Home panel**. Configure Notch, song progress, lyrics and hover controls under **Settings → Bar and islands → Pill / Notch**. Click a reminder to open the calendar or use **Join** for a meeting link. A timer alert opens Home and a resource alert opens the CPU panel.
 
-**Settings → Privacy** saves and loads settings as TOML. Keep this file private because it may include your name, location and app paths. Calendars, Home Assistant, printers, AI accounts and custom data sources stay on each PC. Review the file before loading it. Import replaces other preferences.
+**Settings → System → Privacy** saves and loads settings as TOML. Keep this file private because it may include your name, location and app paths. Calendars, Home Assistant, printers, AI accounts and custom data sources stay on each PC. Review the file before loading it. Import replaces other preferences.
 
 ## Game scores
 
-Under **Settings → General**, turn on the games you use. The full-screen visibility setting still applies. The information stays next to the game icon when you switch out of a match.
+Under **Settings → Notifications and games → Games**, turn on the games you use. The full-screen visibility setting still applies. The information stays next to the game icon when you switch out of a match.
 
 - **League of Legends** shows your team's kills first and seconds to respawn while your champion is dead. Smooth reads the active player name and player list from [Riot's Live Client Data API](https://developer.riotgames.com/docs/lol#game-client-api_live-client-data-api) at `127.0.0.1:2999` while the match window exists. It accepts Riot's self-signed certificate only on these two local requests. No account key is needed.
 - **Counter-Strike 2** is opt-in. Enable it before starting the game or restart CS2. Smooth creates `game/csgo/cfg/gamestate_integration_smooth.cfg` in the Steam installation. The [Game State Integration](https://github.com/Counter-Strike-HUD/gsi-documentation/blob/main/STRUCTURE.md) receiver listens on `127.0.0.1:47632` while the CS2 task is present. It checks a per-installation token, displays CT and T round scores, and shows **Next round** for four seconds when the new round starts or the local player respawns. A death alone never triggers the notice. Click the desktop notification to return to the game. The person icon and underline mark your own team (blue CT, gold T), even when you spectate someone else after dying. The bar shows the round number when available. C4 events appear in amber when planted, red-orange on explosion and green on defusal. There is no predicted respawn time. Disabling the option removes only the unchanged Smooth file.
@@ -41,13 +41,13 @@ While a full-screen game is in the foreground and automatic game mode is active,
 
 ![Next round notification during a game](images/cs2-round.png)
 
-**CS2 connection check.** Next to the game icon, **GSI…** means Smooth is waiting for its first update. **GSI !** appears after ten seconds without data or when the receiver cannot start. Check the switch in **Settings → General**, then restart CS2 if the configuration was just created. **Menu** means the game is connected without a scoreboard. Smooth also displays scores during warmup and at the end of the match when the game supplies them.
+**CS2 connection check.** Next to the game icon, **GSI…** means Smooth is waiting for its first update. **GSI !** appears after ten seconds without data or when the receiver cannot start. Check the switch in **Settings → Notifications and games → Games**, then restart CS2 if the configuration was just created. **Menu** means the game is connected without a scoreboard. Smooth also displays scores during warmup and at the end of the match when the game supplies them.
 
 ## Epic Games Launcher
 
 ![Download rings](images/app-downloads.png)
 
-Enable **Settings → Notifications → Downloads**. Older clients still use launcher logs and pending manifests. Epic 0.139.0 uses the local `com.epicgames.eglv2` queue and log. Smooth matches the game name to accessible controls for the percentage and remaining time. If the launcher hides those controls, the game can appear without a percentage. A pause overrides an outdated active queue entry. Closing the launcher alone never confirms completion.
+Enable **Settings → Integrations → Downloads**. Older clients still use launcher logs and pending manifests. Epic 0.139.0 uses the local `com.epicgames.eglv2` queue and log. Smooth matches the game name to accessible controls for the percentage and remaining time. If the launcher hides those controls, the game can appear without a percentage. A pause overrides an outdated active queue entry. Closing the launcher alone never confirms completion.
 
 ## Terminal notifications
 
@@ -55,7 +55,7 @@ Enable **Settings → Notifications → Downloads**. Older clients still use lau
 
 Click the message to bring the originating window to the front. The × dismisses it. Smooth looks for the application or terminal that launched the hook. If the launcher has exited, Smooth checks for a unique matching window. Multiple sessions can share one terminal window. Smooth cannot switch tabs within it. If the window has closed or the match is ambiguous, the pill shows **Not available**.
 
-Enable **Codex CLI** or **Claude Code** under **Settings → Notifications → CLI**. Keep **Show in the pill** enabled. Start a fresh session and review the hooks in `/hooks` if prompted.
+Enable **Codex CLI** or **Claude Code** under **Settings → Notifications and games → Notifications → CLI**. Keep **Show in the pill** enabled. Start a fresh session and review the hooks in `/hooks` if prompted.
 
 Smooth adds command hooks for permission requests and the end of a turn. Claude Code also reports when it waits for input. The helper discards standard input and forwards the client, event kind and window handle to the running bar. It never grants permission. Do Not Disturb silences these messages.
 
@@ -72,12 +72,12 @@ Turn each switch off to remove the corresponding Smooth entries. Other hooks and
 
 Click a light tile to turn it on or off. Scroll over a dimmable light to adjust brightness in steps of five percentage points. Scrolling up from off starts at 5%. Going down to zero turns the lamp off. Lights with a brightness bar support this control. Simple on/off lights ignore the wheel.
 
-Open **Edit entities** at the bottom of the widget or in **Weather and accounts**. Use **Add**, the trash icon and the up/down arrows to change the selection and order. The first entry appears on the bar. **Apply** saves the list after checking the readings. The gear opens connection settings.
+Open **Edit entities** at the bottom of the widget or in **Settings → Integrations → Home Assistant**. Use **Add**, the trash icon and the up/down arrows to change the selection and order. The first entry appears on the bar. **Apply** saves the list after checking the readings. The gear opens connection settings.
 
 
 ### Setup wizard
 
-Open **Settings → Weather and accounts → Home Assistant** or **Open settings** in the widget.
+Open **Settings → Integrations → Home Assistant** or **Open settings** in the widget.
 
 1. Choose your server from the [Zeroconf](https://www.home-assistant.io/integrations/zeroconf/) results. On first setup, Smooth listens for Home Assistant announcements for four seconds. Select **Refresh** to search again. If multicast is unavailable, enter the HTTPS address and select **Continue**.
 2. Check the address before selecting **Sign in**. Complete [Home Assistant authorization](https://contributors.home-assistant.io/core/internals/auth-api/) in your default browser. Smooth waits up to three minutes on a temporary loopback port. Return to Smooth after approval. For a saved server, **Edit** opens the entity list with the existing credential.

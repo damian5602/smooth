@@ -166,6 +166,7 @@ pub fn change(old: &Key, new: &Key) -> Change {
 pub fn key(st: &State, w: &What, monitor: isize) -> Key {
     use smooth_core::config::Island as I;
     let (shell, content) = match w {
+        What::Island(I::Pill) if st.notch_closed(monitor) => ("notch".into(), String::new()),
         What::Island(I::Pill) => (
             match st.pill() {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),

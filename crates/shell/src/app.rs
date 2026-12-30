@@ -25,6 +25,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use std::cell::LazyCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -66,6 +67,11 @@ fn heat_alert_rearms_only_after_cooling() {
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    NotchOpen,
+    NotchClose,
+    NotchSong,
+    CacheBar,
+    StartTray,
     BombFx,
     Minute,
     Second,
@@ -180,6 +186,23 @@ pub struct Services {
     pub index: Option<os::files::Index>,
 }
 impl Services {
+    fn start(link: Link, notes: bool) -> Self {
+        Self {
+            audio: audio::start(link.post(Msg::Sound), link.post(Msg::AppVolume)),
+            media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
+            net: net::start(link.post(Msg::Net)),
+            notes: notes.then(|| notify::start(link.post(Msg::Notes))),
+            light: power::brightness(link.post(Msg::Screens)),
+            power: power::schemes(link.post(Msg::Schemes)),
+            stats: jobs::stats(&link),
+            downloads: None,
+            cs2: None,
+            league: None,
+            clips: jobs::clips(&link),
+            loader: Loader::new(&link),
+            index: None,
+        }
+    }
     pub fn notes(&self, c: notify::Cmd) {
         if let Some(to) = &self.notes {
             let _ = to.send(c);
@@ -206,7 +229,8 @@ pub struct App {
     pub link: Link,
     rx: Receiver<Msg>,
     host: isize,
-    pub to: Services,
+    pub to: LazyCell<Services, Box<dyn FnOnce() -> Services>>,
+    startup: crate::startup::Timing,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
     pub dirty: u32,
@@ -313,7 +337,7 @@ fn song_key(t: &media::Track) -> String {
 }
 
 impl App {
-    pub fn new(run: Run) -> Result<App> {
+    pub fn new(run: Run, since: Instant) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
         let cfg = Config::load(&file("config.toml"));
         let look = util::system_look();
@@ -323,27 +347,11 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
-        st.update.memory = store::load(&crate::update::memory_file());
         st.user = util::user_name();
-        st.todos = store::load(&file("todos.json"));
-        st.own = store::load(&file("events.json"));
-        st.stash = store::load_with(&file("stash.json"), os::vault::unseal);
-        st.screen = store::load(&file("screen.json"));
-        st.battery = power::battery();
-        let to = Services {
-            audio: audio::start(link.post(Msg::Sound), link.post(Msg::AppVolume)),
-            media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
-            net: net::start(link.post(Msg::Net)),
-            notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
-            light: power::brightness(link.post(Msg::Screens)),
-            power: power::schemes(link.post(Msg::Schemes)),
-            stats: jobs::stats(&link),
-            downloads: None,
-            cs2: None,
-            league: None,
-            clips: jobs::clips(&link),
-            loader: Loader::new(&link),
-            index: None,
+        let to: LazyCell<Services, Box<dyn FnOnce() -> Services>> = {
+            let link = link.clone();
+            let notes = st.cfg.reads_notifications();
+            LazyCell::new(Box::new(move || Services::start(link, notes)))
         };
         let mut a = App {
             gfx,
@@ -354,6 +362,7 @@ impl App {
             rx,
             host,
             to,
+            startup: crate::startup::Timing::new(since),
             screens: vec![],
             shown: Shown::default(),
             dirty: topic::ALL,
@@ -414,37 +423,56 @@ impl App {
             pins_were: vec![],
             quit: false,
         };
-        a.tidy();
-        if a.st.stash.forget_codes() {
-            a.unsaved.stash = true;
-            a.after(Tick::Save, 1000);
-        }
         a.look();
-        a.windows();
         a.build()?;
+        a.startup.cached_icons = crate::startup::restore(&mut a.st);
+        a.pins_were.clone_from(&a.st.taskbar_pins);
+        a.covered.extend(wins::fullscreen(wins::foreground()));
+        a.aside();
+        // Start in place. Subsequent reveals keep the normal slide and fade.
+        a.paint(topic::ALL, Motion { reduced: true, ..a.motion });
+        Ok(a)
+    }
+
+    fn start_services(&mut self) {
+        let run = self.run;
+        LazyCell::force(&self.to);
+        self.refresh_power();
+        self.refresh_apps();
+        self.st.wanted.borrow_mut().clear();
+        self.st.update.memory = store::load(&crate::update::memory_file());
+        self.st.todos = store::load(&file("todos.json"));
+        self.st.own = store::load(&file("events.json"));
+        self.st.stash = store::load_with(&file("stash.json"), os::vault::unseal);
+        self.st.screen = store::load(&file("screen.json"));
+        self.tidy();
+        if self.st.stash.forget_codes() {
+            self.unsaved.stash = true;
+            self.after(Tick::Save, 1000);
+        }
+        self.windows();
+        crate::startup::reload_icons(&self.st, &self.to.loader);
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
-        a.take_over();
+        self.take_over();
         // Everything else arrives while the bar is already there.
-        wins::watch(a.link.post(Msg::Windows));
-        os::privacy::watch(a.link.post(Msg::InUse));
-        os::apps::watch(a.link.post(|()| Msg::AppsChanged));
-        a.refresh_apps();
-        a.rebuild_index(false);
-        a.wallpaper();
-        a.power();
+        wins::watch(self.link.post(Msg::Windows));
+        os::privacy::watch(self.link.post(Msg::InUse));
+        os::apps::watch(self.link.post(|()| Msg::AppsChanged));
+        self.rebuild_index(false);
+        self.wallpaper();
+        self.power();
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Assistant, Tick::Limits, Tick::Agents, Tick::Downloads, Tick::Look] {
-            a.at(t, now);
+            self.at(t, now);
         }
-        a.arrived();
-        if a.st.cfg.bar.pawnio && !run.trial && !run.hands_off {
-            a.set_pawnio(true, false);
+        self.arrived();
+        if self.st.cfg.bar.pawnio && !run.trial && !run.hands_off {
+            self.set_pawnio(true, false);
         }
-        if !a.st.cfg.general.welcomed && !run.hands_off {
-            a.open(What::Welcome(0), None, None);
+        if !self.st.cfg.general.welcomed && !run.hands_off {
+            self.open(What::Welcome(0), None, None);
         }
-        Ok(a)
     }
 
     /// Only aggregate sizes leave the process. Report CPU-side buffers separately from Windows process counters.
@@ -472,6 +500,7 @@ impl App {
             "pid": std::process::id(), "time_unix": util::now(),
             "process_bytes":{"working_set":m.WorkingSetSize,"private":m.PrivateUsage,"peak_working_set":m.PeakWorkingSetSize},
             "index_scanning":st.index.scanning, "index":index,
+            "startup":self.startup.report(),
             "live_thread_cpu_ms":os::stats::worker_ms(),
             "glass_hdr": self.screens.iter().map(|s|s.hdr).collect::<Vec<_>>(),
             "glass_frames": self.screens.iter().map(|s|s.glass_frames()).collect::<Vec<_>>(),
@@ -520,8 +549,16 @@ impl App {
     }
 
     pub fn main_loop(&mut self) {
+        // Keep pumping composition messages. A hidden bar or lost device must
+        // never leave the rest of the shell waiting for a frame.
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let mut starting = true;
         while !self.quit {
-            let next = self.settle();
+            if starting && (!self.startup.pending() || Instant::now() >= deadline) {
+                self.start_services();
+                starting = false;
+            }
+            let next = if starting { Some(deadline) } else { self.settle() };
             // The compositor sends what was changed from inside `GetMessageW`. Waiting in any
             // other way, however similar, leaves its changes lying around until something else happens.
             unsafe {
@@ -544,6 +581,12 @@ impl App {
                     let _ = TranslateMessage(&m);
                     DispatchMessageW(&m);
                 }
+            }
+            if starting {
+                if self.quit {
+                    return;
+                }
+                continue;
             }
             while let Some(e) = win::next() {
                 self.event(e);
@@ -579,12 +622,12 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
-    fn refresh(&mut self, dirty: u32) {
+    fn paint(&mut self, dirty: u32, motion: Motion) {
         let mut failed = false;
         for s in &mut self.screens {
             let settings = self.shown.settings.as_ref().is_some_and(|p| p.monitor == s.m.id);
-            failed |= s.sync_capture(&self.st, self.motion, self.visible, settings).is_err();
-            failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
+            failed |= s.sync_capture(&self.st, motion, self.visible, settings).is_err();
+            failed |= s.refresh(&self.st, motion, &self.shown, dirty).is_err();
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
         if failed && self.gfx.recover() {
@@ -596,13 +639,22 @@ impl App {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
         }
+        if !failed && self.screens.iter().any(|s| s.side == Side::Here && !s.bar.is_empty()) {
+            self.startup.observe(&self.gfx, self.host);
+        }
+    }
+
+    fn refresh(&mut self, dirty: u32) {
+        self.paint(dirty, self.motion);
         if self.st.take_notice() {
             if self.st.game_monitor.is_none() && !self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Timer(_))) {
                 audio::chime();
             }
             for screen in self.screens.iter().filter(|s| s.side.shows(Island::Pill)) {
                 if let Some(pill) = screen.surface(Slot::Bar(Island::Pill)).filter(|s| s.what == What::Island(Island::Pill)) {
-                    let _ = pill.glass.pulse(self.motion.hop());
+                    if !self.st.notch_on(screen.m.id) || self.st.cfg.bar.notch_motion {
+                        let _ = pill.glass.pulse(self.motion.hop());
+                    }
                 }
             }
         }
@@ -641,6 +693,7 @@ impl App {
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.printer_demand(self.on_show());
+        self.notch_pointer();
         self.media_keys();
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
@@ -783,6 +836,22 @@ impl App {
                 };
                 let _ = self.to.stats.send(ask);
             }
+            Tick::NotchOpen => {
+                if let Some(id) = self.over_notch() {
+                    self.st.notch_open = Some(id);
+                    self.dirty |= topic::PILL;
+                }
+            }
+            Tick::NotchClose => {
+                if self.over_notch().is_none() {
+                    self.st.notch_open = None;
+                    self.dirty |= topic::PILL;
+                }
+            }
+            Tick::NotchSong => {
+                self.st.notch_song = false;
+                self.dirty |= topic::PILL;
+            }
             Tick::Pill => {
                 let now = Instant::now();
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
@@ -819,6 +888,7 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
+            Tick::StartTray => tray::start(self.link.post(Msg::Tray)),
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
             Tick::Line => self.dirty |= topic::MEDIA,
@@ -964,6 +1034,7 @@ impl App {
             }
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
+            Tick::CacheBar => crate::startup::save(&self.st, false),
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
             Tick::WallBlur => self.wallpaper(),
@@ -1275,7 +1346,16 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                let announce = st.cfg.bar.notch
+                    && t.as_ref().is_some_and(|next| {
+                        next.playing
+                            && st.track.as_ref().is_none_or(|old| (old.title.as_str(), old.artist.as_str(), old.app.as_str()) != (next.title.as_str(), next.artist.as_str(), next.app.as_str()))
+                    });
                 st.track = t;
+                if announce {
+                    st.notch_song = true;
+                    self.later(Tick::NotchSong, 3000);
+                }
                 self.lyrics();
                 self.dirty |= topic::MEDIA;
             }
@@ -1375,6 +1455,12 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Unheard(id) => self.show(&id),
+            Msg::TrayReady => {
+                if self.waiting(Tick::StartTray) {
+                    self.cancel(Tick::StartTray);
+                    self.tick(Tick::StartTray);
+                }
+            }
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground(h)) => {
@@ -1562,6 +1648,9 @@ impl App {
                 }
                 if let Some(slot) = st.icons.borrow_mut().get_mut(&k) {
                     *slot = p.map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                }
+                if st.tasks.iter().any(|t| st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id) == &k) {
+                    self.later(Tick::CacheBar, 1500);
                 }
                 self.dirty |= topic::ICONS;
             }
@@ -1903,9 +1992,6 @@ impl App {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
         self.restyle();
-        // Both take a while to answer, and the panel that shows them should open complete.
-        let _ = self.to.light.send(power::Cmd::Refresh);
-        let _ = self.to.power.send(power::Pick::Refresh);
         Ok(())
     }
     /// Screens came, went or changed size.
@@ -1939,9 +2025,11 @@ impl App {
         self.shown = Shown { settings: self.shown.settings.take(), passive_settings, ..Default::default() };
         (self.hover, self.pointer, self.focus, self.switch_cursor) = (None, None, None, None);
         self.st.keys = None;
+        self.st.notch_open = None;
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
+            self.refresh_power();
             if let Some(p) = &mut self.shown.settings {
                 if !self.screens.iter().any(|s| s.m.id == p.monitor) {
                     p.monitor = self.st.main;
@@ -2012,18 +2100,46 @@ impl App {
     }
     /// Can the pill be seen on some screen? Next to a game it can, on another one.
     fn sees_pill(&self) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side.shows(Island::Pill))
+        self.visible && self.screens.iter().any(|s| s.side.shows(Island::Pill) && !self.st.notch_closed(s.m.id))
     }
     /// Whether somebody can see in the pill how far the song is.
     fn progress(&self) -> bool {
         self.st.cfg.bar.progress && self.sees_pill() && self.st.pill() == Pill::Media
     }
+    fn over_notch(&self) -> Option<isize> {
+        let (win, Slot::Bar(Island::Pill), _) = self.hover? else { return None };
+        let s = self.screens.iter().find(|s| s.input == win)?;
+        (self.st.notch_on(s.m.id) && s.side.shows(Island::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some_and(|f| f.what == What::Island(Island::Pill))).then_some(s.m.id)
+    }
+
+    pub fn notch_pointer(&mut self) {
+        if !self.st.cfg.bar.notch {
+            return;
+        }
+        if let Some(id) = self.over_notch() {
+            self.cancel(Tick::NotchClose);
+            if self.st.notch_open != Some(id) {
+                let ms = if self.st.notch_closed(id) { self.st.cfg.bar.notch_delay_ms } else { 0 };
+                self.after(Tick::NotchOpen, ms.into());
+            }
+        } else {
+            self.cancel(Tick::NotchOpen);
+            if self.st.notch_open.is_some() {
+                self.after(Tick::NotchClose, self.st.cfg.bar.notch_hide_ms.into());
+            }
+        }
+    }
+
     /// The screen where the pointer is on music in the pill, and how wide that is.
     fn over_music(&self) -> Option<(isize, f32)> {
         let (win, slot @ Slot::Bar(Island::Pill), _) = self.hover? else { return None };
         let s = self.screens.iter().find(|s| s.input == win)?;
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
-        (self.st.cfg.bar.keys && self.st.pill() == Pill::Media).then_some((s.m.id, f.rect.w))
+        // Resting on the top edge reveals the song. Moving onto the player reveals its keys.
+        if self.st.notch_on(s.m.id) && !self.pointer.is_some_and(|(_, x, y)| y >= crate::layout::MARGIN && f.rect.contains(x, y)) {
+            return None;
+        }
+        (self.st.cfg.bar.keys && !self.st.notch_closed(s.m.id) && self.st.pill() == Pill::Media).then_some((s.m.id, f.rect.w))
     }
     /// Its keys come when the pointer rests there, not when it passes by, and go with it.
     pub fn media_keys(&mut self) {
@@ -2081,12 +2197,13 @@ impl App {
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
         if on && g.replace_taskbar {
-            taskbar::hide();
+            // Let Explorer hide first. A slow Explorer must not block input or the tray.
+            let link = self.link.clone();
+            taskbar::hide(move || link.send(Msg::TrayReady));
+            self.after(Tick::StartTray, 300);
             self.after(Tick::Cover, 500);
-            // Better before there is a tray host of ours in between, but not at any price.
-            taskbar::finish(Duration::from_millis(300));
-            tray::start(self.link.post(Msg::Tray));
         } else if on {
+            self.cancel(Tick::StartTray);
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
@@ -2218,6 +2335,7 @@ impl App {
             |name: &str| list.iter().find(|w| w.exe.rsplit(['/', '\\']).next().is_some_and(|s| s.eq_ignore_ascii_case(name)) && tasks.iter().any(|t| t.windows.contains(&w.hwnd))).map(|w| w.hwnd);
         let league = game("League of Legends.exe").filter(|_| st.cfg.games.league);
         let cs2 = game("cs2.exe").filter(|_| st.cfg.games.cs2);
+        let changed = !st.tasks.iter().map(|t| (&t.id, t.pinned)).eq(tasks.iter().map(|t| (&t.id, t.pinned)));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         if st.cs2 != cs2 {
             st.cs2 = cs2;
@@ -2256,6 +2374,9 @@ impl App {
                 });
                 tx
             });
+        }
+        if changed {
+            self.later(Tick::CacheBar, 1500);
         }
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
@@ -2368,13 +2489,13 @@ impl App {
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
-            let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            let pointed = !full && s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full, id),
+                news: (!full && self.st.notch_on(id)) || pointed || shot || self.news(full, id),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -2480,6 +2601,10 @@ impl App {
             None => self.here(),
         });
         if matches!(what, What::Settings(_) | What::Update) {
+            if let What::Settings(page) = what {
+                self.st.settings_group = Some(page);
+                self.st.settings_nav = None;
+            }
             self.st.drafts.remove(&Field::SettingsSearch);
             self.close(false);
             self.set_field(None);
@@ -3311,6 +3436,14 @@ impl App {
                 self.dirty |= topic::NOTES;
             }
         }
+        if was.bar.notch != now.bar.notch {
+            self.st.notch_open = None;
+            self.st.notch_song = false;
+            self.st.keys = None;
+            self.cancel(Tick::NotchOpen);
+            self.cancel(Tick::NotchClose);
+            self.cancel(Tick::NotchSong);
+        }
         if was.feeds.assistant != now.feeds.assistant {
             self.st.ha_query = None;
             self.st.ha_session = None;
@@ -3371,6 +3504,9 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        if self.waiting(Tick::CacheBar) {
+            crate::startup::save(&self.st, true);
+        }
         self.screen_time();
         self.save();
         win::network(false);
@@ -3403,14 +3539,14 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
 }
 
 /// Start the interface and stay in it until the end.
-pub fn start(run: Run) -> Result<()> {
+pub fn start(run: Run, since: Instant) -> Result<()> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     // Animations need it for as long as the thread runs.
     let _queue =
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
-    App::new(run)?.main_loop();
+    App::new(run, since)?.main_loop();
     Ok(())
 }
 

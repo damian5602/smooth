@@ -12,16 +12,42 @@ use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const W: f32 = 880.0;
+pub const W: f32 = 904.0;
 const NAV_FIXED: f32 = 2. * 14. + 46. + 6. + 42. + 4.;
 const NAV_ROW: f32 = 37.;
 const NAV_MIN: f32 = 32.;
-pub const H: f32 = NAV_FIXED + NAV_ROW * Page::ALL.len() as f32;
-pub const NAV: f32 = 216.0;
+pub const H: f32 = NAV_FIXED + NAV_ROW * 14.;
+pub const NAV: f32 = 240.0;
 
-// Keep search and the page controls fixed. Only whole rows receive clicks.
-pub fn nav_range(height: f32, page: Page, scroll: Option<(Page, usize)>) -> std::ops::Range<usize> {
-    let n = Page::ALL.len();
+// A heading and the pages in its expanded group share one scroll range.
+#[derive(Clone, Copy)]
+pub struct NavRow {
+    page: Page,
+    heading: bool,
+}
+pub fn navigation(group: Option<Page>) -> Vec<NavRow> {
+    let mut rows = Vec::with_capacity(14);
+    for pages in Page::GROUPS {
+        rows.push(NavRow { page: pages[0], heading: true });
+        if group.is_some_and(|p| pages.contains(&p)) {
+            rows.extend(pages.iter().map(|&page| NavRow { page, heading: false }));
+        }
+    }
+    rows
+}
+fn heading(p: Page) -> &'static str {
+    match p {
+        Page::Bar => tr("Bar and islands"),
+        Page::Search => tr("Panels"),
+        Page::Alerts => tr("Notifications and games"),
+        Page::Feeds => tr("Integrations"),
+        Page::Privacy => tr("System"),
+        _ => page(p).1,
+    }
+}
+
+pub fn nav_range(height: f32, page: Page, scroll: Option<(Page, usize)>, nav: &[NavRow]) -> std::ops::Range<usize> {
+    let n = nav.len();
     let rows = ((height - NAV_FIXED) / NAV_MIN).floor() as usize;
     if rows >= n {
         return 0..n;
@@ -29,8 +55,7 @@ pub fn nav_range(height: f32, page: Page, scroll: Option<(Page, usize)>) -> std:
     let count = rows.saturating_sub(1).max(1);
     let mut first = scroll.map_or(0, |(_, i)| i.min(n - count));
     if scroll.is_none_or(|(old, _)| old != page) {
-        let active = if page == Page::Assistant { Page::Feeds } else { page };
-        let index = Page::ALL.iter().position(|&p| p == active).unwrap_or(0);
+        let index = nav.iter().position(|r| !r.heading && r.page == page).or_else(|| nav.iter().position(|r| !r.heading)).unwrap_or(0);
         first = first.clamp((index + 1).saturating_sub(count), index);
     }
     first..first + count
@@ -42,6 +67,10 @@ const ROW_RADIUS: f32 = 14.0;
 fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
+        Page::Motion => (g::SLIDERS, tr("Motion")),
+        Page::Pill => (g::PLAY, "Pill / Notch"),
+        Page::Games => (g::APPS, tr("Games")),
+        Page::Downloads => (g::DOWN, tr("Downloads")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
@@ -76,34 +105,55 @@ pub fn draw(ui: &mut Ui, p: Page) {
     }
     ui.field(field, Field::SettingsSearch, tr("Search"), Some(g::SEARCH), 13.);
     nav.cut_top(4.);
-    let range = nav_range(a.h, p, ui.st.settings_nav);
-    if range.len() < Page::ALL.len() {
+    let items = navigation(ui.st.settings_group);
+    let range = nav_range(a.h, p, ui.st.settings_nav, &items);
+    if range.len() < items.len() {
         let mut footer = nav.cut_bottom(NAV_MIN);
         let up = footer.cut_left(34.);
         let down = footer.cut_right(34.);
         if range.start > 0 {
             ui.icon_button(up, g::UP, tr("Move up"), Act::SettingsNav(p, range.start.saturating_sub(range.len())));
         }
-        if range.end < Page::ALL.len() {
-            ui.icon_button(down, g::DOWN, tr("Move down"), Act::SettingsNav(p, range.end.min(Page::ALL.len() - range.len())));
+        if range.end < items.len() {
+            ui.icon_button(down, g::DOWN, tr("Move down"), Act::SettingsNav(p, range.end.min(items.len() - range.len())));
         }
-        ui.center(&format!("{}–{} / {}", range.start + 1, range.end, Page::ALL.len()), footer, 12., 400, c.dim);
+        ui.center(&format!("{}–{} / {}", range.start + 1, range.end, items.len()), footer, 12., 400, c.dim);
     }
     let row = (nav.h / range.len() as f32).min(NAV_ROW);
-    for &x in &Page::ALL[range] {
-        let r = nav.cut_top(row).inset(0.0, 1.5);
-        let on = x == p || (p == Page::Assistant && x == Page::Feeds);
-        let (gl, name) = page(x);
-        if on {
-            ui.out.ring = Some((r, 12.0));
+    for (i, item) in items.iter().enumerate().take(range.end).skip(range.start) {
+        let r = nav.cut_top(row).inset(0., 1.5);
+        let x = item.page;
+        let mut q = r.inset(10., 0.);
+        if item.heading {
+            let open = items.get(i + 1).is_some_and(|next| !next.heading);
+            let name = heading(x);
+            let selected = Page::GROUPS.iter().any(|g| g[0] == x && g.contains(&p));
+            let ink = if selected { c.accent } else { c.text };
+            ui.spot(r, name, 10., Act::SettingsGroup((!open).then_some(x))).role = Role::Toggle(open);
+            ui.p.icon(page(x).0, q.cut_left(18.), 15., ink);
+            q.cut_left(9.);
+            ui.p.icon(if open { g::DOWN } else { g::RIGHT }, q.cut_right(13.), 11., c.dim);
+            if x == Page::Privacy && !open && ui.st.update.newer().is_some() {
+                ui.p.circle(q.cut_right(14.).cx(), r.cy(), 3.5, c.accent);
+            }
+            let width = ui.p.measure(name, 13., 600);
+            let font = (13. * (q.w - 3.) / width.max(1.)).clamp(11.5, 13.);
+            ui.text(name, q, font, 600, ink);
+            continue;
         }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
-        let mut q = r.inset(11.0, 0.0);
-        ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
-        q.cut_left(11.0);
-        ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
+        let name = match x {
+            Page::General => tr("Basics"),
+            Page::Look => tr("Glass"),
+            _ => page(x).1,
+        };
+        if x == p {
+            ui.out.ring = Some((r, 11.));
+        }
+        ui.spot(r, name, 11., Act::Open(What::Settings(x))).role = Role::Radio(x == p);
+        q.cut_left(27.);
+        ui.text(name, q, 13., if x == p { 600 } else { 400 }, if x == p { c.text } else { c.dim });
         if x == Page::About && ui.st.update.newer().is_some() {
-            ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
+            ui.p.circle(r.right() - 13., r.cy(), 3.5, c.accent);
         }
     }
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
@@ -148,12 +198,15 @@ struct List<'u, 'a, 'p> {
 fn results(l: &mut List) {
     let query = l.ui.st.draft(Field::SettingsSearch).trim().to_lowercase();
     let mut found = false;
-    for p in Page::ALL {
+    for p in Page::all() {
         let mut scan = List::new(l.ui, rect(0., 0., l.a.w, 1e5), true);
         scan.index = Some(vec![]);
         rows(&mut scan, p);
         let mut entries = scan.index.take().unwrap();
         entries.insert(0, (page(p).1.to_owned(), None, 0.));
+        if Page::GROUPS.iter().any(|g| g[0] == p) && heading(p) != page(p).1 {
+            entries.insert(0, (heading(p).to_owned(), None, 0.));
+        }
         for (title, island, y) in entries {
             if title.is_empty() || !query.split_whitespace().all(|word| title.to_lowercase().contains(word)) {
                 continue;
@@ -381,6 +434,9 @@ fn rows(l: &mut List, p: Page) {
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+        }
+        Page::Games => {
+            l.section(tr("Games"));
             l.toggle("League of Legends", "Live Client Data API · 127.0.0.1:2999", cfg.games.league, |c| c.games.league ^= true);
             let gsi = if st.cs2.is_some() {
                 use smooth_platform::web::cs2::Status;
@@ -415,6 +471,7 @@ fn rows(l: &mut List, p: Page) {
             if cfg.look.glass_theme && cfg.look.glass == Glass::Live && smooth_platform::util::win11() {
                 l.toggle("Liquid Glass GPU", tr("Captures this display locally. Hides Smooth from recordings."), cfg.look.live_refraction, |c| c.look.live_refraction ^= true);
                 if cfg.look.live_refraction {
+                    l.toggle(tr("Accent on background"), "", cfg.look.glass_accent, |c| c.look.glass_accent ^= true);
                     let fps = cfg.look.glass_fps;
                     if let Some(mut q) = l.row("FPS", "30 – 265", 350.) {
                         l.ui.right(&fps.to_string(), q.cut_right(48.), 13., 600, l.ui.c.text);
@@ -460,6 +517,8 @@ fn rows(l: &mut List, p: Page) {
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+        }
+        Page::Motion => {
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
@@ -615,10 +674,27 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Quick => quick(l),
-        Page::Home => {
-            l.section(tr("Calendar"));
-            l.pick(tr("Remind before events"), tr("Minutes"), picks!(cfg.home.remind_minutes, home.remind_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15, "30" => 30, "60" => 60));
+        Page::Pill => {
+            l.pick(tr("Appearance"), "", picks!(cfg.bar.notch,bar.notch; tr("Pill")=>false,"Notch"=>true));
+            if cfg.bar.notch || l.index.is_some() {
+                l.section("Notch");
+                for (title, value, min, max, unit, slide) in [
+                    (tr("Drop width"), cfg.bar.drop_width, 30, 120, "px", Slide::DropWidth),
+                    (tr("Drop height"), cfg.bar.drop_height, 8, 24, "px", Slide::DropHeight),
+                    (tr("Open on hover"), cfg.bar.notch_delay_ms, 0, 600, "ms", Slide::NotchDelay),
+                    (tr("Hide by itself"), cfg.bar.notch_hide_ms, 100, 1500, "ms", Slide::NotchHide),
+                ] {
+                    if let Some(mut q) = l.row(title, "", 300.) {
+                        l.ui.right(&format!("{value} {unit}"), q.cut_right(75.), 13., 600, l.ui.c.text);
+                        l.ui.slider(q.cut_right(220.).center(220., 28.), (value - min) as f32 / (max - min) as f32, title, slide);
+                    }
+                }
+                l.toggle(tr("Motion"), "Notch", cfg.bar.notch_motion, |c| c.bar.notch_motion ^= true);
+                l.toggle(tr("Dot on the drop"), "", cfg.bar.drop_dot, |c| c.bar.drop_dot ^= true);
+                l.toggle(tr("Shadow under the drop"), "", cfg.bar.drop_shadow, |c| c.bar.drop_shadow ^= true);
+            }
             l.section(tr("Pill"));
+            l.toggle(tr("Shadow under the pill"), "", cfg.bar.pill_shadow, |c| c.bar.pill_shadow ^= true);
             l.toggle(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.bar.changes, |c| c.bar.changes ^= true);
             l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.bar.progress, |c| c.bar.progress ^= true);
             l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.bar.lyrics, |c| c.bar.lyrics ^= true);
@@ -627,7 +703,9 @@ fn rows(l: &mut List, p: Page) {
                 l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.bar.keys, |c| c.bar.keys ^= true);
             }
 
-            l.toggle(tr("Open on hover"), "550 ms", cfg.bar.pill_hover, |c| c.bar.pill_hover ^= true);
+            if !cfg.bar.notch {
+                l.toggle(tr("Open on hover"), "550 ms", cfg.bar.pill_hover, |c| c.bar.pill_hover ^= true);
+            }
             l.section(tr("Activity priority"));
             for (n, item) in cfg.bar.priorities.iter().enumerate() {
                 let name = match item {
@@ -645,6 +723,10 @@ fn rows(l: &mut List, p: Page) {
                     }
                 }
             }
+        }
+        Page::Home => {
+            l.section(tr("Calendar"));
+            l.pick(tr("Remind before events"), tr("Minutes"), picks!(cfg.home.remind_minutes, home.remind_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15, "30" => 30, "60" => 60));
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
@@ -688,13 +770,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
-        Page::Alerts => {
-            l.section(tr("Notifications"));
-            l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
-            l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
-            l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
-            l.toggle(tr("High temperature"), "CPU ≥ 90 °C · GPU ≥ 85 °C", cfg.alerts.heat, |c| c.alerts.heat ^= true);
-            l.toggle(tr("Resource spikes"), "CPU +25 pp · RAM +512 MiB", cfg.alerts.spikes, |c| c.alerts.spikes ^= true);
+        Page::Downloads => {
             l.toggle(tr("Downloads"), "Steam · Epic Games · Heroic", cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
             if cfg.alerts.downloads || l.index.is_some() {
                 l.field("qBittorrent", tr("Local Web UI port (0 disables)"), Field::TorrentPort, "8080");
@@ -702,6 +778,14 @@ fn rows(l: &mut List, p: Page) {
                 l.toggle("Chrome · Edge · Brave · Opera · Opera GX", tr("Downloads without an extension"), cfg.alerts.chromium_downloads, |c| c.alerts.chromium_downloads ^= true);
                 l.switch(tr("Browser downloads"), "Chrome · Edge (Native Messaging)", cfg.alerts.browser_downloads, Act::BrowserDownloads(!cfg.alerts.browser_downloads));
             }
+        }
+        Page::Alerts => {
+            l.section(tr("Notifications"));
+            l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
+            l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+            l.toggle(tr("High temperature"), "CPU ≥ 90 °C · GPU ≥ 85 °C", cfg.alerts.heat, |c| c.alerts.heat ^= true);
+            l.toggle(tr("Resource spikes"), "CPU +25 pp · RAM +512 MiB", cfg.alerts.spikes, |c| c.alerts.spikes ^= true);
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.section("CLI");
@@ -1342,21 +1426,24 @@ mod tests {
 
     #[test]
     fn sidebar_shows_all_pages_or_scrolls_to_them_at_high_dpi() {
-        let n = Page::ALL.len();
-        for height in [H, 620., 768. / 1.25 - 90., 720. / 1.5 - 90., 768. / 2. - 90.] {
-            let first = nav_range(height, Page::General, None);
-            assert_eq!(first.start, 0);
-            assert_eq!(first.len() == n, height >= NAV_FIXED + n as f32 * NAV_MIN);
-            let controls = if first.len() < n { NAV_MIN } else { 0. };
-            assert!(first.len() as f32 * NAV_MIN + controls <= height - NAV_FIXED);
-            let last = nav_range(height, Page::General, Some((Page::General, usize::MAX)));
-            assert_eq!(last.end, n);
-            assert_eq!(last.len(), first.len());
-            for (i, &page) in Page::ALL.iter().enumerate() {
-                assert!(nav_range(height, page, None).contains(&i));
-                assert!(nav_range(height, page, Some((Page::General, 0))).contains(&i));
+        let mut all = Vec::new();
+        for page in Page::all() {
+            assert!(!all.contains(&page));
+            all.push(page);
+            let rows = navigation(Some(page));
+            let active = rows.iter().position(|r| !r.heading && r.page == page).unwrap();
+            let n = rows.len();
+            assert_eq!(rows.iter().filter(|r| r.heading).count(), 7);
+            for height in [H, 620., 768. / 1.25 - 90., 720. / 1.5 - 90., 768. / 2. - 90.] {
+                let first = nav_range(height, page, None, &rows);
+                assert!(first.contains(&active));
+                let controls = if first.len() < n { NAV_MIN } else { 0. };
+                assert!(first.len() as f32 * NAV_MIN + controls <= height - NAV_FIXED);
+                let last = nav_range(height, page, Some((page, usize::MAX)), &rows);
+                assert_eq!(last.end, n);
+                assert_eq!(last.len(), first.len());
             }
-            assert_eq!(nav_range(height, Page::Assistant, None), nav_range(height, Page::Feeds, None));
         }
+        assert_eq!(navigation(None).len(), 7);
     }
 }

@@ -9,11 +9,13 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 **Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-## [What's new in 0.7.33](docs/releases/0.7.33.md)
+## [What's new in 0.7.34](docs/releases/0.7.34.md)
 
-In **Settings → Appearance**, you can now raise **Transparency** from the previous limit of 70% to 100% in Classic and Glass. Your current setting stays the same after the update.
+On Windows, try **Settings → Bar and islands → Pill / Notch → Notch**. The drop at the top of your screen opens into a player or a notification. Hover to reveal playback controls. The app icons on your bottom bar stay in place.
 
-![Dark Glass with Transparency set to 100%](docs/releases/0.7.33/preview.png)
+![Notch demo with playback controls and a notification](docs/releases/0.7.34/notch.gif)
+
+Settings now has seven collapsible groups. Search includes pages in closed groups. Smooth can show your last bar layout and cached icons while it loads integrations.
 
 ## Windows and Linux features
 
@@ -64,7 +66,7 @@ while a window reaches it: touch the edge of the screen and it comes out from un
 sides.
 
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
-player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
+player offers to Windows when it can match the app to a single media session. Turn off *Settings → Panels → Home panel → Music*
 to hide these controls.
 
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
@@ -75,7 +77,7 @@ three speeds.
 
 ![Manually spaced islands with the apps in the centre](docs/releases/0.6.23/bar-manual.png)
 
-Open **Settings → Bar → Islands** and turn on **Manual island positions**. Drag the pill or a widget to leave a gap.
+Open **Settings → Bar and islands → Bar → Islands** and turn on **Manual island positions**. Drag the pill or a widget to leave a gap.
 The app icons stay in the centre when space allows. Smooth remembers positions as a fraction of the available width.
 Choose **Reset island positions** to clear the gaps or turn off manual positioning to return to the compact row.
 
@@ -86,7 +88,11 @@ Enable **Lock island positions** in Settings or right-click the bar to lock or u
 <img src="docs/images/pill-switching.gif" width="600" alt="The pill cycles through a focus timer, Steam download, 3D print and music. The blue dot marks the selected activity.">
 
 Use the mouse wheel over the pill to switch between a timer, downloads, a 3D print and music. Dots show how many activities
-are available. Under *Settings → Home panel*, choose their priority and whether the panel opens after a 550 ms hover.
+are available. Choose their priority in *Settings → Bar and islands → Pill / Notch*. The classic pill can open Home after a 550 ms hover.
+
+On Windows, choose **Notch** on that page to move the pill to the top centre of the screen. Hover over the drop for 200 ms or click it to expand. It folds back 450 ms after you leave. The expanded Notch stays attached to the top edge. Set **Drop width** from 30 to 120 px and **Drop height** from 8 to 24 px. The default is 40 × 15 px. You can hide the dot, adjust both delays, turn off the stretch animation and control the two shadows separately. **Shadow under the pill** also applies to the classic pill. New notifications and track changes appear automatically. Move onto the player to reveal the playback controls. In full-screen games, notifications stay at the bottom.
+
+![Notch controls and the grouped settings sidebar](docs/releases/0.7.34/preview.png)
 
 **The pill** can show a sound wave, a timer, an event, a notification, a volume change, microphone or camera activity,
 or a login code. Click a download or the idle pill to open Home. Click an update title to open its release notes.
@@ -109,7 +115,7 @@ its file is, or uninstalls it.
 ### File indexing
 
 Smooth searches file and folder names through Windows Search by default.
-To use Smooth’s own index, turn on *Settings → Start and search → Find files → Built-in file index*.
+To use Smooth’s own index, turn on *Settings → Panels → Start and search → Find files → Built-in file index*.
 Smooth saves a compressed snapshot of local file and folder names after a complete scan. Windows DPAPI protects the file for the
 current user. At startup Smooth searches the saved names while checking the drives in the background. New or renamed
 files become searchable as their directories are checked. While running, Smooth tracks additions, moves, renames and
@@ -135,7 +141,7 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
-*Settings → Notifications → CLI* connects Codex CLI and Claude Code to the pill. [How to enable and remove the hooks](docs/windows-features.md#terminal-notifications).
+*Settings → Notifications and games → Notifications → CLI* connects Codex CLI and Claude Code to the pill. [How to enable and remove the hooks](docs/windows-features.md#terminal-notifications).
 
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
@@ -144,14 +150,14 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 ### Appearance and settings
 
-Choose **Classic** or **Glass** in *Settings → Appearance → Theme*. Glass adds soft highlights to islands and controls.
+Choose **Classic** or **Glass** in *Settings → Appearance → Glass → Theme*. Glass adds soft highlights to islands and controls.
 Adjust **Reflections** to change their intensity. A subtle glow follows the pointer unless you choose *Calm* or disable Windows animations.
 Set **Transparency** from 5% to 100% independently of blur and reflections. At 100% the background tint disappears. In HDR games, live notifications retain some tint for readability.
 Both themes support light, dark and automatic colours. Keep your accent or choose *Automatic* to match the wallpaper.
 
-![Light Glass with 90% transparency and live GPU refraction](docs/releases/0.7.33/light.png)
+![Liquid Glass GPU with a neutral background and green controls](docs/images/glass-settings.png)
 
-On Windows 11, choose **Glass → Live** and enable **Liquid Glass GPU** to bend the actual background along the edges of the bar and panels. Set the frame limit from **30 to 265 FPS** (default 60). The actual rate depends on new frames from Windows, display refresh and GPU load. On HDR displays, Liquid Glass uses 16-bit floating-point colours. In automatic game mode, Liquid Glass GPU runs only while the notification island is visible. Smooth uses system blur if GPU capture is unavailable.
+On Windows 11, choose **Glass → Live** and enable **Liquid Glass GPU** to bend the actual background along the edges of the bar and panels. Turn off **Accent on background** to keep the glass tint neutral while buttons and sliders retain your accent. Set the frame limit from **30 to 265 FPS** (default 60). The actual rate depends on new frames from Windows, display refresh and GPU load. On HDR displays, Liquid Glass uses 16-bit floating-point colours. In automatic game mode, Liquid Glass GPU runs only while the notification island is visible. Smooth uses system blur if GPU capture is unavailable.
 
 This optional mode captures the display locally. Smooth processes frames on the GPU without saving or sending them. While Liquid Glass GPU is active, Windows excludes the bar, Start, the tray and settings from screen captures to prevent visual feedback. To include Smooth in screenshots and recordings, turn off **Liquid Glass GPU**. Smooth asks Windows for permission to hide the capture border. The border remains if access is denied or another app requires it. Select **Wallpaper** to refract just the wallpaper without capturing the display.
 
@@ -160,7 +166,7 @@ This optional mode captures the display locally. Smooth processes frames on the 
 Use the search field to jump to a control. The settings window stays open when you click another app, so you can
 check the effect of transparency and blur against different backgrounds. Controls support keyboard navigation and screen readers.
 
-The Windows build offers **40 languages** under *Settings → General*. Some fork-specific labels use English in the 24 additional languages. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
+The Windows build offers **40 languages** under *Settings → General → Basics*. Some fork-specific labels use English in the 24 additional languages. Smooth follows the display language of Windows, or the one you choose under *Settings → General → Basics*. A better word
 or another language is [a small change](CONTRIBUTING.md#languages).
 
 | Keys | |
@@ -175,29 +181,29 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
-| middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
+| middle click on an app | new window by default. Turn on *Settings → Bar and islands → Bar → Apps → Middle-click to close an app* to close all its windows instead |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
-Choose which system shortcuts Smooth handles in *Settings → Shortcuts*.
+Choose which system shortcuts Smooth handles in *Settings → General → Shortcuts*.
 
 Settings open in a separate window. Drag the header to move it, minimize it or leave it open while using Start and other apps.
 Close it with the × button or Alt+F4.
 
 Start and search expand from the app icons. Click a widget to expand it in place. Click the date or time to open the calendar in the status island.
-Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
+Turn on *Settings → Bar and islands → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 
-To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
+To show the bar on the main monitor alone, turn off *Settings → Bar and islands → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen.
 
-Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
+Turn on *Settings → Bar and islands → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
 
 When Smooth replaces the Windows taskbar, it asks apps to restore missing tray icons at startup and when you open quick settings. This includes apps that register through the classic Windows 10 notification area.
 
 To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
-You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
+You can also use *Settings → Bar and islands → Bar → Tray icons*. Pinned icons appear together while their apps are running.
 Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
 
 ## Taskbar recovery
@@ -228,7 +234,7 @@ Smooth targets Windows 11 on x64.
 
 **Updates** come from [damian5602/smooth releases](https://github.com/damian5602/smooth/releases). Install this fork once
 with the setup program or run the install command above. Background checks normally run every six hours.
-Turn them on or off in **Settings → About**.
+Turn them on or off in **Settings → System → About**.
 
 - **Version 0.6.23** can install updates automatically. Clear **Install updates automatically** to stop automatic installation.
 - **Version 0.6.24 and later** check release metadata and wait for your choice in the pill.
@@ -237,7 +243,7 @@ Turn them on or off in **Settings → About**.
 
 The version shown above is an example. Click the version to read the release notes.
 **Update now** downloads the executable, verifies its size, GitHub SHA-256 digest and version, and restarts Smooth.
-**Dismiss** skips that version across restarts. You can still install it from **Settings → About**.
+**Dismiss** skips that version across restarts. You can still install it from **Settings → System → About**.
 Smooth can restore its previous executable if startup fails.
 
 ![The release notes window](docs/releases/0.7.32/news.png)
@@ -249,7 +255,7 @@ Ready readers keep their existing settings. Both missing tasks can be approved i
 The optional PawnIO driver has its own confirmation and may require separate elevation.
 Updating the user copy leaves these privileged components in place.
 
-- **Settings → Notifications** enables downloads from the local qBittorrent Web UI. Enter its loopback port, or 0 to turn it off.
+- **Settings → Integrations → Downloads** enables downloads from the local qBittorrent Web UI. Enter its loopback port, or 0 to turn it off.
   Smooth only reads a local API already accessible without credentials. Keep your authentication settings enabled.
 - Enable [browser downloads without extensions](#browser-downloads-without-extensions) there for Firefox, Chrome, Edge, Brave, Opera or Opera GX.
 - For the optional Chrome or Edge extension, enable **Browser downloads** (Native Messaging) there and load the opened folder in developer mode
@@ -314,10 +320,14 @@ While Smooth 0.6.24 or later is running, run `smooth.exe --diagnostics`. Smooth 
 The report breaks down the index, icons, previews and other buffers. Their sizes only account for part of the working set.
 Smooth also reports cumulative CPU milliseconds for currently running threads, grouped by name in `live_thread_cpu_ms`. Compare two snapshots for the same running workers. Threads that have exited are absent.
 
+The Windows report includes a `startup` section. Both times start when Smooth enters `main`. `first_submit_ms` marks the first visible bar submitted to Windows. `first_visible_ms` estimates presentation after the composition commit and a DWM flush. A missing measurement is `null`, for example while the bar stays hidden. `cached_icons` counts the icons loaded from the last session.
+
 ## Privacy
 
+On Windows, Smooth keeps the last app order, pins and icon pixels in `bar.cache` in its data folder. The normal Windows profile protects this file with DPAPI. The preview excludes window titles and notification content. Smooth refreshes it from live data after launch. You can delete the cache while Smooth is closed.
+
 Smooth has no telemetry and requires no account. Background update checks contact GitHub by default.
-GitHub receives the client’s IP address and user agent. You can disable these checks in *Settings → About*.
+GitHub receives the client’s IP address and user agent. You can disable these checks in *Settings → System → About*.
 
 | Feature | Data and destination |
 |---|---|
@@ -334,7 +344,7 @@ GitHub receives the client’s IP address and user agent. You can disable these 
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
-pin one. Windows OCR reads text from clipboard pictures locally. Links can be displayed as QR codes. Under *Settings → Privacy*, choose when unpinned items expire. Smooth protects new clipboard history writes with Windows DPAPI in the default folder. A custom `SMOOTH_HOME` folder stays portable and unencrypted. Pictures shared with another app remain readable on disk. Clipboard history stays on your computer. It can be switched off, and
+pin one. Windows OCR reads text from clipboard pictures locally. Links can be displayed as QR codes. Under *Settings → System → Privacy*, choose when unpinned items expire. Smooth protects new clipboard history writes with Windows DPAPI in the default folder. A custom `SMOOTH_HOME` folder stays portable and unencrypted. Pictures shared with another app remain readable on disk. Clipboard history stays on your computer. It can be switched off, and
 leaves out what password managers mark as private. AI plan limits come from files T3 Code, the Claude app and Codex keep on
 your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
@@ -342,7 +352,7 @@ is only read while the home panel, the pill or login codes need it.
 
 ## Browser downloads without extensions
 
-Open **Settings → Notifications**, turn on **Downloads**, then enable
+Open **Settings → Integrations → Downloads**, turn on **Downloads**, then enable
 **Firefox** or **Chrome · Edge · Brave · Opera · Opera GX**. Both switches are off by default. Neither requires developer mode.
 
 ![Local download tracking in Notifications settings](docs/releases/0.7.28/opera-gx-settings.png)
@@ -377,7 +387,7 @@ For one active Steam download, Smooth uses the network rate Steam writes to its 
 
 Active Steam transfers refresh every two seconds. Other active downloads refresh every 750 ms. When idle, Smooth checks for new transfers every five seconds.
 
-Turn the download monitor on or off under **Settings → Notifications → Downloads**. The pill shows the game, launcher, progress and an estimated time remaining when available. Click the pill to open Home. Click a download notification to return to the launcher window when available. The pill can notify you with a chime on completion or failure, subject to notification and focus settings.
+Turn the download monitor on or off under **Settings → Integrations → Downloads**. The pill shows the game, launcher, progress and an estimated time remaining when available. Click the pill to open Home. Click a download notification to return to the launcher window when available. The pill can notify you with a chime on completion or failure, subject to notification and focus settings.
 
 Smooth skips Steamworks Common Redistributables. For a single active Steam game, ≈ before the percentage marks an estimate from Steam process writes since the latest checkpoint. Each new checkpoint replaces the estimate. Smooth reads local Steam manifests, chunk progress journals and content logs, Epic Games Launcher logs and pending installation metadata, and Heroic installation logs. For a fresh Epic installation, the sizes of staged files can provide an approximate percentage. ETA depends on observed changes or a value supplied by the launcher. GOG Galaxy, Battle.net, Ubisoft Connect, EA app, Riot Client and Xbox support is limited to percentages exposed in window titles. For those clients only an observed transition to 100% triggers a completion alert. Closing a window or pausing a transfer does not count as completion.
 
@@ -385,7 +395,7 @@ Smooth also reads the [Epic 0.139.0 queue and accessible progress controls](docs
 
 ## Accessory batteries
 
-Open *Settings → Bar → Islands → Batteries* for supported Bluetooth, USB/HID and Xbox accessories.
+Open *Settings → Bar and islands → Bar → Islands → Batteries* for supported Bluetooth, USB/HID and Xbox accessories.
 Turn on **Show on the bar** to keep the lowest charge visible. Click the island for individual readings.
 XInput controllers may report a level in steps.
 
@@ -414,24 +424,24 @@ The weather panel shows an hourly forecast, UV, sunrise or sunset and optional a
 
 The status island keeps its controls visible when expanded. Switch between weather, quick settings, sound, power and the calendar without closing the panel. Floating panels keep the original controls on the bar.
 
-The network widget lists up to five apps by downloaded bytes over the past minute. For current download and upload speeds, enable **Live app speeds** in *Settings → Bar → Network*. Approve once with your own Windows administrator account. Once enabled, the reader starts with Smooth and keeps measuring in the background, even when the widget is closed or shows the one-minute totals. It keeps the latest one-second sample in memory. It reports process IDs and byte counts to Smooth. It does not record traffic to disk. Disable it in Settings → Bar → Network to remove its scheduled task and protected executable. Uninstalling Smooth removes these too.
+The network widget lists up to five apps by downloaded bytes over the past minute. For current download and upload speeds, enable **Live app speeds** in *Settings → Bar and islands → Bar → Network*. Approve once with your own Windows administrator account. Once enabled, the reader starts with Smooth and keeps measuring in the background, even when the widget is closed or shows the one-minute totals. It keeps the latest one-second sample in memory. It reports process IDs and byte counts to Smooth. It does not record traffic to disk. Disable it in Settings → Bar and islands → Bar → Network to remove its scheduled task and protected executable. Uninstalling Smooth removes these too.
 
 ## CPU temperature
 
-Under *Settings → Bar → Processor*, choose whether to show the GPU and a chart on the bar. Hover over the expanded
+Under *Settings → Bar and islands → Bar → Processor*, choose whether to show the GPU and a chart on the bar. Hover over the expanded
 history to see a reading and its time. Temperature readings depend on the sensors available on your hardware.
 
 Smooth shows power readings where available, temperature warnings and per-app CPU and memory spike detection.
 
 ![CPU and GPU readings with power history](docs/images/power-history.png)
 
-On supported AMD Zen processors, open Settings → Bar → Processor and enable PawnIO. If you already enabled it in an earlier build, click **Set up**. Installing a missing PawnIO driver requires separate confirmation.
+On supported AMD Zen processors, open Settings → Bar and islands → Bar → Processor and enable PawnIO. If you already enabled it in an earlier build, click **Set up**. Installing a missing PawnIO driver requires separate confirmation.
 
 Approve setup once with your own Windows administrator account. Task Scheduler starts the dedicated reader in Program Files at sign-in. Smooth can also start it on demand, without another prompt. The bar keeps its normal privileges. No password is stored. Disabling PawnIO or uninstalling Smooth asks for approval to remove the task and reader. The driver stays installed.
 
 ## 3D printers
 
-Open *Settings → 3D printers* to choose a connection and enter a name and address.
+Open *Settings → Integrations → 3D printers* to choose a connection and enter a name and address.
 Moonraker and OctoPrint support monitoring and confirmed axis homing. The five
 [Plyline integrations](vendor/plyline/README.md) provide monitoring only.
 Smooth checks every 30 seconds with monitoring enabled, refreshes when the widget opens and checks every five seconds while it is open.
@@ -459,7 +469,7 @@ Smooth shows layer counts, nozzle and bed history, milestone alerts and Moonrake
 
 ![Calendar discovery](docs/releases/0.6.22/settings-discovery.png)
 
-Under *Settings → Calendars*, paste an `.ics` feed and press Enter. For CalDAV, enter the HTTPS address of your
+Under *Settings → Integrations → Calendars*, paste an `.ics` feed and press Enter. For CalDAV, enter the HTTPS address of your
 CalDAV account, your user name and an app password. Choose *Find calendars*, then *Add* beside each calendar you want.
 *Account calendars* opens the list again. If your server does not list calendars, enter the direct collection URL
 and choose *Connect*. Include any trailing slash. Re-enter the same collection URL and user name to replace a password.
@@ -478,7 +488,7 @@ locally in plain text so events remain available offline.
 
 ## Limits from anywhere
 
-*Settings → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this
+*Settings → Integrations → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this
 can put a limit on the bar:
 
 ```json
@@ -493,7 +503,7 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 
 ## Known limits
 
-- The button next to Start uses UI Automation to toggle Windows Task View. Keep Task view enabled in Windows taskbar settings. Smooth leaves room for the bar while Task View is open. To hide the button in Smooth, go to *Settings → Bar → Apps*.
+- The button next to Start uses UI Automation to toggle Windows Task View. Keep Task view enabled in Windows taskbar settings. Smooth leaves room for the bar while Task View is open. To hide the button in Smooth, go to *Settings → Bar and islands → Bar → Apps*.
 - Night light and casting have no public interface, so those tiles open the page Windows has for them.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
   Alt+Tab behave as usual there.

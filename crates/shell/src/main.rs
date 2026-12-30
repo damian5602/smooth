@@ -16,6 +16,7 @@ mod pick;
 mod printers;
 mod render;
 mod search;
+mod startup;
 mod state;
 mod surface;
 mod take;
@@ -44,6 +45,7 @@ const HELP: &str = "smooth [option]
 const PATIENCE: Duration = Duration::from_secs(2);
 
 fn main() {
+    let since = Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
@@ -72,7 +74,7 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" => run(first == "--try", since),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -113,8 +115,7 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
-    let since = Instant::now();
+fn run(trial: bool, since: Instant) {
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
         match win::call(win::Call::Show) {
@@ -128,7 +129,8 @@ fn run(trial: bool) {
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
-        taskbar::give_back(PATIENCE);
+        // Restore and hide share a FIFO worker. Do not wait for Explorer here.
+        taskbar::give_back(Duration::ZERO);
         guard::start();
     }
     let before = std::panic::take_hook();
@@ -137,7 +139,7 @@ fn run(trial: bool) {
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
     }));
-    match std::panic::catch_unwind(|| app::start(how)) {
+    match std::panic::catch_unwind(|| app::start(how, since)) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);

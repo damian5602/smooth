@@ -71,6 +71,9 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
+    if i == Island::Pill && st.notch_closed(ctx.monitor) {
+        return (f32::from(st.cfg.bar.drop_width), f32::from(st.cfg.bar.drop_height));
+    }
     let h = if i == Island::Pill { pill_height(st) } else { H };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, y: 0., h };
     island(&mut f, st, ctx, i);
@@ -84,6 +87,20 @@ pub fn pill_height(st: &State) -> f32 {
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
+    if i == Island::Pill && st.notch_closed(ctx.monitor) {
+        let a = ui.p.area();
+        if st.cfg.bar.drop_dot {
+            let col = if st.pill() == Pill::Media { music_color(st) } else { c.accent };
+            let (x, y) = (a.cx(), a.y + a.h * 0.54);
+            let scale = (a.h / 15.).min(1.);
+            for (r, opacity) in [(7., 0.12), (5., 0.22), (3.25, 1.)] {
+                ui.p.circle(x, y, r * scale, col.alpha(opacity));
+            }
+            ui.p.circle(x - 0.8 * scale, y - scale, scale, c.text.alpha(0.85));
+        }
+        ui.spot(a, "Notch", a.h / 2., Act::RevealNotch).alt = Act::Open(What::Menu(Menu::Bar));
+        return;
+    }
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
@@ -1210,7 +1227,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let shown = w.clamp(if st.notch_on(ctx.monitor) && st.cfg.bar.keys { 155. } else { 60. }, 210.0);
             if let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor) {
                 // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
                 let room = keys.width - COVER;

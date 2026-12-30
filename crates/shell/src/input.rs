@@ -122,6 +122,13 @@ impl App {
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
+        let s = &self.screens[n];
+        if self.st.notch_on(s.m.id) {
+            let (x, y) = s.desktop_point(self.last.0, self.last.1);
+            if matches!(s.hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _))) {
+                return;
+            }
+        }
         if !self.at_edge(&self.screens[n]) {
             return;
         }
@@ -171,7 +178,11 @@ impl App {
                         self.drag_app(n, x);
                     }
                     (Slot::Bar(i), None)
-                        if far > ISLAND_DRAG && !self.st.cfg.bar.locked && self.shown.panel.is_none() && if self.st.cfg.bar.free_layout { *i != Island::Apps } else { *i != Island::Pill } =>
+                        if far > ISLAND_DRAG
+                            && !(self.st.cfg.bar.notch && *i == Island::Pill)
+                            && !self.st.cfg.bar.locked
+                            && self.shown.panel.is_none()
+                            && if self.st.cfg.bar.free_layout { *i != Island::Apps } else { *i != Island::Pill } =>
                     {
                         let i = *i;
                         let place = *place;
@@ -297,12 +308,19 @@ impl App {
         }
         let over_apps = matches!(hit, Some((_, slot @ Slot::Bar(Island::Apps), _)) if self.is_island(n, slot));
         if hit == self.hover {
+            if self.st.cfg.bar.notch && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) {
+                self.media_keys();
+            }
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
             }
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        if was.map(|h| h.0) != hit.map(|h| h.0) {
+            self.cancel(Tick::NotchOpen);
+        }
+        self.notch_pointer();
         self.media_keys();
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
@@ -374,7 +392,8 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
-        } else if self.st.cfg.bar.pill_hover
+        } else if !self.st.cfg.bar.notch
+            && self.st.cfg.bar.pill_hover
             && !(self.st.cfg.bar.keys && self.st.pill() == Pill::Media)
             && self.shown.panel.is_none()
             && matches!(hit, Some((_, Slot::Bar(Island::Pill), _)))
@@ -431,7 +450,7 @@ impl App {
                 return;
             }
         }
-        if self.st.cfg.bar.pill_hover && !(self.st.cfg.bar.keys && self.st.pill() == Pill::Media) && slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() {
+        if !self.st.cfg.bar.notch && self.st.cfg.bar.pill_hover && !(self.st.cfg.bar.keys && self.st.pill() == Pill::Media) && slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() {
             if let Act::Toggle(ref what @ (What::Home | What::Widget(Island::Printers))) = s.act {
                 self.pill_target();
                 return self.open_soft(what.clone(), mon, r);
@@ -704,6 +723,10 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = Palette::MAX_TINT * (1. - v)),
             Slide::Blur => self.set(|c| c.look.blur = (v * 100.).round() as u8),
+            Slide::DropWidth => self.set(|c| c.bar.drop_width = 30 + (v * 45.).round() as u16 * 2),
+            Slide::DropHeight => self.set(|c| c.bar.drop_height = 8 + (v * 16.).round() as u16),
+            Slide::NotchDelay => self.set(|c| c.bar.notch_delay_ms = (v * 12.).round() as u16 * 50),
+            Slide::NotchHide => self.set(|c| c.bar.notch_hide_ms = 100 + (v * 28.).round() as u16 * 50),
             Slide::GlassFps => self.set(|c| c.look.glass_fps = 30 + (v * 235.).round() as u16),
             Slide::Reflections => self.set(|c| c.look.reflections = (v * 100.).round() as u8),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
@@ -818,8 +841,9 @@ impl App {
             let surface = self.screens[n].surface(slot).unwrap();
             if let What::Settings(page) = surface.what {
                 if x < surface.rect.x + settings::NAV {
-                    let range = settings::nav_range(surface.rect.h, page, self.st.settings_nav);
-                    let first = range.start.saturating_add_signed(-delta.signum() as isize).min(Page::ALL.len() - range.len());
+                    let items = settings::navigation(self.st.settings_group);
+                    let range = settings::nav_range(surface.rect.h, page, self.st.settings_nav, &items);
+                    let first = range.start.saturating_add_signed(-delta.signum() as isize).min(items.len() - range.len());
                     if first != range.start {
                         self.scroll_settings_nav(page, first);
                     }

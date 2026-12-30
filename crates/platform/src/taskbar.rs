@@ -193,7 +193,7 @@ static RETURNED: AtomicBool = AtomicBool::new(false);
 pub fn hidden() -> bool {
     note().exists()
 }
-pub fn hide() {
+pub fn hide(done: impl FnOnce() + Send + 'static) {
     ask(|| {
         let state = (!hidden()).then(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
         if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
@@ -205,6 +205,7 @@ pub fn hide() {
         set_state(ABS_AUTOHIDE);
         cover();
     });
+    ask(done);
 }
 /// Hide what Explorer has shown again.
 pub fn cover() {

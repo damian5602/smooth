@@ -440,6 +440,9 @@ impl Overlay {
     }
 
     fn at_bottom(&self, st: &State, island: Island) -> bool {
+        if island == Island::Pill && st.notch_on(self.m.id) {
+            return false;
+        }
         st.cfg.bar.edge == Edge::Bottom || (self.alone && island == Island::Pill && st.game_monitor == Some(self.m.id))
     }
 
@@ -458,6 +461,9 @@ impl Overlay {
             if let (Some(old), Some((_, new))) = (old, places.iter().find(|p| p.0 == Island::Status)) {
                 let dx = old.rect.x - new.x;
                 places.retain_mut(|(i, r)| {
+                    if *i == Island::Pill && st.notch_on(self.m.id) {
+                        return true;
+                    }
                     r.x += dx;
                     *i == Island::Status || (r.x >= layout::MARGIN && r.right() <= self.ctx.w - layout::MARGIN)
                 });
@@ -485,7 +491,7 @@ impl Overlay {
         for (i, r) in &places {
             let edge = if self.at_bottom(st, *i) { (0.5, 1.0) } else { (0.5, 0.0) };
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
-            match old.iter().position(|b| b.0 == *i) {
+            let s = match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
                     let changed_edge = s.glass.anchor() != edge;
@@ -500,7 +506,12 @@ impl Overlay {
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
-                    s.update(&cx, &what, *r, dirty, spring)?;
+                    let notch = *i == Island::Pill && st.notch_on(self.m.id) && matches!(what, What::Island(_));
+                    if notch && !st.cfg.bar.notch_motion {
+                        s.update(&Cx { motion: Motion { reduced: true, ..motion }, ..cx }, &what, *r, dirty, None)?;
+                    } else {
+                        s.update(&cx, &what, *r, dirty, spring)?;
+                    }
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
                         // Panels lie above the other islands.
@@ -512,7 +523,7 @@ impl Overlay {
                     if what == What::Island(Island::Apps) {
                         s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                     }
-                    self.bar.push((*i, s));
+                    s
                 }
                 None => {
                     let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
@@ -525,9 +536,19 @@ impl Overlay {
                         s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
                     }
                     self.carriers.push((*i, c));
-                    self.bar.push((*i, s));
+                    s
                 }
+            };
+            if *i == Island::Pill {
+                // A panel reuses the pill's glass but keeps its own shadow.
+                let visible = match what {
+                    What::Island(_) if st.notch_closed(self.m.id) => st.cfg.bar.drop_shadow,
+                    What::Island(_) => st.cfg.bar.pill_shadow,
+                    _ => true,
+                };
+                s.glass.set_shadow(visible)?;
             }
+            self.bar.push((*i, s));
         }
         for (i, s) in old {
             s.glass.pop_out(motion.popover())?;
@@ -548,7 +569,7 @@ impl Overlay {
                 let title = format!("{} · {}", smooth_core::APP, views::title(st, &p.what));
                 let s = Surface::new(&cx, &self.style, (b.w, b.h), &p.what, r, (0.5, 0.5))?;
                 // The window ends at the panel bounds. A clipped shadow darkens the rounded corners.
-                s.glass.hide_shadow()?;
+                s.glass.set_shadow(false)?;
                 let h = win::settings(&title, self.m.x + b.x as i32, self.m.y + b.y as i32, b.w.ceil() as i32, b.h.ceil() as i32, self.scale)?;
                 let target = unsafe { self.gfx.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(h), false) }.inspect_err(|_| win::destroy(h))?;
                 let window = SettingsWindow { hwnd: h, _target: target };
@@ -787,7 +808,18 @@ impl Overlay {
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
+            if s.what == What::Island(Island::Pill) && st.notch_closed(self.m.id) {
+                // Approximate the flared shoulders with two short strips and a rounded base.
+                let band = |inset: f32, top: f32, bottom: f32, radius: f32| {
+                    let dx = (r.w * inset).round() as i32;
+                    (r.x as i32 + dx, (r.h * top).round() as i32, r.right() as i32 - dx, (r.h * bottom).round() as i32, (r.h * radius).round() as i32)
+                };
+                v.push(band(0.17, 0., 0.25, 0.));
+                v.push(band(0.23, 0., 0.55, 0.));
+                v.push(band(0.25, 0., 1., 0.5));
+            } else {
+                v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
+            }
         }
         // The game must retain both focus and mouse clicks under the notice.
         if self.side == Side::Pill && st.game_monitor == Some(self.m.id) {
@@ -810,9 +842,12 @@ impl Overlay {
     fn to_the_edge(&self, st: &State, i: Island, r: Rect) -> Rect {
         let corner = i == Island::ShowDesktop && r.right() > self.ctx.w - layout::MARGIN - 1.0;
         let r = if corner { rect(r.x, r.y, self.ctx.w - r.x, r.h) } else { r };
-        match st.cfg.bar.edge {
-            Edge::Bottom => rect(r.x, r.cy(), r.w, self.ctx.h - r.cy()),
-            Edge::Top => rect(r.x, 0.0, r.w, r.cy()),
+        if i == Island::Pill && st.notch_closed(self.m.id) {
+            rect(r.x, 0., r.w, (r.h * 0.1).max(1.))
+        } else if self.at_bottom(st, i) {
+            rect(r.x, r.cy(), r.w, self.ctx.h - r.cy())
+        } else {
+            rect(r.x, 0.0, r.w, r.cy().max(0.))
         }
     }
 
@@ -990,7 +1025,8 @@ impl Overlay {
     /// An island rises to meet the pointer.
     pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
         let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
-        let dy = if st.cfg.bar.edge == Edge::Bottom { -3.0 } else { 3.0 } * self.scale;
+        let dy = if self.at_bottom(st, i) { -3.0 } else { 3.0 } * self.scale;
+        let up = up && !(i == Island::Pill && st.notch_on(self.m.id));
         let _ = s.glass.lift(if up && !motion.reduced { dy.round() } else { 0.0 }, motion.follow());
     }
     /// Would something of this size show here, with the pointer there on the desktop?
@@ -1222,10 +1258,83 @@ mod tests {
         }
     }
 
+    fn register_once() {
+        static CLASSES: std::sync::Once = std::sync::Once::new();
+        CLASSES.call_once(|| win::register().unwrap());
+    }
+
+    #[test]
+    fn notch_input_is_confined_to_the_top_and_media_controls_replace_the_wave() {
+        let e = crate::ui::tests::Easel::new();
+        register_once();
+        let m = Monitor { id: 1, name: "test".into(), x: -30000, y: -30000, w: 1920, h: 1080, scale: 1.5, primary: true };
+        let mut st = crate::ui::tests::state();
+        st.cfg.bar.notch = true;
+        st.cfg.bar.drop_dot = false;
+        st.cfg.bar.drop_shadow = false;
+        st.cfg.bar.edge = Edge::Bottom;
+        st.cfg.bar.keys = true;
+        st.track = Some(crate::state::tests::track("music", true));
+        let mut o = Overlay::new(&e.gfx, &st, &m).unwrap();
+        let motion = Motion::default();
+        o.restyle(&st, motion, false, None).unwrap();
+        let refresh = |o: &mut Overlay, s: &State| o.refresh(s, motion, &Shown::default(), views::topic::ALL).unwrap();
+        refresh(&mut o, &st);
+        let shadow = |o: &Overlay| o.surface(Slot::Bar(Island::Pill)).unwrap().glass.shadow_visible().unwrap();
+        assert!(!shadow(&o));
+        let x = o.ctx.w / 2.;
+        assert!(matches!(o.hit(&st, x, 1.), Some((Slot::Bar(Island::Pill), Some(_)))));
+        assert!(o.hit(&st, x, 70.).is_none());
+        let drop = px(o.island(Island::Pill).unwrap(), o.scale);
+        let width_at = |y| o.region.iter().filter(|r| r.1 <= y && r.3 > y && r.0 < drop.cx() as i32 && r.2 > drop.cx() as i32).map(|r| r.2 - r.0).max().unwrap();
+        assert_eq!(width_at(0), drop.w as i32);
+        assert!(width_at(drop.h as i32 - 1) < width_at(0));
+        assert!(!o.has_wave());
+        o.lift(&st, Island::Pill, true, motion);
+        st.notch_song = true;
+        refresh(&mut o, &st);
+        let glass = &o.surface(Slot::Bar(Island::Pill)).unwrap().glass;
+        assert!(!glass.is_drop());
+        assert_eq!(glass.root.Offset().unwrap().Y, 0.);
+        for ms in [0, 40, 100, 250, 500] {
+            assert_eq!(glass.shape(Instant::now() + Duration::from_millis(ms)).rect.y, 0.);
+        }
+        glass.press(true, motion.feedback()).unwrap();
+        assert_eq!(glass.root.CenterPoint().unwrap().Y, 0.);
+        glass.press(false, motion.feedback()).unwrap();
+        let r = o.island(Island::Pill).unwrap();
+        assert!(o.has_wave());
+        assert!(shadow(&o));
+        assert!(r.y == 0. && r.w > 200.);
+        st.keys = Some(Keys { monitor: m.id, width: r.w, hold: false });
+        refresh(&mut o, &st);
+        assert!(!o.has_wave());
+        assert_eq!(o.island(Island::Pill).unwrap(), r);
+        assert!(o.hit(&st, x, 100.).is_none());
+        st.keys = None;
+        st.notch_song = false;
+        st.cfg.bar.notch_motion = false;
+        refresh(&mut o, &st);
+        assert_eq!(o.island(Island::Pill).unwrap().bottom(), 15.);
+        assert!(!shadow(&o));
+        st.cfg.bar.drop_shadow = true;
+        st.cfg.bar.pill_shadow = false;
+        refresh(&mut o, &st);
+        assert!(shadow(&o));
+        st.notch_open = Some(m.id);
+        refresh(&mut o, &st);
+        assert!(!shadow(&o));
+        st.cfg.bar.notch = false;
+        refresh(&mut o, &st);
+        assert!(!shadow(&o));
+        st.cfg.bar.pill_shadow = true;
+        refresh(&mut o, &st);
+        assert!(shadow(&o));
+    }
     #[test]
     fn hdr_game_notice_uses_the_bottom_even_with_a_top_bar() {
         let e = crate::ui::tests::Easel::new();
-        win::register().unwrap();
+        register_once();
         let m = Monitor { id: 1, name: "test".into(), x: -30000, y: -30000, w: 2560, h: 1440, scale: 1.5, primary: true };
         let mut st = crate::ui::tests::state();
         st.cfg.bar.edge = Edge::Top;
@@ -1238,6 +1347,7 @@ mod tests {
         st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(5), to: To::Window(0, 0) });
         st.main = m.id;
         st.bars = vec![m.id];
+        st.cfg.bar.notch = true;
         st.game_monitor = Some(m.id);
         let mut o = Overlay::new(&e.gfx, &st, &m).unwrap();
         o.hdr = true;
@@ -1262,7 +1372,7 @@ mod tests {
         let start = Panel { what: What::Start, monitor: m.id, from: r };
         o.refresh(&st, motion, &Shown { panel: Some(start), ..Default::default() }, views::topic::ALL).unwrap();
         assert!(!o.start_from_game && !o.style.hdr_game && !o.region.is_empty());
-        assert_eq!(o.island(Island::Pill).unwrap().y, layout::MARGIN);
+        assert_eq!(o.island(Island::Pill).unwrap().y, 0.);
     }
 
     #[test]

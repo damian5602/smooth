@@ -211,6 +211,7 @@ pub struct Look {
     pub theme: Theme,
     pub glass_theme: bool,
     pub live_refraction: bool,
+    pub glass_accent: bool,
     pub glass_fps: u16,
     pub reflections: u8,
     pub glass: Glass,
@@ -253,6 +254,15 @@ pub struct Bar {
     pub pawnio: bool,
     pub network_reader: bool,
     pub pill_hover: bool,
+    pub notch: bool,
+    pub notch_delay_ms: u16,
+    pub notch_hide_ms: u16,
+    pub notch_motion: bool,
+    pub drop_width: u16,
+    pub drop_height: u16,
+    pub drop_dot: bool,
+    pub drop_shadow: bool,
+    pub pill_shadow: bool,
     pub wheel_desktops: bool,
     /// Caps Lock, Num Lock and another sound output show for a moment.
     pub changes: bool,
@@ -537,19 +547,28 @@ impl Look {
         let k = self.reflections.min(100) as f32 / 100.;
         p.reflections = k;
         let white = Color::WHITE;
+        if self.live_refraction && self.glass == Glass::Live && !self.glass_accent {
+            // The base gradient also inherits the accent hue.
+            for stop in [&mut p.tint.0, &mut p.tint.1] {
+                *stop = Color::from_hsl(0., 0., stop.hsl().2).alpha(stop.a);
+            }
+        } else if dark {
+            p.tint.0 = p.tint.0.mix(accent, 0.12).alpha(p.tint.0.a);
+            p.tint.1 = p.tint.1.mix(accent, 0.055).alpha(p.tint.1.a);
+        } else {
+            p.tint.1 = p.tint.1.mix(p.accent, 0.075).alpha(p.tint.1.a);
+        }
         if dark {
             p.dim = white.alpha(0.78);
             p.card = white.alpha(0.088);
             p.track = white.alpha(0.165);
             p.rim = white.alpha(0.16 + 0.34 * k);
-            p.tint.0 = p.tint.0.mix(accent, 0.12).mix(white, 0.13 * k).alpha(p.tint.0.a);
-            p.tint.1 = p.tint.1.mix(accent, 0.055).alpha(p.tint.1.a);
+            p.tint.0 = p.tint.0.mix(white, 0.13 * k).alpha(p.tint.0.a);
         } else {
             p.card = white.alpha(0.56);
             p.dim = Color::BLACK.alpha(0.72);
             p.rim = white.alpha(0.7 + 0.3 * k);
             p.tint.0 = p.tint.0.mix(white, 0.55 * k).alpha(p.tint.0.a);
-            p.tint.1 = p.tint.1.mix(p.accent, 0.075).alpha(p.tint.1.a);
         }
         p.glow = p.glow.alpha(p.glow.a + 0.04 * k);
         p
@@ -562,6 +581,7 @@ impl Default for Look {
             theme: Theme::Auto,
             glass_theme: false,
             live_refraction: false,
+            glass_accent: true,
             glass_fps: 60,
             reflections: 60,
             glass: Glass::Live,
@@ -646,6 +666,15 @@ impl Default for Bar {
             lyrics: false,
             wheel_desktops: false,
             pill_hover: true,
+            notch: false,
+            notch_delay_ms: 200,
+            notch_hide_ms: 450,
+            notch_motion: true,
+            drop_width: 40,
+            drop_height: 15,
+            drop_dot: true,
+            drop_shadow: true,
+            pill_shadow: true,
             priorities: Activity::ALL.to_vec(),
             low_battery: true,
             printers: vec![],
@@ -878,6 +907,10 @@ impl Config {
         }
         self.bar.priorities = order;
         self.look.blur = self.look.blur.min(100);
+        self.bar.drop_width = self.bar.drop_width.clamp(30, 120);
+        self.bar.drop_height = self.bar.drop_height.clamp(8, 24);
+        self.bar.notch_delay_ms = self.bar.notch_delay_ms.min(600);
+        self.bar.notch_hide_ms = self.bar.notch_hide_ms.clamp(100, 1500);
         self.look.glass_fps = self.look.glass_fps.clamp(30, 265);
         self.look.reflections = self.look.reflections.min(100);
         let mut seen = std::collections::HashSet::new();
@@ -944,6 +977,22 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn notch_is_opt_in_and_delays_are_bounded() {
+        let c = Config::parse("[bar]\npill_hover = false");
+        assert!(!c.bar.notch);
+        assert!(c.bar.drop_shadow && c.bar.pill_shadow && c.bar.drop_dot);
+        assert_eq!((c.bar.drop_width, c.bar.drop_height), (40, 15));
+        assert_eq!(Config::parse("[bar]\ndrop_width = 1").bar.drop_width, 30);
+        assert_eq!(Config::parse("[bar]\ndrop_height = 0").bar.drop_height, 8);
+        assert_eq!((c.bar.notch_delay_ms, c.bar.notch_hide_ms), (200, 450));
+        let c = Config::parse("[bar]\nnotch = true\ndrop_dot = false\ndrop_width = 999\ndrop_height = 999\ndrop_shadow = false\nnotch_delay_ms = 64000\nnotch_hide_ms = 0");
+        assert!(c.bar.notch);
+        assert!(!c.bar.drop_shadow && c.bar.pill_shadow && !c.bar.drop_dot);
+        assert_eq!((c.bar.drop_width, c.bar.drop_height), (120, 24));
+        assert_eq!((c.bar.notch_delay_ms, c.bar.notch_hide_ms), (600, 100));
+    }
+
+    #[test]
     fn glass_preserves_the_colour_mode_accent_and_existing_transparency() {
         let mut c = Config::parse("[look]\ntheme='light'\naccent='#4ade80'\ntint=0.47\nreflections=150");
         assert!(!c.look.glass_theme);
@@ -964,6 +1013,31 @@ mod tests {
             assert_eq!(p.reflections, 1.);
             assert!(p.rim.a > classic.rim.a);
             assert!(p.text.contrast(p.solid) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn neutral_gpu_glass_keeps_controls_and_opacity() {
+        let mut cfg = Config::parse("[look]\nglass_theme = true\nlive_refraction = true");
+        assert!(cfg.look.glass_accent);
+        let green = Color::parse("#4ade80").unwrap();
+        for dark in [true, false] {
+            cfg.look.glass_accent = true;
+            let on = cfg.look.palette(dark, green);
+            cfg.look.glass_accent = false;
+            let mut look = Config::parse(&toml::to_string(&cfg).unwrap()).look;
+            let off = look.palette(dark, green);
+            assert_eq!(on.accent, off.accent);
+            assert_eq!(on.reflections, off.reflections);
+            for (a, b) in [(on.tint.0, off.tint.0), (on.tint.1, off.tint.1)] {
+                assert_ne!(a.r, a.g);
+                assert_eq!((b.r, b.g, b.a), (b.b, b.b, a.a));
+            }
+            look.glass = Glass::Wallpaper;
+            assert_eq!(look.palette(dark, green).tint, on.tint);
+            look.glass = Glass::Live;
+            look.live_refraction = false;
+            assert_eq!(look.palette(dark, green).tint, on.tint);
         }
     }
 

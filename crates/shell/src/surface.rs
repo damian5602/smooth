@@ -956,7 +956,21 @@ impl Surface {
         if settings {
             (bounds.x, bounds.y) = (0.0, 0.0);
         }
-        self.glass.move_to(Shape { rect: bounds, radius }, spring)
+        let shape = Shape { rect: bounds, radius };
+        let notch = cx.st.notch_on(cx.ctx.monitor) && matches!(self.what, What::Island(smooth_core::config::Island::Pill));
+        let was_closed = self.glass.is_drop();
+        let closed = notch && cx.st.notch_closed(cx.ctx.monitor);
+        self.glass.shape_notch(notch, closed, shape, spring)?;
+        if notch {
+            let fast = spring.map(|s| Spring::new(s.omega * 1.65, s.zeta));
+            if closed {
+                return self.glass.stretch_to(shape, fast, spring);
+            }
+            if was_closed {
+                return self.glass.stretch_to(shape, spring, fast);
+            }
+        }
+        self.glass.move_to(shape, spring)
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -995,7 +1009,8 @@ impl Surface {
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
                 for v in [&next.root, &next.above] {
-                    fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
+                    let unfolding = self.glass.is_drop() && cx.st.notch_on(cx.ctx.monitor) && matches!(what, What::Island(smooth_core::config::Island::Pill));
+                    fade(v, Some(0.0), 1.0, into, out.mul_f32(if unfolding { 1.6 } else { 0.5 }))?;
                     // It opens up together with the glass.
                     v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
                     zoom(v, Some(0.95), 1.0, into * 3)?;
@@ -1007,8 +1022,9 @@ impl Surface {
         } else if sized || other || dirty & views::topics(what) != 0 {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
+        self.move_to(cx, r, spring)?;
         self.rect = r;
-        self.move_to(cx, r, spring)
+        Ok(())
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
