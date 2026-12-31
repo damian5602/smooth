@@ -5,6 +5,9 @@ This guide targets the experimental Add-ons build on Windows. The examples work 
 | You want to… | Start with |
 | --- | --- |
 | Display a changing value or download progress | [Transfer in a fresh profile](#try-a-card-locally) |
+| Show progress and handle button clicks | [Pill and independent windows](#show-a-card-in-the-pill-or-a-separate-window) |
+| Show counts or open a conversation | [Messaging apps](#connect-a-messaging-app) |
+| Turn a score or respawn timer into a card | [League of Legends and CS2](#show-live-game-data) |
 | Supply meetings and reminders | [A local calendar](#supply-a-calendar) |
 | Choose which cards share a window | [Orbit Island](#orbit-island) |
 | Synchronise private calendars | [CalDAV Calendar](#caldav-calendar) |
@@ -32,13 +35,13 @@ Start-Process -FilePath .\target\fast\smooth.exe -ArgumentList '--try'
 ```
 
 1. Open **Settings → Add-ons**. Expand **Transfer** and turn it on. The switch and the disclosure arrow are independent.
-2. To see the card offline, follow the [minimal layout](#minimal-layout) below. Alternatively, install [Orbit](#orbit-island). Use one layout at a time.
-3. Switch to **Transfer**. The [example snapshot](../examples/addons/transfer/data/transfer.json) reports 720,000,000 of 1,000,000,000 bytes. Look for **film.mp4 · 72%**.
-4. Enable **Team agenda**. Find **Plan tygodnia** on Monday at 09:00 in the calendar. Disable the layout and check that the meeting is still there.
+2. Select **Pill → Automatic** or switch on **New window**. To group cards together, try the [minimal layout](#minimal-layout) or [Orbit](#orbit-island).
+3. The [example snapshot](../examples/addons/transfer/data/transfer.json) reports 720,000,000 of 1,000,000,000 bytes. Look for **film.mp4** and **72%**.
+4. Enable **Team agenda**. Find **Plan tygodnia** on Monday at 09:00 in the calendar. Close the Transfer window and check that the meeting is still there.
 
-![Transfer settings in the light German interface, with an English description and data unit as fallback](images/addons/transfer.png)
+![Transfer settings in the light German interface, with an English description](images/addons/transfer.png)
 
-*The host is in German. Transfer supplies English defaults and a Polish translation, so the description and unit use English here.*
+*The host is in German. Transfer supplies English defaults and a Polish translation, so the description uses English here.*
 
 ## Build your own provider
 
@@ -96,7 +99,7 @@ Write-SmoothSample $snapshot @'
 '@
 ```
 
-Enable **Build status**. Use the dots on the right to find the new card. Expect **Compiling · 40%**. The shell watches the directory, including `data/`. No restart is required. The sample writes a static value. A real build tool would update the snapshot when progress changes.
+Enable **Build status** and switch on **New window**. Expect **Compiling · 40%**. The shell watches the directory, including `data/`. No restart is required. The sample writes a static value. A real build tool would update the snapshot when progress changes.
 
 ### Read a setting and send a notice
 
@@ -140,6 +143,7 @@ A manifest needs its own checksum even if there is no data file. Hash every data
 | `tags`, `screenshots` | Up to 10 tags of 24 characters and 6 PNG basenames such as `overview.png`. Reserved for discovery. This build has no store or gallery. |
 | `[[options]]` | Up to eight unique ID-like keys. A label can have 48 characters. Omit `choices` for a switch or use 2–4 labels of up to 12 characters. |
 | `calendar`, `credentials`, `caldav` | Optional flags. CalDAV requires the other two. Use only `calendar` for an ordinary ICS provider. |
+| `inbox` | An optional host-rendered count for the notification sender selected by the user. Mutually exclusive with calendar, credentials and layout flags. |
 | `island` | An ordered list for a layout. Cannot be combined with calendar or credential flags. |
 
 Smooth stores choices as zero-based indices under `items.<id>.options.<key>` in the profile’s `addons.json`. Missing values mean zero, the first choice or off. Read only the fields you need. Keep option IDs and choice order stable across releases. Smooth owns the preferences file.
@@ -159,6 +163,145 @@ border = "#2c5063"
 ```
 
 Users choose the palette in the expanded row. Smooth falls back to its own colours if text contrast is below 4.5:1. High contrast takes precedence. Animation speed, motion style and disabled animations follow Smooth.
+
+## Show a card in the Pill or a separate window
+
+The same verified snapshot can appear in the Pill, a small independent window, the shared island or all three. The user decides which surfaces to enable. A provider cannot open arbitrary native windows, set their screen coordinates or execute a command.
+
+![Transfer settings showing the Pill modes and the independent window switch](images/addons/options.png)
+
+| Setting | Behaviour |
+| --- | --- |
+| **Pill → Off** | The default. Notices remain an independent choice. |
+| **Automatic** | A data card appears while its percentage is below 100 or its unread count is positive. Among simultaneous activities the lowest add-on ID in alphabetical order wins. |
+| **Pinned** | The card remains available even at 100%. Pinning a different provider switches the previous pin off. A pin takes precedence over automatic cards. |
+| **New window** | A separate floating window for this provider. Hover to expand, click the body to keep it open and click again to collapse. Several providers can have windows at once. |
+
+Smooth’s existing alerts, volume indicator, timers, media, imminent meetings and busy agents keep their priority. The provider returns when the Pill is free. On a vertical bar the compact ring expands on hover. Windows use the main screen, avoid other Smooth surfaces and hide if there is no room, in game mode or under full-screen coverage. Turning off Orbit leaves these windows and the Pill available.
+
+### A window with two buttons
+
+Use the **Transfer** copy from the first exercise. Expand its settings and enable **New window**. Choose **Automatic** to show the same progress in the Pill. No Orbit installation is required. Run the snippet in the test profile’s PowerShell window.
+
+```powershell
+$transfer = Join-Path $addons 'transfer\data\transfer.json'
+Write-SmoothSample $transfer @'
+{
+  "summary": "Archive.zip",
+  "detail": "720 MB / 1 GB",
+  "download": {"received":720, "total":1000},
+  "target": "job-42",
+  "actions": [
+    {"key":"pause", "label":"Pause", "i18n":{"pl":"Wstrzymaj"}},
+    {"key":"cancel", "label":"Cancel", "i18n":{"pl":"Anuluj","de":"Abbrechen"}}
+  ]
+}
+'@
+```
+
+| Horizontal Pill | Independent window |
+| --- | --- |
+| ![A transfer at 72 percent with Pause and Cancel](images/addons/pill.png) | ![The same snapshot expanded in a separate light window](images/addons/window.png) |
+
+| German button labels | Compact vertical bar |
+| --- | --- |
+| ![A light Pill with German Pause and Cancel actions](images/addons/pill-de.png) | ![A ring with the current value on the vertical bar](images/addons/pill-up.png) |
+
+Click **Pause** once and inspect the request written by Smooth.
+
+```powershell
+$file = Join-Path $env:SMOOTH_HOME 'addons.json'
+$action = (Get-Content -LiteralPath $file -Encoding UTF8 -Raw | ConvertFrom-Json).items.transfer.action
+$action | Select-Object request, target, key
+```
+
+Expect a new `request` string, `target = job-42` and `key = pause`. This sample has no download manager attached. The click supplies a request to a running provider. To handle it in your program, read the initial request marker on startup, then watch `addons.json` for replacements. Here is the dispatch logic in pseudocode.
+
+```text
+on preferences changed:
+    p = read preferences for my own add-on ID
+    if p.action is missing or p.action.request == last_seen: return
+    last_seen = p.action.request
+    if not p.enabled or p.action.target != current_job.id: return
+    if p.action.key == "pause": pause the current job
+    if p.action.key == "cancel": ask for confirmation before cancelling
+    publish the new snapshot and its checksum
+```
+
+- A snapshot accepts up to two buttons. Each needs a unique `key` in the add-on ID format and a label of 1–16 characters. Keep translated labels short. `i18n` maps language codes to labels.
+- `target` is an optional ID for the current job, conversation or other object. Change it when the object changes. Smooth rechecks the target and key against the current snapshot before saving the request.
+- `action` is a single slot for the latest request. Rapid clicks can overwrite one another. Keep operations idempotent and avoid replaying an old request after a restart. Validate the target again in the companion. Local preference files can be edited. Never pass values from them to a shell.
+- To show the result, publish the next snapshot with updated labels, such as **Resume** after a pause. A provider can remove the buttons when the job ends. A calendar without a snapshot can show its next event. For CalDAV, **Refresh** requests a sync for active accounts.
+
+### Preview without installing anything else
+
+Use the test profile from the first exercise and its verified snapshot. The optional `snapshot` parameter requires a matching `.sha256`. Without that parameter these views use fictional sample data for ordinary providers.
+
+```powershell
+.\target\fast\smooth.exe --render pill-addon pill.png en addon=transfer "snapshot=$transfer" scale=2
+.\target\fast\smooth.exe --render addon-window window.png light addon=transfer "snapshot=$transfer" scale=2
+```
+
+## Connect a messaging app
+
+Choose one source. Smooth can show a count derived from Windows, or your companion can provide app-specific information through its own authorised connection.
+
+### A local count from Windows
+
+An author can add `inbox = true` to the root of a manifest. This is the complete declaration for that kind of card.
+
+```toml
+name = "Message count"
+repository = "example/message-count"
+version = "1.0.0"
+inbox = true
+```
+
+Enable the Home notification list. When the application has a notification, expand the add-on and select its sender. Only one sender is selected at a time. Click the selected sender again to clear it. Choose **Pinned** or **New window**. The card counts current, unmuted Windows notifications for that sender. **Open** follows Smooth’s existing action for the most recent matching notification.
+
+A Windows notification count can differ from an app’s unread count. Muted senders and denied notification access yield no messages. The preference stores the selected application identifier. Smooth does not export message bodies or notification IDs to the provider. This mode ignores provider JSON and cannot request credentials, a calendar or a layout.
+
+### An app’s own unread count
+
+A companion with an authorised API connection can publish its own count and actions. For example, [Telegram’s TDLib](https://core.telegram.org/tdlib) supports a signed-in client. The [WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/about-the-platform) targets business messaging. For personal desktop notifications, start with the local Windows option above. For Steam, check the [Steamworks Web API](https://partner.steamgames.com/doc/webapi_overview) for the specific data you need. A local download counter requires a source that actually exposes it.
+
+```json
+{"summary":"Team chat","detail":"Mentions","unread":3,"target":"thread-82","actions":[{"key":"open","label":"Open"},{"key":"mute","label":"Mute"}]}
+```
+
+![A fictional team chat count with Open and Mute buttons](images/addons/chat.png)
+
+`unread` is a non-negative 32-bit integer. Publish zero to clear the activity when there is no other work in progress. Use an opaque local target. Leave messages, sessions and keys out of the snapshot. Your companion implements **Open** and **Mute**. The host has no service-specific client.
+
+## Show live game data
+
+Reuse the sample writer and the test copy of Transfer. Choose **Pinned** for a score without a percentage. Use **New window** for a separate desktop view or include `widgets` in your layout. The following examples are simulated inputs. No game client, receiver or configuration file ships with the add-on system.
+
+| League of Legends | Counter-Strike 2 |
+| --- | --- |
+| ![The local team leads 21 to 17 with eight seconds until respawn](images/addons/league.png) | ![Counter-Terrorists lead 8 to 5 in round 14 with C4 planted](images/addons/cs2.png) |
+
+### League of Legends
+
+A companion can use [Riot’s Live Client Data API](https://developer.riotgames.com/docs/lol#game-client-api_live-client-data-api) during a match. Read `activeplayername` and `playerlist` from `https://127.0.0.1:2999/liveclientdata/`. Match the active Riot ID to exactly one player. Sum `scores.kills` by team, putting the local team first. When `isDead` is true, round `respawnTimer` up to whole seconds. Clear the timer when the player returns. Stop reading when the match ends.
+
+```powershell
+Write-SmoothSample $transfer '{"summary":"LoL · 21 – 17","detail":"Respawn in 8 s","i18n":{"pl":{"detail":"Odrodzenie za 8 s"}}}'
+```
+
+### Counter-Strike 2
+
+Use a separate, opt-in [Game State Integration receiver](https://github.com/Counter-Strike-HUD/gsi-documentation/blob/main/STRUCTURE.md). Bind it to loopback, use a per-installation token, verify it before processing packets and keep it out of snapshots. The companion owns its game configuration. Smooth never edits game files.
+
+1. Read `map.team_ct.score` and `map.team_t.score`. Convert the zero-based `map.round` to the displayed round number.
+2. Use `player.team` and `player.state.health` only when `player.steamid` matches `provider.steamid`. Keep the last known local team when spectating.
+3. Map `round.bomb` or `bomb.state` to planted, defused or exploded. Request a **Next round** notice on a confirmed round advance or local return to life. A death alone is insufficient. Clear `notice` between repeated events. Do not invent a respawn countdown.
+
+```powershell
+Write-SmoothSample $transfer '{"summary":"CS2 · CT 8 – 5 T","detail":"Round 14 · C4 planted","notice":"C4 planted"}'
+```
+
+Only publish changes. Replace stale scores with a disconnected or final state when the source stops. These surfaces do not draw on game icons or over exclusive full-screen games. The host’s quiet mode and notification settings still apply.
 
 ## Supply a calendar
 
@@ -187,10 +330,22 @@ name = "Week"
 version = "1.0.0"
 repository = "example/smooth-week"
 island = ["clock", "calendar", "widgets"]
+
+[[options]]
+key = "open"
+label = "Expand on"
+choices = ["Hover", "Click"]
+
+[[options]]
+key = "shape"
+label = "Shape"
+choices = ["Floating", "Notch"]
 '@
 ```
 
 Enable **Week**. A layout must include `clock`. Each entry can appear once. Other entries are `music`, `weather`, `calendar`, `system`, `network`, `battery` and `widgets`. Availability depends on device and data. `calendar` shows today’s agenda. `widgets` inserts cards contributed by enabled providers. Layouts select built-in views and their order. A TOML file cannot define a new renderer.
+
+Expand **Week** in Settings. Choose **Click** and **Notch** to attach the island to the screen edge. Enable **Transfer** and use the dots or wheel to reach its card. The same buttons work in the island and in the independent window. Disable **Week** to close the island while leaving the other window open.
 
 Orbit uses `open` for hover or click, `shape` for floating or notch, and `activity` for automatic or manual compact content. The switches `hide_calendar`, `hide_stats` and `hide_widgets` hide groups. The [Orbit source](https://github.com/damian5602/smooth-orbit/tree/v1.1.0) shows the option definitions and translations.
 
@@ -236,14 +391,14 @@ See [Profile.cs](https://github.com/damian5602/smooth-caldav/blob/v1.3.0/Profile
 2. Test in a new profile. Include a README with the data format, permissions, screenshots made from sample data and any companion installation steps. Publish checksums for independently downloaded files.
 3. Create a stable release tagged `v1.0.0` or `1.0.0`. Attach exactly one TOML file, `<id>.toml`. For the tutorial, copy `manifest.toml` to `build_status.toml` before uploading. The default branch alone is insufficient. Additional assets may include images and a separately verified helper.
 4. Paste the repository URL into a fresh Smooth profile. Check the preview and install. The installer verifies the asset path, size, version and GitHub SHA-256, saves `manifest.toml` and its checksum, then creates `bin/`, `data/` and `locales/`. New installations start disabled. Supply the actual data separately.
-5. Publish a higher version, then use **Refresh** and **Update**. The installer preserves data and preferences. Keep the ID, base name, repository, credential and calendar flags, and ordered layout stable. For a change to the integration type, document a fresh installation. Helper binaries have a separate update cycle.
+5. Publish a higher version, then use **Refresh** and **Update now**. The installer preserves data and preferences. Keep the ID, base name, repository, `credentials`, `calendar`, `caldav`, `inbox` and ordered layout stable. For a change to the integration type, document a fresh installation. Helper binaries have a separate update cycle.
 
 ## Diagnose and remove
 
 | Symptom | Check |
 | --- | --- |
 | Missing add-on | Check the ID, unknown TOML fields, byte limits and checksum. Look for another add-on with the same repository, name in any locale or layout ownership. |
-| Settings visible, no card | Enable the provider and a layout with `widgets`. Check the JSON filename, contents and digest. |
+| Settings visible, no card | Enable the provider. Choose **New window**, **Pinned** or a layout with `widgets`. Check the JSON filename, contents and digest. |
 | No completion notice | Publish an initial snapshot, then a different notice. Check provider and Smooth notification switches and quiet mode. |
 | CalDAV lists calendars but has no events | Select a calendar, run the verified listener with the same profile, confirm the server and request a refresh. Inspect **Last sync**. |
 | Update unavailable | Check that the release is stable, the version is higher, there is one TOML asset and the GitHub digest is available. |

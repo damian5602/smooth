@@ -10,6 +10,7 @@ pub(super) struct Mode {
     pub auto: bool,
 }
 impl Mode {
+    pub const WINDOW: Self = Self { hover: true, floating: true, auto: false };
     pub fn new(p: &Preferences) -> Self {
         Self { hover: !option(p, "open"), floating: !option(p, "shape"), auto: !option(p, "activity") }
     }
@@ -91,6 +92,10 @@ pub(super) fn key_rect(w: f32, h: f32, i: usize, count: usize) -> Rect {
     let (width, height) = size(true);
     let dx = (i as f32 - (count - 1) as f32 / 2.0) * 50.0;
     rect((width / 2.0 + dx - 19.0) * w / width, 97.0 * h / height, 38.0 * w / width, 38.0 * h / height)
+}
+pub(super) fn action_rect(w: f32, h: f32, i: usize, count: usize) -> Rect {
+    let dx = (i as f32 - (count - 1) as f32 / 2.0) * 142.0;
+    rect((131.0 + dx) * w / 396.0, 115.0 * h / 164.0, 134.0 * w / 396.0, 32.0 * h / 164.0)
 }
 
 fn icon(card: &Card) -> char {
@@ -202,9 +207,16 @@ pub(super) fn draw(p: &Painter, c: Palette, st: &State, (list, index): (&[Card],
             mid(&card.name, 15.0, 13.0, 550, c.dim);
             mid(&card.summary, 46.0, 21.0, 600, c.text);
             mid(&card.detail, 79.0, 13.5, 400, c.dim);
+            let buttons = st.provider_buttons(&card.id);
+            for (i, (name, _)) in buttons.iter().enumerate() {
+                let area = action_rect(a.w, a.h, i, buttons.len());
+                p.fill(area, 16.0, c.track);
+                text(name, area.inset(6.0, 0.0), 13.0, 600, c.text, Align::Center);
+            }
             if let Some(value) = card.percent {
-                p.fill(rect(62.0, 117.0, 272.0, 5.0), 2.5, c.track);
-                p.fill(rect(62.0, 117.0, 272.0 * value as f32 / 100.0, 5.0), 2.5, c.accent);
+                let y = if buttons.is_empty() { 117.0 } else { 104.0 };
+                p.fill(rect(62.0, y, 272.0, 5.0), 2.5, c.track);
+                p.fill(rect(62.0, y, 272.0 * value as f32 / 100.0, 5.0), 2.5, c.accent);
             } else if let Some(w) = st.weather.as_ref().filter(|_| card.tab == Tab::Weather) {
                 let forecast = w.hours(0).iter().take(3).map(|h| format!("{:02}h  {}", h.hour, bar::degrees(st, h.temp))).collect::<Vec<_>>().join("     ");
                 mid(&forecast, 109.0, 12.0, 550, c.accent);
@@ -223,6 +235,9 @@ pub(super) fn draw(p: &Painter, c: Palette, st: &State, (list, index): (&[Card],
 
 // Keep a full hit target per visible tab even when many providers are enabled.
 pub(super) fn dots(active: usize, count: usize) -> std::ops::Range<usize> {
+    if count == 1 {
+        return 0..0;
+    }
     let n = count.min(8);
     let first = active.saturating_sub(n / 2).min(count - n);
     first..first + n
@@ -240,7 +255,8 @@ mod tests {
     use super::*;
     #[test]
     fn tab_targets_stay_on_the_right_and_do_not_overlap() {
-        for n in 1..=72 {
+        assert!(dots(0, 1).is_empty());
+        for n in 2..=72 {
             for active in 0..n {
                 let range = dots(active, n);
                 assert!(range.contains(&active));

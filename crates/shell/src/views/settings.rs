@@ -543,7 +543,13 @@ fn addons(l: &mut List) {
             Install::Saving => l.note(tr("Fetching the new version")),
             Install::Preview(p) if smooth_core::addons::github(url) == Some(&p.manifest.repository) => {
                 let m = &p.manifest;
-                let mut features = if m.island.is_empty() { vec![tr("Notifications")] } else { vec!["Notch"] };
+                let mut features = if m.inbox {
+                    vec![tr("App"), tr("Notifications")]
+                } else if m.island.is_empty() {
+                    vec![tr("Notifications")]
+                } else {
+                    vec!["Notch"]
+                };
                 if m.calendar {
                     features.push(tr("Calendar"));
                 }
@@ -629,6 +635,39 @@ fn addons(l: &mut List) {
                 }
             }
         };
+        if manifest.island.is_empty() {
+            use smooth_core::addons::PillMode::*;
+            let choice = |name: &str, mode| {
+                let id = id.clone();
+                (name.into(), prefs.pill == mode, Act::Addon(Rc::new(move |s| s.set_pill(&id, mode))))
+            };
+            let mut modes = vec![choice(tr("Off"), Off)];
+            if !manifest.inbox && !manifest.calendar {
+                modes.push(choice(tr("Automatic"), Automatic));
+            }
+            modes.push(choice(tr("Pinned"), Pinned));
+            l.choose(tr("Pill"), manifest.name(), &modes);
+            l.switch(tr("New window"), manifest.name(), prefs.window, change(Rc::new(|p| p.window = !p.window)));
+        }
+        if manifest.inbox {
+            let mut senders = std::collections::BTreeMap::new();
+            if st.cfg.home.notifications && !st.notes_denied {
+                for n in st.notes.iter().filter(|n| !n.aumid.is_empty() && !st.mutes(n)) {
+                    senders.insert(n.aumid.clone(), n.app.clone());
+                }
+            }
+            if !prefs.sender.is_empty() {
+                senders.entry(prefs.sender.clone()).or_insert_with(|| prefs.sender.clone());
+            }
+            if senders.is_empty() {
+                l.note(tr("No notifications"));
+            }
+            for (sender, name) in senders {
+                let selected = prefs.sender == sender;
+                let set = change(Rc::new(move |p| p.sender = if selected { String::new() } else { sender.clone() }));
+                l.switch(&name, tr("Notifications"), selected, set);
+            }
+        }
         if open && manifest.needs_endpoint() && prefs.enabled {
             let width = l.a.w * 0.56;
             if let Some(q) = l.row(tr("Add a calendar"), "URL · HTTPS", width) {
@@ -782,7 +821,7 @@ fn addons(l: &mut List) {
         if manifest.credentials && prefs.enabled && !manifest.needs_endpoint() {
             l.button(tr("Save or replace password"), &credential_target(id).unwrap(), tr("Credential Manager"), Act::Credential(id.clone(), None));
         }
-        if manifest.island.is_empty() {
+        if manifest.island.is_empty() && !manifest.inbox {
             l.switch(tr("Notifications"), manifest.name(), prefs.notifications, change(Rc::new(|p| p.notifications = !p.notifications)));
         }
         if !manifest.caldav {

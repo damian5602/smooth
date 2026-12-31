@@ -272,7 +272,7 @@ pub struct App {
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub addons: crate::addons::Runtime,
-    pub notch: Option<crate::notch::Notch>,
+    pub addon_windows: std::collections::BTreeMap<String, crate::notch::Notch>,
     pub shown: Shown,
     pub dirty: u32,
     /// How many times something of the network was switched on or off.
@@ -490,7 +490,7 @@ impl App {
             to,
             screens: vec![],
             addons: Default::default(),
-            notch: None,
+            addon_windows: Default::default(),
             shown: Shown::default(),
             dirty: topic::ALL,
             switched: 0,
@@ -769,7 +769,7 @@ impl App {
         }
         self.check_focus();
         self.aim();
-        self.refresh_notch(dirty);
+        self.refresh_addon_windows(dirty);
         self.demand();
         crate::uia::publish(self);
     }
@@ -801,7 +801,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter) || self.notch.as_ref().is_some_and(|n| n.metering()), self.game, self.looks) {
+        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter) || self.addon_windows.values().any(|n| n.metering()), self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
@@ -1195,9 +1195,9 @@ impl App {
     // What the system says.
 
     fn event(&mut self, e: Ev) {
-        if self.notch.as_mut().is_some_and(|n| n.input(&e)) {
-            if let Some(cmd) = self.notch.as_mut().and_then(|n| n.command.take()) {
-                self.media_command(cmd);
+        if let Some(action) = self.addon_windows.values_mut().find_map(|n| n.input(&e).then(|| n.command.take())) {
+            if let Some(action) = action {
+                self.act(action, self.keyboard());
             }
             self.dirty |= topic::VIEW;
             return;
@@ -1744,7 +1744,7 @@ impl App {
                     st.top = t;
                 }
                 // A curve always moves on, and a panel shows more than the bar.
-                self.dirty |= if self.notch.as_ref().is_some_and(|n| n.metering()) || matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
+                self.dirty |= if self.addon_windows.values().any(|n| n.metering()) || matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
                     topic::STATS
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
@@ -2285,7 +2285,7 @@ impl App {
     }
     /// Whether somebody can see in the pill how far the song is.
     fn progress(&self) -> bool {
-        self.st.cfg.pill.progress && self.sees_music() || self.notch.as_ref().is_some_and(|n| n.playing())
+        self.st.cfg.pill.progress && self.sees_music() || self.addon_windows.values().any(|n| n.playing())
     }
     /// The screen where the pointer is on music in the pill, and how wide that is. On an upright bar the pill has more to
     /// say than there is room for, whatever it is.
@@ -2295,7 +2295,7 @@ impl App {
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
         let what = self.st.pill(s.m.id);
         if s.edge.upright() {
-            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
+            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents | Pill::Addon(_)).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
         (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
     }

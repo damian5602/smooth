@@ -102,6 +102,30 @@ pub fn run(args: &[String]) -> Result<()> {
                 st.expanded_addon = Some(id.into());
             }
         }
+        if matches!(name, "pill-addon" | "addon-window") {
+            quiet(&mut st);
+            let (id, (m, w)) = st.catalog.items.iter_mut().next().ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
+            if !m.island.is_empty() {
+                return Err(windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG));
+            }
+            if m.inbox {
+                st.addons.items.get_mut(id).unwrap().sender = st.notes[0].aumid.clone();
+            } else if let Some(path) = val("snapshot") {
+                let sample = crate::addons::read(std::path::Path::new(path)).and_then(|s| smooth_core::addons::widget(&s));
+                *w = Some(sample.ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?);
+            } else if !m.calendar {
+                *w = smooth_core::addons::widget(
+                    r#"{"summary":"Archive.zip","detail":"720 MB / 1 GB","download":{"received":720,"total":1000},"actions":[{"key":"pause","label":"Pause","i18n":{"pl":"Wstrzymaj"}},{"key":"cancel","label":"Cancel","i18n":{"pl":"Anuluj","de":"Abbrechen"}}]}"#,
+                );
+            }
+            let id = id.clone();
+            st.addons.set_pill(&id, smooth_core::addons::PillMode::Pinned);
+            if name == "addon-window" {
+                let (w, h) = ((396.0 * scale).ceil() as u32, (164.0 * scale).ceil() as u32);
+                let bgra = gfx.offscreen(w, h, scale, |p| crate::notch::preview_window(p, &st, &id))?;
+                return os::image::save_png(std::path::Path::new(args.get(1).map_or("out.png", String::as_str)), &Pixels { w, h, bgra });
+            }
+        }
         if let Some(tab) = name.strip_prefix("island-") {
             if st.catalog.island(&st.addons).is_none() {
                 let profile =

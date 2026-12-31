@@ -1,7 +1,7 @@
 //! An optional, edge-sized composition target, independent of the bar and its pill.
 mod island;
 use crate::app::App;
-use crate::state::State;
+use crate::state::{Act, State};
 use crate::ui::g;
 use crate::uia::Ask;
 use crate::views::{bar, topic, widgets};
@@ -35,6 +35,16 @@ struct Card {
     percent: Option<u8>,
 }
 
+fn provider(st: &State, id: &str) -> Option<Card> {
+    let (manifest, widget) = st.catalog.items.get(id)?;
+    let (mut summary, detail) = st.provider_text(id, widget.as_ref());
+    let percent = widget.as_ref().and_then(|w| w.percent);
+    if let Some(p) = percent {
+        summary.push_str(&format!(" · {}", smooth_core::i18n::percent(p)));
+    }
+    Some(Card { tab: Tab::Widgets, id: id.into(), name: manifest.name().into(), summary, detail, percent })
+}
+
 fn cards(st: &State) -> Vec<Card> {
     let Some((m, p)) = st.catalog.island(&st.addons) else { return Vec::new() };
     let mut list = vec![Card { tab: Tab::Clock, id: "builtin:clock".into(), name: tr("Clock").into(), summary: st.clock(minutes(st.now)), detail: st.long_date(Date::of(st.now)), percent: None }];
@@ -50,20 +60,9 @@ fn cards(st: &State) -> Vec<Card> {
     if let Some(w) = &st.weather {
         list.push(Card { tab: Tab::Weather, id: "builtin:weather".into(), name: tr("Weather").into(), summary: bar::degrees(st, w.temp), detail: widgets::sky_name(w.sky).into(), percent: None });
     }
-    for (id, (manifest, widget)) in &st.catalog.items {
+    for (id, (manifest, _)) in &st.catalog.items {
         if manifest.island.is_empty() && st.addons.items.get(id).is_some_and(|p| p.enabled) {
-            let event = st.provider_events(id).filter(|e| e.end.max(e.start + 1) > st.now).min_by_key(|e| e.start);
-            let (summary, detail, percent) = if let Some(w) = widget {
-                let (summary, detail, _) = w.text(smooth_core::i18n::language_code());
-                let text = if let Some(p) = w.percent { format!("{summary} · {p}%") } else { summary.into() };
-                (text, detail.into(), w.percent)
-            } else if let Some(e) = event {
-                let time = if e.all_day { tr("All day").into() } else { st.clock(minutes(e.start)) };
-                (e.title.clone(), format!("{} · {time}", st.long_date(Date::of(e.start))), None)
-            } else {
-                (tr("Not available").into(), String::new(), None)
-            };
-            list.push(Card { tab: Tab::Widgets, id: id.clone(), name: manifest.name().into(), summary, detail, percent });
+            list.extend(provider(st, id));
         }
     }
     island::compose(st, &mut list, &m.island, p);
@@ -95,8 +94,8 @@ pub struct Notch {
     mode: island::Mode,
     hovering: bool,
     pinned: bool,
-    controls: Vec<(Cmd, &'static str, char)>,
-    pub command: Option<Cmd>,
+    controls: Vec<(String, Act)>,
+    pub command: Option<Act>,
     swipe: Option<(i32, i32)>,
     steps: Steps,
     index: usize,
@@ -171,8 +170,9 @@ impl Notch {
             for i in island::dots(self.index, self.list.len()) {
                 buttons.push((self.list[i].name.clone(), island::dot_rect(w, h, self.index, self.list.len(), i)));
             }
-            for (i, (_, name, _)) in self.controls.iter().enumerate() {
-                buttons.push(((*name).into(), island::key_rect(w, h, i, self.controls.len())));
+            for (i, (name, _)) in self.controls.iter().enumerate() {
+                let area = if card.tab == Tab::Music { island::key_rect } else { island::action_rect };
+                buttons.push((name.clone(), area(w, h, i, self.controls.len())));
             }
             if !self.controls.is_empty() {
                 buttons[0].1.h = h * 0.55;
@@ -198,7 +198,7 @@ impl Notch {
                 if i <= dots.len() {
                     self.index = dots.start + i - 1;
                 } else {
-                    self.command = self.controls.get(i - 1 - dots.len()).map(|key| key.0);
+                    self.command = self.controls.get(i - 1 - dots.len()).map(|key| key.1.clone());
                 }
             }
             _ => {}
@@ -206,6 +206,9 @@ impl Notch {
     }
 
     pub fn input(&mut self, event: &Ev) -> bool {
+        if self.bounds.2 == 0 {
+            return false;
+        }
         let click = |x, y| {
             let (dx, dy) = ((x - self.bounds.0) as f32, (y - self.bounds.1) as f32);
             self.buttons().iter().position(|(_, r)| r.contains(dx, dy))
@@ -264,8 +267,9 @@ impl Notch {
         true
     }
 
-    fn refresh(&mut self, st: &State, s: &crate::overlay::Overlay, dirty: u32, motion: Motion, mode: island::Mode) -> Result<()> {
+    fn refresh(&mut self, st: &State, s: &crate::overlay::Overlay, dirty: u32, motion: Motion, id: &str, occupied: &[(i32, i32, i32, i32, i32)]) -> Result<()> {
         let m = &s.m;
+        let Some(mode) = window_mode(st, id) else { return Ok(()) };
         if self.mode != mode {
             self.mode = mode;
             self.expanded = false;
@@ -278,8 +282,8 @@ impl Notch {
         if meters || dirty & topic::WEATHER != 0 {
             self.painted = None;
         }
-        if self.list.is_empty() || meters || dirty & (topic::CLOCK | topic::MEDIA | topic::VIEW | topic::WEATHER | topic::AGENDA | topic::POWER) != 0 {
-            let list = cards(st);
+        if self.list.is_empty() || meters || dirty & (topic::CLOCK | topic::MEDIA | topic::VIEW | topic::WEATHER | topic::AGENDA | topic::POWER | topic::NOTES) != 0 {
+            let list = if id.is_empty() { cards(st) } else { provider(st, id).into_iter().collect() };
             if list != self.list {
                 self.index = self.list.get(self.index).and_then(|active| list.iter().position(|c| c.id == active.id)).unwrap_or_default();
                 self.list = list;
@@ -290,10 +294,16 @@ impl Notch {
             self.index = island::activity(&self.list, st.track.as_ref().is_some_and(|t| t.playing));
         }
         if self.expanded && self.list[self.index].tab == Tab::Music {
-            self.controls = island::controls(st);
+            self.controls = island::controls(st).into_iter().map(|(cmd, label, _)| (label.into(), Act::Media(cmd))).collect();
             if dirty & topic::MEDIA != 0 {
                 self.painted = None;
             }
+        } else if self.expanded && self.list[self.index].tab == Tab::Widgets {
+            let controls = st.provider_buttons(&self.list[self.index].id);
+            if !self.controls.iter().map(|c| &c.0).eq(controls.iter().map(|c| &c.0)) {
+                self.painted = None;
+            }
+            self.controls = controls;
         } else {
             self.controls.clear();
         }
@@ -311,7 +321,7 @@ impl Notch {
         let gap = (4.0 * s.scale).ceil() as i32;
         let top = if s.edge == Edge::Top { (crate::layout::strip(st) * s.scale).ceil() as i32 + gap } else { 0 };
         let top = top + if floating { gap * 2 } else { 0 };
-        let Some((x, y)) = smooth_core::layout::notch_position((m.w, m.h), (w, h), top, gap, &s.region) else {
+        let Some((x, y)) = smooth_core::layout::notch_position((m.w, m.h), (w, h), top, gap, occupied) else {
             if self.bounds.2 > 0 {
                 win::visible(self.show, false);
                 win::visible(self.input, false);
@@ -369,32 +379,70 @@ impl Notch {
     }
 }
 
+pub fn preview_window(p: &Painter, st: &State, id: &str) {
+    let Some(card) = provider(st, id) else { return };
+    preview(p, st, &[card], 0, island::Mode::WINDOW);
+}
+
 pub fn preview_island(p: &Painter, st: &State, tab: &str) {
     let list = cards(st);
     let index = list.iter().position(|c| c.id.strip_prefix("builtin:") == Some(tab)).unwrap_or_default();
     let (_, prefs) = st.catalog.island(&st.addons).unwrap();
+    preview(p, st, &list, index, island::Mode::new(prefs));
+}
+
+fn preview(p: &Painter, st: &State, list: &[Card], index: usize, mode: island::Mode) {
     let pal = card_palette(st, &list[index].id);
     p.fill(p.area(), 26.0, pal.solid);
     p.stroke(p.area().inset(0.75, 0.75), 25.25, 1.0, pal.edge.unwrap_or(pal.line));
-    island::draw(p, pal, st, (&list, index), true, false, island::Mode::new(prefs));
+    island::draw(p, pal, st, (list, index), true, false, mode);
+}
+
+// The empty key belongs to the shared layout. Provider ids cannot be empty.
+fn window_mode(st: &State, id: &str) -> Option<island::Mode> {
+    if id.is_empty() {
+        return st.catalog.island(&st.addons).map(|(_, p)| island::Mode::new(p));
+    }
+    let prefs = st.addons.items.get(id)?;
+    let (m, _) = st.catalog.items.get(id)?;
+    (prefs.enabled && prefs.window && m.island.is_empty()).then_some(island::Mode::WINDOW)
 }
 
 impl App {
-    pub fn refresh_notch(&mut self, dirty: u32) {
-        let Some((_, prefs)) = self.st.catalog.island(&self.st.addons).filter(|_| !self.screens.is_empty() && !self.covered.contains(&self.st.main) && !self.game) else {
-            self.notch = None;
+    pub fn refresh_addon_windows(&mut self, dirty: u32) {
+        let Some(s) = self.screens.first().filter(|_| !self.covered.contains(&self.st.main) && !self.game) else {
+            self.addon_windows.clear();
             return;
         };
-        let mode = island::Mode::new(prefs);
-        if self.notch.is_none() {
-            self.notch = Notch::new(&self.gfx, mode).ok();
-        }
-        let s = &self.screens[0];
-        if let Some(n) = &mut self.notch {
-            if n.refresh(&self.st, s, dirty, self.motion, mode).is_err() {
-                self.notch = None;
+        let st = &self.st;
+        if dirty & topic::VIEW != 0 || self.addon_windows.is_empty() {
+            self.addon_windows.retain(|id, _| window_mode(st, id).is_some());
+            for id in std::iter::once("").chain(st.catalog.items.keys().map(String::as_str)) {
+                if self.addon_windows.contains_key(id) {
+                    continue;
+                }
+                if let Some(mode) = window_mode(st, id) {
+                    if let Ok(window) = Notch::new(&self.gfx, mode) {
+                        self.addon_windows.insert(id.to_owned(), window);
+                    }
+                }
             }
         }
+        if self.addon_windows.is_empty() {
+            return;
+        }
+        let mut occupied = s.region.clone();
+        self.addon_windows.retain(|id, n| {
+            if n.refresh(st, s, dirty, self.motion, id, &occupied).is_err() {
+                return false;
+            }
+            let (x, y, w, h) = n.bounds;
+            if w > 0 {
+                let (x, y) = (x - s.m.x, y - s.m.y);
+                occupied.push((x, y, x + w, y + h, 0));
+            }
+            true
+        });
     }
 }
 
@@ -421,6 +469,15 @@ mod tests {
         st.catalog.items.insert("file".into(), (data, widget(r#"{"summary":"file","percent":42}"#)));
         st.addons.items.entry("file".into()).or_default().enabled = true;
         assert!(cards(&st).is_empty());
+        assert!(window_mode(&st, "file").is_none());
+        st.addons.items.get_mut("file").unwrap().window = true;
+        assert!(window_mode(&st, "file").unwrap().floating);
+        assert!(window_mode(&st, "").is_none());
+        assert_eq!(provider(&st, "file").unwrap().percent, Some(42));
+        assert!(st.catalog.pill(&st.addons).is_none());
+        let first = island::action_rect(396.0, 164.0, 0, 2);
+        let second = island::action_rect(396.0, 164.0, 1, 2);
+        assert!(first.right() < second.x && second.right() < 356.0);
         st.addons.items.entry("profile".into()).or_default().enabled = true;
         st.pal = Palette::new(false, smooth_core::color::rgb(0x115577), 0.63);
         assert_eq!(card_palette(&st, "builtin:clock"), st.pal);

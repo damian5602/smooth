@@ -257,6 +257,7 @@ impl Act {
 pub enum Act {
     None,
     Addon(Rc<dyn Fn(&mut smooth_core::addons::Settings)>),
+    AddonButton(String, String, String),
     Credential(String, Option<String>),
     InstallAddon,
     AddonDetails(Option<String>),
@@ -600,6 +601,7 @@ pub enum Pill {
     Media,
     /// When it starts, and its title.
     Next(i64, String),
+    Addon(String),
     Idle,
 }
 
@@ -1395,6 +1397,8 @@ impl State {
             Pill::Agents
         } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
             Pill::Media
+        } else if let Some(id) = self.catalog.pill(&self.addons) {
+            Pill::Addon(id.into())
         } else {
             Pill::Idle
         }
@@ -1426,6 +1430,7 @@ impl State {
             Pill::Agents => self.busy_agents().first().map(|a| format!("{}{}", a.id, a.phase.waits())),
             Pill::Next(start, title) => Some(format!("{start}{title}")),
             Pill::Media => Some("music".into()),
+            Pill::Addon(id) => Some(format!("addon:{id}")),
             _ => None,
         }
     }
@@ -1495,6 +1500,55 @@ impl State {
     }
     pub fn calendar_events(&self) -> impl Iterator<Item = &Event> {
         self.events.iter().chain(self.catalog.items.keys().flat_map(|id| self.provider_events(id)))
+    }
+
+    fn inbox<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a os::notify::Note> {
+        let sender = self.addons.items.get(id).filter(|p| p.enabled && !p.sender.is_empty() && self.cfg.home.notifications && !self.notes_denied);
+        self.notes.iter().filter(move |n| sender.is_some_and(|p| n.aumid == p.sender && !self.mutes(n)))
+    }
+
+    pub fn provider_buttons(&self, id: &str) -> Vec<(String, Act)> {
+        let Some((m, w)) = self.catalog.items.get(id) else { return vec![] };
+        if m.inbox {
+            return self.inbox(id).next().map(|n| (tr("Open").into(), Act::NoteOpen(n.id))).into_iter().collect();
+        }
+        if let Some(w) = w {
+            return w.actions.iter().map(|a| (a.text().into(), Act::AddonButton(id.into(), w.target.clone(), a.key.clone()))).collect();
+        }
+        if m.caldav && self.addons.items.get(id).is_some_and(|p| p.accounts.iter().any(|a| !a.paused)) {
+            let id = id.to_owned();
+            return vec![(
+                tr("Refresh").into(),
+                Act::Addon(Rc::new(move |s| {
+                    if let Some(p) = s.items.get_mut(&id).filter(|p| p.enabled) {
+                        for a in p.accounts.iter_mut().filter(|a| !a.paused) {
+                            a.request_sync();
+                        }
+                    }
+                })),
+            )];
+        }
+        vec![]
+    }
+
+    pub fn provider_text(&self, id: &str, widget: Option<&smooth_core::addons::Widget>) -> (String, String) {
+        if self.catalog.items.get(id).is_some_and(|(m, _)| m.inbox) {
+            let mut notes = self.inbox(id);
+            return match notes.next() {
+                Some(n) => (format!("{} · {}", n.app, 1 + notes.count()), tr("Notifications").into()),
+                None => (tr("No notifications").into(), String::new()),
+            };
+        }
+        if let Some(w) = widget {
+            let (summary, detail, _) = w.text(i18n::language_code());
+            let title = w.unread.map_or_else(|| summary.into(), |n| format!("{summary} · {n}"));
+            return (title, detail.into());
+        }
+        if let Some(e) = self.provider_events(id).filter(|e| e.end.max(e.start + 1) > self.now).min_by_key(|e| e.start) {
+            let time = if e.all_day { tr("All day").into() } else { self.clock(minutes(e.start)) };
+            return (e.title.clone(), format!("{} · {time}", self.long_date(Date::of(e.start))));
+        }
+        (tr("Not available").into(), String::new())
     }
 
     pub fn provider_events<'a>(&'a self, id: &str) -> impl Iterator<Item = &'a Event> {
@@ -1749,6 +1803,44 @@ pub mod tests {
         assert!(st.pill(1) == Pill::Idle && st.card(1) == Some(Corner::TopRight));
         st.told_on = Some(2);
         assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopRight)]);
+    }
+    #[test]
+    fn inbox_counts_only_the_selected_app_and_yields_to_alerts() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.home.notifications = true;
+        let m = smooth_core::addons::manifest("name='Messages'\nversion='1.0.0'\nrepository='demo/messages'\ninbox=true").unwrap();
+        st.catalog.items.insert("chat".into(), (m, None));
+        let prefs = st.addons.items.entry("chat".into()).or_default();
+        prefs.enabled = true;
+        prefs.pill = smooth_core::addons::PillMode::Pinned;
+        let note = os::notify::Note {
+            id: 8,
+            app: "Chat".into(),
+            aumid: "local.chat".into(),
+            title: "Private".into(),
+            body: "Secret".into(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        st.notes = vec![note.clone(), os::notify::Note { id: 7, aumid: "other".into(), ..note.clone() }];
+        assert_eq!(st.pill(1), Pill::Idle);
+        st.addons.items.get_mut("chat").unwrap().sender = "local.chat".into();
+        assert_eq!(st.pill(1), Pill::Addon("chat".into()));
+        assert_eq!(st.provider_text("chat", None).0, "Chat · 1");
+        assert!(matches!(st.provider_buttons("chat")[0].1, Act::NoteOpen(8)));
+        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(5), to: To::Sender });
+        assert_eq!(st.pill(1), Pill::Toast);
+        st.toast = None;
+        st.cfg.alerts.muted.push("local.chat".into());
+        assert!(st.provider_buttons("chat").is_empty());
+        st.cfg.alerts.muted.clear();
+        st.cfg.home.notifications = false;
+        assert!(st.provider_buttons("chat").is_empty());
+        assert!(!serde_json::to_string(&st.addons).unwrap().contains("Secret"));
     }
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         let (title, artist) = ("Northern Lights".into(), "The Quiet Hours".into());

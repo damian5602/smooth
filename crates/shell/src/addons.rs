@@ -119,7 +119,7 @@ fn scan(dir: &Path, enabled: &BTreeSet<String>, cached: &BTreeMap<String, Arc<Ca
             catalog.conflicts.push((id.into(), other.into()));
             continue;
         }
-        let widget = if enabled.contains(id) && m.island.is_empty() {
+        let widget = if enabled.contains(id) && m.island.is_empty() && !m.inbox {
             if m.needs_endpoint() {
                 let meta = path.with_extension("collections.json");
                 if let Some(data) = verified(&meta, 512 << 10).and_then(|(bytes, _)| addons::collections(&bytes)) {
@@ -352,7 +352,7 @@ impl App {
             self.after(Tick::Save, 400);
         }
         self.st.catalog = catalog;
-        self.dirty |= topic::VIEW;
+        self.dirty |= topic::VIEW | topic::PILL;
     }
 
     pub fn update_addon(&mut self, id: String) {

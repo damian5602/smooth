@@ -221,7 +221,9 @@ time at rest comes from reading the load for the islands every two seconds, and 
 
 Open *Settings → Add-ons* to try a local calendar, a progress card or an optional desktop island. A GitHub repository link
 installs a checked manifest. You choose when to enable or update it. Smooth never runs an add-on executable for you.
-The [author guide](docs/ADDONS.md) includes two local examples, Orbit and the separate CalDAV sync program.
+Enable **New window** for a separate desktop card or choose **Pill → Automatic** for active transfers and unread counts.
+**Pinned** keeps one card available when the Pill is free. The [author guide](docs/ADDONS.md) covers [buttons and windows](docs/ADDONS.md#a-window-with-two-buttons),
+[a custom island](docs/ADDONS.md#minimal-layout), [messaging](docs/ADDONS.md#connect-a-messaging-app), [game scores](docs/ADDONS.md#show-live-game-data), Orbit and CalDAV.
 
 ## Privacy
 
@@ -242,6 +244,8 @@ else talks to the network only once you switch it on:
 
 Windows Credential Manager keeps add-on credentials you choose to save. Programs running as you may be able to read them.
 Server and calendar addresses, selections and local event files are plain text. Disabling an add-on leaves these files and credentials in place.
+For add-on buttons the preferences file retains the latest action key, target and request marker.
+An inbox card counts notifications from the sender you select. Smooth stores its app ID and keeps message content out of the add-on files.
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else, encrypted for your Windows account; a picture

@@ -31,10 +31,44 @@ pub struct Settings {
     pub items: BTreeMap<String, Preferences>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PillMode {
+    #[default]
+    Off,
+    Automatic,
+    Pinned,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionRequest {
+    pub key: String,
+    pub target: String,
+    pub request: String,
+}
+
+impl Settings {
+    pub fn set_pill(&mut self, id: &str, mode: PillMode) {
+        if mode == PillMode::Pinned {
+            for other in self.items.values_mut().filter(|p| p.pill == PillMode::Pinned) {
+                other.pill = PillMode::Off;
+            }
+        }
+        self.items.entry(id.into()).or_default().pill = mode;
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
     pub enabled: bool,
+    pub pill: PillMode,
+    pub window: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sender: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<ActionRequest>,
     pub notifications: bool,
     pub custom_style: bool,
     pub options: BTreeMap<String, u8>,
@@ -75,9 +109,13 @@ impl Collection {
     }
 }
 
+fn request_id() -> String {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_string()
+}
+
 impl Account {
     pub fn request_sync(&mut self) {
-        self.request = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
+        self.request = request_id();
     }
     pub fn refresh(&mut self, mut calendars: Vec<Collection>) {
         for c in &mut calendars {
@@ -176,6 +214,8 @@ pub struct Manifest {
     pub screenshots: Vec<String>,
     #[serde(default)]
     pub calendar: bool,
+    #[serde(default)]
+    pub inbox: bool,
     #[serde(default)]
     pub caldav: bool,
     #[serde(default)]
@@ -277,6 +317,11 @@ pub struct OptionSpec {
 #[serde(deny_unknown_fields)]
 pub struct Widget {
     pub summary: String,
+    pub unread: Option<u32>,
+    #[serde(default)]
+    pub actions: Vec<Button>,
+    #[serde(default)]
+    pub target: String,
     #[serde(default)]
     pub detail: String,
     pub percent: Option<u8>,
@@ -285,6 +330,20 @@ pub struct Widget {
     pub notice: String,
     #[serde(default)]
     i18n: BTreeMap<String, WidgetText>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Button {
+    pub key: String,
+    pub label: String,
+    #[serde(default)]
+    pub i18n: BTreeMap<String, String>,
+}
+impl Button {
+    pub fn text(&self) -> &str {
+        self.i18n.get(crate::i18n::language_code()).unwrap_or(&self.label)
+    }
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -364,6 +423,8 @@ pub fn replacement(old: &Manifest, version: Version, bytes: &[u8]) -> bool {
     m.name == old.name
         && m.repository == old.repository
         && m.credentials == old.credentials
+        && m.inbox == old.inbox
+        && m.caldav == old.caldav
         && m.calendar == old.calendar
         && m.island == old.island
         && Version::parse(&m.version) == Some(version)
@@ -381,6 +442,7 @@ pub fn manifest(text: &str) -> Option<Manifest> {
         return None;
     }
     if !repository(&m.repository)
+        || m.inbox && (m.calendar || m.credentials || !m.island.is_empty())
         || (m.caldav && !(m.calendar && m.credentials))
         || Version::parse(&m.version).is_none_or(|v| v.to_string() != m.version)
         || !label(&m.name, 48)
@@ -411,6 +473,13 @@ pub fn manifest(text: &str) -> Option<Manifest> {
 
 pub fn widget(text: &str) -> Option<Widget> {
     let mut w: Widget = serde_json::from_str(text).ok()?;
+    let mut keys = BTreeSet::new();
+    if w.actions.len() > 2
+        || (!w.target.is_empty() && !valid_id(&w.target))
+        || w.actions.iter().any(|b| !valid_id(&b.key) || !keys.insert(&b.key) || !label(&b.label, 16) || b.i18n.iter().any(|(lang, text)| !language(lang) || !label(text, 16)))
+    {
+        return None;
+    }
     if let Some(d) = &w.download {
         if d.total == 0 || d.received > d.total || w.percent.is_some() {
             return None;
@@ -462,6 +531,31 @@ pub struct Calendar {
 }
 
 impl Catalog {
+    /// One stable winner, even if several downloads update at the same time.
+    pub fn pill<'a>(&'a self, settings: &Settings) -> Option<&'a str> {
+        let mut active = None;
+        for (id, (manifest, widget)) in &self.items {
+            let Some(p) = settings.items.get(id).filter(|p| p.enabled && manifest.island.is_empty()) else { continue };
+            match p.pill {
+                PillMode::Pinned if widget.is_some() || manifest.calendar || manifest.inbox && !p.sender.is_empty() => return Some(id),
+                PillMode::Automatic if active.is_none() && widget.as_ref().is_some_and(|w| w.percent.is_some_and(|v| v < 100) || w.unread.unwrap_or(0) > 0) => active = Some(id.as_str()),
+                _ => {}
+            }
+        }
+        active
+    }
+
+    /// A click may outlive the snapshot that supplied its button.
+    pub fn press(&self, settings: &mut Settings, id: &str, target: &str, key: &str) -> bool {
+        let Some((m, Some(w))) = self.items.get(id) else { return false };
+        if m.inbox || w.target != target || !w.actions.iter().any(|a| a.key == key) {
+            return false;
+        }
+        let Some(p) = settings.items.get_mut(id).filter(|p| p.enabled) else { return false };
+        p.action = Some(ActionRequest { key: key.into(), target: target.into(), request: request_id() });
+        true
+    }
+
     pub fn island<'a>(&'a self, settings: &'a Settings) -> Option<(&'a Manifest, &'a Preferences)> {
         self.items.iter().find_map(|(id, (m, _))| {
             let prefs = settings.items.get(id)?;
@@ -497,6 +591,63 @@ impl Catalog {
 mod tests {
     use super::*;
     const BASE: &str = "repository='demo/calendar'\nversion='1.0.0'\nname='Calendar'";
+
+    #[test]
+    fn pill_is_opt_in_and_returns_to_active_progress_after_unpinning() {
+        let mut s: Settings = serde_json::from_str(r#"{"items":{"a":{"enabled":true},"b":{"enabled":true}}}"#).unwrap();
+        let mut c = Catalog::default();
+        c.items.insert("a".into(), (manifest(BASE).unwrap(), widget(r#"{"summary":"file","percent":0}"#)));
+        c.items.insert("b".into(), (manifest(BASE).unwrap(), widget(r#"{"summary":"chat","unread":2}"#)));
+        assert_eq!(c.pill(&s), None);
+        s.set_pill("a", PillMode::Automatic);
+        s.set_pill("b", PillMode::Pinned);
+        assert_eq!(c.pill(&s), Some("b"));
+        s.items.get_mut("b").unwrap().enabled = false;
+        assert_eq!(c.pill(&s), Some("a"));
+        c.items.get_mut("a").unwrap().1.as_mut().unwrap().percent = Some(100);
+        assert_eq!(c.pill(&s), None);
+        s.set_pill("a", PillMode::Pinned);
+        assert_eq!(s.items["b"].pill, PillMode::Off);
+        assert_eq!(c.pill(&s), Some("a"));
+        s.items.get_mut("b").unwrap().enabled = true;
+        s.set_pill("a", PillMode::Off);
+        s.set_pill("b", PillMode::Automatic);
+        assert_eq!(c.pill(&s), Some("b"));
+    }
+
+    #[test]
+    fn only_a_current_button_on_an_enabled_provider_can_request_work() {
+        let mut c = Catalog::default();
+        let w = widget(r#"{"summary":"file","target":"file-7","actions":[{"key":"pause","label":"Pause","i18n":{"pl":"Wstrzymaj"}}]}"#);
+        c.items.insert("files".into(), (manifest(BASE).unwrap(), w));
+        let mut s = Settings::default();
+        s.items.entry("files".into()).or_default().enabled = true;
+        assert!(!c.press(&mut s, "files", "file-6", "pause"));
+        assert!(!c.press(&mut s, "files", "file-7", "remove"));
+        assert!(c.press(&mut s, "files", "file-7", "pause"));
+        let saved: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        let a = saved.items["files"].action.as_ref().unwrap();
+        assert_eq!((&*a.key, &*a.target), ("pause", "file-7"));
+        assert!(!a.request.is_empty());
+        s.items.get_mut("files").unwrap().enabled = false;
+        assert!(!c.press(&mut s, "files", "file-7", "pause"));
+    }
+
+    #[test]
+    fn actions_accept_short_labels_and_ids_only() {
+        for bad in [
+            r#"{"summary":"x","actions":[{"key":"a","label":"A","url":"https://example.test"}]}"#,
+            r#"{"summary":"x","actions":[{"key":"a","label":"A"},{"key":"a","label":"B"}]}"#,
+            r#"{"summary":"x","actions":[{"key":"a","label":"A"},{"key":"b","label":"B"},{"key":"c","label":"C"}]}"#,
+            r#"{"summary":"x","actions":[{"key":"a","label":"A","i18n":{"pl":"\n"}}]}"#,
+            r#"{"summary":"x","target":"../file"}"#,
+            r#"{"summary":"x","unread":-1}"#,
+        ] {
+            assert!(widget(bad).is_none());
+        }
+        assert!(manifest(&format!("{BASE}\ninbox=true\ncredentials=true")).is_none());
+        assert!(!replacement(&manifest(BASE).unwrap(), Version(1, 1, 0), format!("{}\ninbox=true", BASE.replace("1.0.0", "1.1.0")).as_bytes()));
+    }
 
     #[test]
     fn styles_are_scoped_and_high_contrast_wins() {

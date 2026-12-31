@@ -150,7 +150,7 @@ pub fn publish(a: &App) {
         (s.input, Rc::new(out))
     });
     let mut all: HashMap<_, _> = all.collect();
-    if let Some(n) = a.notch.as_ref().filter(|n| n.bounds.2 > 0) {
+    for n in a.addon_windows.values().filter(|n| n.bounds.2 > 0) {
         let (x, y, ..) = n.bounds;
         let nodes =
             n.buttons().into_iter().enumerate().map(|(i, (name, r))| Node { id: i + 1, parent: 0, name, role: Some(Role::Button), r, value: 0.0, text: None, secret: false, hidden: false }).collect();
