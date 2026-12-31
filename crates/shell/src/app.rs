@@ -726,6 +726,10 @@ impl App {
     fn refresh(&mut self, dirty: u32) {
         let mut failed = false;
         let mut whole = dirty == topic::ALL;
+        let dock = self.dock_bounds();
+        for s in &mut self.screens {
+            s.dock_addon(&self.st, dock);
+        }
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
@@ -1332,6 +1336,7 @@ impl App {
                 }
                 self.after(Tick::Cover, 1500);
             }
+            Ev::AddonDock(h) => self.addon_dock(h),
             Ev::Strip => {
                 for s in &mut self.screens {
                     s.check_strip(&self.st);
@@ -2102,6 +2107,7 @@ impl App {
         };
         let round = cfg.bar.round_icons;
         self.st.colour(dark, accent);
+        win::addon_accent(self.host, self.st.pal.accent);
         let dark = self.st.pal.dark;
         if (crate::icons::LIGHT.swap(!dark, Relaxed) == dark) | (crate::icons::ROUND.swap(round, Relaxed) != round) {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));

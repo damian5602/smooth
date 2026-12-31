@@ -86,6 +86,7 @@ pub enum Ev {
     Explorer,
     /// Explorer reported that appbar positions changed (`ABN_POSCHANGED`).
     Strip,
+    AddonDock(isize),
     /// The session ends; keep what must be kept.
     Ending,
     /// Another instance was started with this request.
@@ -382,6 +383,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             // ABN_POSCHANGED (1): Explorer recalculated the work area; check our strip.
             // ABN_FULLSCREENAPP (2) and friends: look at the windows again.
+            m if m == WM_APP + 3 => push(Ev::AddonDock(w.0 as isize)),
             STRIP if w.0 == 1 => push(Ev::Strip),
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
@@ -486,11 +488,21 @@ fn listen(host: isize) -> bool {
     wait.recv_timeout(std::time::Duration::from_secs(2)).is_ok()
 }
 
+/// Share the resolved accent, including wallpaper-derived colours. Reserve zero for older hosts.
+pub fn addon_accent(host: isize, c: smooth_core::color::Color) {
+    let channel = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+    let value = u32::from_be_bytes([1, channel(c.r), channel(c.g), channel(c.b)]);
+    unsafe {
+        let _ = SetPropW(hwnd(host), w!("SmoothAddonAccentV1"), Some(HANDLE(value as _)));
+    }
+}
+
 /// The window that hears about the system. Never shown.
 pub fn host() -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
+        SetPropW(h, w!("SmoothAddonDockV1"), Some(HANDLE(1 as _)))?;
         if !listen(id(h)) {
             let _ = RegisterShellHookWindow(h);
         }

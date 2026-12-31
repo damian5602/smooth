@@ -19,6 +19,7 @@ pub struct Runtime {
     scanning: bool,
     again: bool,
     pub prompting: bool,
+    dock: Option<(isize, String)>,
     told: Option<Instant>,
 }
 
@@ -262,6 +263,41 @@ fn add(dir: &Path, p: &Package) -> Option<()> {
 }
 
 impl App {
+    // A standalone program may request space for its own visible window. Never trust a supplied size or path.
+    pub fn addon_dock(&mut self, h: isize) {
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+        if self.addons.dock.as_ref().is_none_or(|(old, _)| *old != h) {
+            let mut pid = 0;
+            unsafe {
+                GetWindowThreadProcessId(util::hwnd(h), Some(&mut pid));
+            }
+            let Some(exe) = util::process_path(pid) else { return };
+            let Some(bin) = Path::new(&exe).parent() else { return };
+            let Some((id, _)) =
+                self.st.catalog.items.iter().find(|(id, (m, _))| m.standalone && self.st.addons.items.get(*id).is_some_and(|p| p.enabled) && file("addons").join(id).join("bin") == bin)
+            else {
+                return;
+            };
+            self.addons.dock = Some((h, id.clone()));
+        }
+        self.dirty |= topic::VIEW;
+    }
+
+    pub fn dock_bounds(&mut self) -> Option<windows::Win32::Foundation::RECT> {
+        use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+        let (handle, id) = self.addons.dock.as_ref()?;
+        let h = util::hwnd(*handle);
+        let mut r = Default::default();
+        if self.st.addons.items.get(id).is_some_and(|p| p.enabled)
+            && self.st.catalog.items.get(id).is_some_and(|(m, _)| m.standalone)
+            && unsafe { IsWindowVisible(h).as_bool() && GetPropW(h, w!("SmoothDockHost")).0 as isize == self.link_host() && GetWindowRect(h, &mut r).is_ok() }
+        {
+            return Some(r);
+        }
+        self.addons.dock = None;
+        None
+    }
+
     pub fn preview_addon(&mut self, url: &str) {
         if matches!(self.st.install_addon, Install::Reading | Install::Saving) {
             return;

@@ -202,6 +202,21 @@ pub enum Slot {
 
 /// How often to ask again for the same strip. Explorer may have its reasons, and asking moves maximised windows.
 const STRIP_TRIES: u8 = 5;
+fn dock_depth((x, y, w, h): (i32, i32, i32, i32), panel: Option<RECT>, scale: f32) -> i32 {
+    let Some(r) = panel else { return 0 };
+    if r.left < x || r.right > x + w || r.left >= r.right || r.top <= y || r.top >= r.bottom || (r.bottom - (y + h)).abs() > (12. * scale).ceil() as i32 {
+        return 0;
+    }
+    (y + h - r.top + (6. * scale).round() as i32).min(h * 2 / 3)
+}
+#[test]
+fn docked_panel_only_lifts_its_own_screen() {
+    let r = RECT { left: 370, top: 775, right: 1550, bottom: 1072 };
+    assert_eq!(dock_depth((0, 0, 1920, 1080), Some(r), 1.), 311);
+    assert_eq!(dock_depth((1920, 0, 1920, 1080), Some(r), 1.), 0);
+    assert_eq!(dock_depth((0, 0, 1920, 1080), Some(RECT { bottom: 900, ..r }), 1.), 0);
+    assert_eq!(dock_depth((0, 0, 1920, 1080), None, 1.), 0);
+}
 
 /// Whether to ask Explorer for the strip once more. It gets a few tries, and all of them again once the strip has held.
 fn ask_again(tries: &mut u8, lost: bool) -> bool {
@@ -243,6 +258,8 @@ pub struct Overlay {
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
     strip_tries: u8,
+    system_inset: i32,
+    addon_inset: i32,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -336,6 +353,8 @@ impl Overlay {
             thumbs_for: vec![],
             strip: None,
             strip_tries: 0,
+            system_inset: 0,
+            addon_inset: 0,
             bar: vec![],
             carriers: vec![],
             pop: None,
@@ -389,7 +408,19 @@ impl Overlay {
     pub fn make_room(&mut self, keyboard: Option<(i32, i32, i32, i32)>) {
         let m = &self.m;
         let free = keyboard.map_or(m.h, |r| smooth_core::layout::above_keyboard((m.x, m.y, m.x + m.w, m.y + m.h), r));
-        self.ctx.h = free as f32 / self.scale;
+        self.system_inset = m.h - free;
+        self.ctx.h = (m.h - self.system_inset.max(self.addon_inset)) as f32 / self.scale;
+    }
+    pub fn dock_addon(&mut self, st: &State, panel: Option<RECT>) {
+        let m = &self.m;
+        let extra = if self.edge == Edge::Bottom { dock_depth((m.x, m.y, m.w, m.h), panel, self.scale) } else { 0 };
+        if extra != self.addon_inset {
+            self.addon_inset = extra;
+            self.ctx.h = (m.h - self.system_inset.max(extra)) as f32 / self.scale;
+            if self.strip.is_some() {
+                self.reserve(st, true);
+            }
+        }
     }
     fn whole_screen(&self) -> (f32, f32) {
         (self.m.w as f32, self.m.h as f32)
@@ -455,7 +486,7 @@ impl Overlay {
             self.forget_strip();
             return;
         }
-        let deep = (layout::strip(st) * self.scale).round() as i32;
+        let deep = (layout::strip(st) * self.scale).round() as i32 + self.addon_inset;
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, self.edge, deep);
     }
     /// Reserve the strip again if Explorer dropped it from this screen's work area. As a new one, since the old one may still
@@ -465,7 +496,7 @@ impl Overlay {
         if self.strip.is_none() || !smooth_platform::taskbar::calm(Duration::from_secs(1)) {
             return;
         }
-        let deep = (layout::strip(st) * self.scale).round() as i32;
+        let deep = (layout::strip(st) * self.scale).round() as i32 + self.addon_inset;
         let Some(work) = smooth_platform::taskbar::work_area(self.m.id) else { return };
         if ask_again(&mut self.strip_tries, smooth_platform::taskbar::strip_uncovered(work, &self.m, self.edge, deep)) {
             self.strip = None;
