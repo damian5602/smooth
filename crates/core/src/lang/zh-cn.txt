@@ -950,3 +950,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Add-ons = 加载项
+Save or replace password = 保存或替换密码
+Conflict = 冲突
+Last sync = 上次同步

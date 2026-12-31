@@ -145,11 +145,27 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
+    Addons,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Apps,
+        Page::Home,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::Addons,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -172,6 +188,8 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    AddonRepo,
+    AddonUrl,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -238,6 +256,12 @@ impl Act {
 #[derive(Clone)]
 pub enum Act {
     None,
+    Addon(Rc<dyn Fn(&mut smooth_core::addons::Settings)>),
+    Credential(String, Option<String>),
+    InstallAddon,
+    AddonDetails(Option<String>),
+    AccountDetails(String),
+    UpdateAddon(String),
     Open(What),
     Toggle(What),
     Close,
@@ -580,7 +604,7 @@ pub enum Pill {
 }
 
 /// Start, end, title, place, number of an own event, address of its video call.
-pub type Entry = (i64, i64, String, String, Option<usize>, Option<String>);
+pub type Entry = (i64, i64, String, String, Option<usize>, Option<String>, Option<Color>);
 
 /// A tray icon on the pointer. The settings change when it is let go.
 pub struct TrayDrag {
@@ -598,6 +622,13 @@ impl TrayDrag {
 }
 
 pub struct State {
+    pub addons: smooth_core::addons::Settings,
+    pub catalog: smooth_core::addons::Catalog,
+    pub install_addon: crate::addons::Install,
+    pub expanded_addon: Option<String>,
+    pub expanded_accounts: HashSet<String>,
+    pub addon_connection: Option<(String, String)>,
+    pub addon_updates: std::collections::BTreeMap<String, smooth_core::addons::Update>,
     pub cfg: Config,
     pub look: os::util::SystemLook,
     /// The language is read from right to left, and so everything is laid out.
@@ -842,6 +873,13 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
+            addons: Default::default(),
+            catalog: Default::default(),
+            install_addon: Default::default(),
+            expanded_addon: None,
+            expanded_accounts: HashSet::new(),
+            addon_connection: None,
+            addon_updates: Default::default(),
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
@@ -1078,6 +1116,11 @@ impl State {
             DateShows::Off => String::new(),
         }
     }
+    pub fn expand_addon(&mut self, id: Option<String>) {
+        self.drafts.remove(&Field::AddonUrl);
+        self.expanded_addon = id;
+    }
+
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
     }
@@ -1450,33 +1493,62 @@ impl State {
     pub fn alerts(&self, monitor: isize) -> bool {
         !self.blinking.is_empty() || self.tasks_on(monitor).iter().any(|t| self.alert(t))
     }
+    pub fn calendar_events(&self) -> impl Iterator<Item = &Event> {
+        self.events.iter().chain(self.catalog.items.keys().flat_map(|id| self.provider_events(id)))
+    }
+
+    pub fn provider_events<'a>(&'a self, id: &str) -> impl Iterator<Item = &'a Event> {
+        let prefs = self.addons.items.get(id).filter(|p| p.enabled);
+        let dav = self.catalog.items.get(id).is_some_and(|(m, _)| m.caldav);
+        let single = self.catalog.calendars.get(id).filter(|_| prefs.is_some() && !dav).into_iter().flat_map(|c| c.events.iter());
+        let provider = id.to_owned();
+        let grouped = prefs
+            .into_iter()
+            .flat_map(|p| &p.accounts)
+            .filter(move |a| dav && !a.paused)
+            .filter_map(move |a| self.catalog.calendars.get(&format!("{provider}:{}", a.key)).map(|data| (a, data)))
+            .flat_map(|(a, data)| data.events.iter().filter(move |e| a.calendars.iter().any(|c| c.enabled && Some(&c.id) == e.source.as_ref())));
+        single.chain(grouped)
+    }
+
+    pub fn event_color(&self, event: &Event) -> Option<Color> {
+        let source = event.source.as_deref()?;
+        self.addons.items.values().find_map(|p| p.collection(source))?.display_color()
+    }
+
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {
-        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
+        let events = self.calendar_events().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
         // Without a time they are kept at midnight.
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
     /// The address of the video call that starts then, once it is time to go there.
     pub fn call(&self, start: i64) -> Option<&String> {
-        self.events.iter().filter(|e| e.start == start && start - self.now <= 600).find_map(|e| e.link.as_ref())
+        self.calendar_events().filter(|e| e.start == start && start - self.now <= 600).find_map(|e| e.link.as_ref())
     }
     /// What there is on one day: events of the calendars, and own ones with their numbers.
     fn planned(&self, day: Date) -> (impl Iterator<Item = &Event>, impl Iterator<Item = (usize, &OwnEvent)>) {
         let (a, b) = (day.at(0), day.add(1).at(0));
-        (self.events.iter().filter(move |e| e.start < b && e.end.max(e.start + 1) > a), self.own.iter().enumerate().filter(move |(_, e)| e.start >= a && e.start < b))
+        (self.calendar_events().filter(move |e| e.start < b && e.end.max(e.start + 1) > a), self.own.iter().enumerate().filter(move |(_, e)| e.start >= a && e.start < b))
     }
     /// How many that are, for the dots under a day. More than `most` are not counted.
+    #[cfg(test)]
     pub fn count(&self, day: Date, most: usize) -> usize {
         let (events, own) = self.planned(day);
         events.map(drop).chain(own.map(drop)).take(most).count()
+    }
+    pub fn day_colors(&self, day: Date) -> Vec<Option<Color>> {
+        let (events, own) = self.planned(day);
+        events.map(|e| self.event_color(e)).chain(own.map(|_| None)).take(3).collect()
     }
     /// Events of one day, own ones included, in order.
     pub fn agenda(&self, day: Date) -> Vec<Entry> {
         let (a, b) = (day.at(0), day.add(1).at(0));
         let (events, own) = self.planned(day);
-        let mut v: Vec<_> = events.map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None, e.link.clone())).collect();
-        v.extend(own.map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i), None)));
+        let mut v: Vec<_> =
+            events.map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None, e.link.clone(), self.event_color(e))).collect();
+        v.extend(own.map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i), None, None)));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
@@ -1773,7 +1845,7 @@ pub mod tests {
     fn music_paused_in_the_pill_stays_there() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.track = Some(track("player", false));
-        st.events = vec![Event { title: "Dentist".into(), place: String::new(), start: st.now + 600, end: st.now + 1200, all_day: false, link: None }];
+        st.events = vec![Event { source: None, title: "Dentist".into(), place: String::new(), start: st.now + 600, end: st.now + 1200, all_day: false, link: None }];
         assert!(matches!(st.pill(0), Pill::Next(..)));
         st.keys = Some(Keys { monitor: 1, width: 200.0, hold: true });
         assert_eq!(st.pill(0), Pill::Media);
@@ -1853,7 +1925,7 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         assert_eq!(st.count(d, 3), 0);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true, link: None }];
+        st.events = vec![Event { source: None, title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true, link: None }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
@@ -1870,7 +1942,7 @@ pub mod tests {
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
         assert_eq!(st.pill(0), Pill::Next(d.at(15 * 60), "Dentist".into()));
-        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false, link: None }];
+        st.events = vec![Event { source: None, title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false, link: None }];
         assert_eq!(st.pill(0), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);

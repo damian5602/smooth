@@ -954,3 +954,7 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Every app = Всички приложения
+Add-ons = Добавки
+Save or replace password = Запазване или замяна на парола
+Conflict = Конфликт
+Last sync = Последно синхронизиране

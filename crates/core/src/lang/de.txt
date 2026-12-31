@@ -947,3 +947,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Add-ons = Erweiterungen
+Save or replace password = Passwort speichern oder ersetzen
+Conflict = Konflikt
+Last sync = Letzte Synchronisierung

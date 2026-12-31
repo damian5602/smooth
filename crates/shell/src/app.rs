@@ -124,6 +124,7 @@ pub enum Tick {
     Agents,
     /// Has somebody else changed the settings file?
     Reread,
+    Addons,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -163,6 +164,7 @@ const TOLD: Duration = Duration::from_millis(3500);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
+const ADDONS: &str = "addons.json";
 const CONFIG: &str = "config.toml";
 const TODOS: &str = "todos.json";
 const OWN: &str = "events.json";
@@ -185,6 +187,7 @@ struct AgentsOf {
 /// What must be written to disk.
 #[derive(Default)]
 pub struct Unsaved {
+    pub addons: bool,
     pub config: bool,
     pub todos: bool,
     pub own: bool,
@@ -268,6 +271,8 @@ pub struct App {
     host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
+    pub addons: crate::addons::Runtime,
+    pub notch: Option<crate::notch::Notch>,
     pub shown: Shown,
     pub dirty: u32,
     /// How many times something of the network was switched on or off.
@@ -443,6 +448,7 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
+        st.addons = store::load(&file(ADDONS));
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
         st.stash = store::load_with(&file(STASH), vault::unseal);
@@ -483,6 +489,8 @@ impl App {
             host,
             to,
             screens: vec![],
+            addons: Default::default(),
+            notch: None,
             shown: Shown::default(),
             dirty: topic::ALL,
             switched: 0,
@@ -592,6 +600,7 @@ impl App {
         // To the very end.
         std::mem::forget(os::files::watch(&util::data_dir(), move || link.send(Msg::DataChanged)));
         a.watch_sources();
+        a.scan_addons();
         a.refresh_apps();
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
@@ -759,8 +768,9 @@ impl App {
             }
         }
         self.check_focus();
-        self.demand();
         self.aim();
+        self.refresh_notch(dirty);
+        self.demand();
         crate::uia::publish(self);
     }
 
@@ -791,7 +801,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks) {
+        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter) || self.notch.as_ref().is_some_and(|n| n.metering()), self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
@@ -901,6 +911,9 @@ impl App {
                 self.remind(was);
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 if self.st.now.div_euclid(86_400) != was_day {
+                    if !self.st.catalog.calendars.is_empty() {
+                        self.after(Tick::Addons, 0);
+                    }
                     self.dirty |= topic::GITHUB;
                     if !self.st.cfg.feeds.github.is_empty() {
                         self.later(Tick::Github, 0);
@@ -1131,6 +1144,7 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Reread => self.reread(),
+            Tick::Addons => self.scan_addons(),
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
@@ -1181,6 +1195,13 @@ impl App {
     // What the system says.
 
     fn event(&mut self, e: Ev) {
+        if self.notch.as_mut().is_some_and(|n| n.input(&e)) {
+            if let Some(cmd) = self.notch.as_mut().and_then(|n| n.command.take()) {
+                self.media_command(cmd);
+            }
+            self.dirty |= topic::VIEW;
+            return;
+        }
         match e {
             Ev::Active(h, on) => {
                 if !self.screens.iter().any(|s| s.input == h) {
@@ -1212,7 +1233,7 @@ impl App {
             }
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
-                if self.st.cfg.feeds.clipboard {
+                if self.st.cfg.feeds.clipboard && !self.addons.prompting {
                     let _ = self.to.clips.send(());
                 }
             }
@@ -1723,7 +1744,7 @@ impl App {
                     st.top = t;
                 }
                 // A curve always moves on, and a panel shows more than the bar.
-                self.dirty |= if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
+                self.dirty |= if self.notch.as_ref().is_some_and(|n| n.metering()) || matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
                     topic::STATS
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
@@ -1783,6 +1804,75 @@ impl App {
                 self.windows();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
+            }
+            Msg::AddonPreview(p) => {
+                use crate::addons::Install;
+                st.install_addon = match p {
+                    Some(p) => match st.catalog.conflict(&p.id, &p.manifest) {
+                        Some(other) => Install::Conflict(other.to_string()),
+                        None => Install::Preview(p),
+                    },
+                    None => Install::Failed,
+                };
+                self.dirty |= topic::VIEW;
+            }
+            Msg::AddonInstalled(id, ok) => {
+                use crate::addons::Install;
+                st.install_addon = if ok { Install::Idle } else { Install::Failed };
+                if ok {
+                    st.drafts.remove(&Field::AddonRepo);
+                    if st.addons.items.remove(&id).is_some() {
+                        self.unsaved.addons = true;
+                        self.after(Tick::Save, 400);
+                    }
+                    self.after(Tick::Addons, 0);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Msg::AddonUpdate(id, repo, version, result) => {
+                if self.st.catalog.items.get(&id).is_some_and(|(m, _)| m.repository == repo && m.version == version) {
+                    self.st.addon_updates.insert(id, result);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::AddonsChanged => self.after(Tick::Addons, 250),
+            Msg::Addons(catalog) => self.update_addons(catalog),
+            Msg::CheckingCredential(id) => {
+                st.addon_connection = Some((id, tr("Connecting…").into()));
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Credential(result, account) => {
+                if let Some((_, status)) = &mut st.addon_connection {
+                    *status = match &result {
+                        Ok(true) => tr("The settings are saved").into(),
+                        Ok(false) => String::new(),
+                        Err(error) => error.clone(),
+                    };
+                    self.dirty |= topic::VIEW;
+                }
+                self.addons.prompting = false;
+                if let (Ok(true), Some((id, account))) = (&result, account) {
+                    if st.catalog.items.get(&id).is_some_and(|(m, _)| m.needs_endpoint()) {
+                        if st.expanded_addon.as_ref() == Some(&id) && st.draft(Field::AddonUrl).trim() == account.url {
+                            st.drafts.remove(&Field::AddonUrl);
+                        }
+                        st.expanded_accounts.insert(account.key.clone());
+                        let accounts = &mut st.addons.items.entry(id).or_default().accounts;
+                        if let Some(old) = accounts.iter_mut().find(|a| a.key == account.key) {
+                            old.refresh(account.calendars);
+                        } else {
+                            accounts.push(account);
+                        }
+                        self.unsaved.addons = true;
+                        self.dirty |= topic::VIEW;
+                        self.save();
+                    }
+                }
+                match result {
+                    Ok(true) => self.say(tr("Credential Manager"), tr("The settings are saved")),
+                    Ok(false) => {}
+                    Err(error) => self.say(tr("Credential Manager"), &error),
+                }
             }
             // Whoever writes may not be done yet.
             Msg::DataChanged => self.after(Tick::Reread, 300),
@@ -2195,7 +2285,7 @@ impl App {
     }
     /// Whether somebody can see in the pill how far the song is.
     fn progress(&self) -> bool {
-        self.st.cfg.pill.progress && self.sees_music()
+        self.st.cfg.pill.progress && self.sees_music() || self.notch.as_ref().is_some_and(|n| n.playing())
     }
     /// The screen where the pointer is on music in the pill, and how wide that is. On an upright bar the pill has more to
     /// say than there is room for, whatever it is.
@@ -3440,7 +3530,7 @@ impl App {
         if before == 0 || self.shared() {
             return;
         }
-        let events = st.events.iter().filter(|e| !e.all_day).map(|e| (e.start, &e.title, e.place.as_str(), &e.link));
+        let events = st.calendar_events().filter(|e| !e.all_day).map(|e| (e.start, &e.title, e.place.as_str(), &e.link));
         // Without a time they are kept at midnight.
         let own = st.own.iter().filter(|e| smooth_core::date::minutes(e.start) != 0).map(|e| (e.start, &e.title, "", &None));
         let due = events.chain(own).filter(|e| smooth_core::date::soon(e.0, before, last, st.now)).min_by_key(|e| e.0);
@@ -3657,6 +3747,9 @@ impl App {
         if u.config {
             ok &= st.cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), |b| b)).is_ok();
         }
+        if u.addons {
+            ok &= to.save(file(ADDONS), &st.addons).is_ok();
+        }
         if u.todos {
             ok &= to.save(file(TODOS), &st.todos).is_ok();
         }
@@ -3682,6 +3775,7 @@ impl App {
     fn not_saved(&mut self, path: &Path) {
         let u = &mut self.unsaved;
         match path.file_name().and_then(|n| n.to_str()) {
+            Some(ADDONS) => u.addons = true,
             Some(CONFIG) => u.config = true,
             Some(TODOS) => u.todos = true,
             Some(OWN) => u.own = true,

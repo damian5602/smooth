@@ -67,6 +67,19 @@ fn brings_nothing(a: &Act) -> bool {
 }
 
 impl App {
+    pub fn media_command(&mut self, c: media::Cmd) {
+        if c == media::Cmd::Toggle {
+            // Do not wait for the player to answer.
+            if let Some(t) = &mut self.st.track {
+                (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                if let Some(k) = &mut self.st.keys {
+                    k.hold = true;
+                }
+                self.dirty |= topic::MEDIA;
+            }
+        }
+        let _ = self.to.media.send(c);
+    }
     /// Switch something of the network on or off. Answers from before that do not count.
     fn switch(&mut self, c: net::Cmd) {
         self.switched += 1;
@@ -314,19 +327,7 @@ impl App {
             }
             Act::CloseWindow(h) => self.close_window(h),
 
-            Act::Media(c) => {
-                if c == media::Cmd::Toggle {
-                    // Do not wait for the player to answer.
-                    if let Some(t) = &mut self.st.track {
-                        (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
-                        if let Some(k) = &mut self.st.keys {
-                            k.hold = true;
-                        }
-                        self.dirty |= topic::MEDIA;
-                    }
-                }
-                let _ = self.to.media.send(c);
-            }
+            Act::Media(c) => self.media_command(c),
             Act::Timer(s) => self.timer(Timer::new(s, false)),
             Act::Focus => self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true)),
             Act::Stopwatch => self.timer(Timer::up(Duration::ZERO)),
@@ -703,6 +704,28 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Here => jobs::here(&self.link),
+            Act::Addon(f) => {
+                f(&mut self.st.addons);
+                self.unsaved.addons = true;
+                self.dirty |= topic::AGENDA;
+                self.after(Tick::Addons, 0);
+                self.after(Tick::Save, 400);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Credential(id, key) => self.addon_credential(id, key, None),
+            Act::InstallAddon => self.install_addon(),
+            Act::AccountDetails(key) => {
+                if !self.st.expanded_accounts.remove(&key) {
+                    self.st.expanded_accounts.insert(key);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::AddonDetails(id) => {
+                self.set_field(None);
+                self.st.expand_addon(id);
+                self.dirty |= topic::VIEW;
+            }
+            Act::UpdateAddon(id) => self.update_addon(id),
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -1049,6 +1072,10 @@ impl App {
                     self.set(|c| c.weather.town = Some(t));
                 }
             }
+            Field::AddonRepo => {
+                self.set_field(None);
+                self.preview_addon(&text);
+            }
             Field::Calendar => {
                 let from = text.trim().trim_matches('"').to_string();
                 if let Some(url) = smooth_core::feeds::calendar(&from).or_else(|| smooth_core::feeds::calendar_file(&from)) {
@@ -1080,6 +1107,19 @@ impl App {
                 } else if !from.is_empty() {
                     self.say(tr("There is no such file"), &from);
                 }
+            }
+            Field::AddonUrl => {
+                let Some(id) = self.st.expanded_addon.clone() else { return };
+                if !smooth_core::addons::valid_endpoint(&text) {
+                    self.st.addon_connection = Some((id, format!("{} · URL · https://host/path/", tr("That did not work"))));
+                    self.dirty |= topic::VIEW;
+                    self.say(tr("That did not work"), "https://host/path/");
+                    return;
+                }
+                let Ok(guid) = windows::core::GUID::new() else { return };
+                let key = format!("{:032x}", guid.to_u128());
+                self.set_field(None);
+                self.addon_credential(id, Some(key), Some(text));
             }
             Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
         }

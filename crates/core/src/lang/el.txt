@@ -951,3 +951,7 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Add-ons = Πρόσθετα
+Save or replace password = Αποθήκευση ή αντικατάσταση κωδικού
+Conflict = Διένεξη
+Last sync = Τελευταίος συγχρονισμός

@@ -1415,6 +1415,13 @@ impl App {
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
+            Field::AddonRepo => {
+                use crate::addons::Install;
+                if !matches!(self.st.install_addon, Install::Reading | Install::Saving) {
+                    self.st.install_addon = Install::Idle;
+                }
+            }
+            Field::AddonUrl if !self.addons.prompting => self.st.addon_connection = None,
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),

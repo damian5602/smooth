@@ -956,3 +956,7 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Add-ons = الإضافات
+Save or replace password = حفظ كلمة المرور أو استبدالها
+Conflict = تعارض
+Last sync = آخر مزامنة

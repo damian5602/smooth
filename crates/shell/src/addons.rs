@@ -1,0 +1,599 @@
+//! Manifest discovery and snapshots from local programs. Never launch a manifest.
+use crate::app::{file, App, Tick};
+use crate::jobs::Msg;
+use crate::views::topic;
+use smooth_core::addons::{self, Calendar, Catalog, Manifest, Update};
+use smooth_core::i18n::tr;
+use smooth_core::{date::Date, ics, store};
+use smooth_platform::web;
+use smooth_platform::{credentials, files, util};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub struct Runtime {
+    watch: Option<files::Watch>,
+    scanning: bool,
+    again: bool,
+    pub prompting: bool,
+    told: Option<Instant>,
+}
+
+fn sidecar(path: &Path) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".sha256");
+    name.into()
+}
+
+fn bounded(path: &Path, max: u64) -> Option<Vec<u8>> {
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > max {
+        return None;
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path).ok()?.take(max + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= max).then_some(data)
+}
+
+fn verified(path: &Path, max: u64) -> Option<(Vec<u8>, String)> {
+    let expected = String::from_utf8(bounded(&sidecar(path), 80)?).ok()?;
+    let data = bounded(path, max)?;
+    let digest = util::sha256(&data);
+    addons::valid_digest(expected.trim(), &digest).then_some((data, digest))
+}
+
+pub(crate) fn read(path: &Path) -> Option<String> {
+    String::from_utf8(verified(path, 16384)?.0).ok()
+}
+
+fn calendar(path: &Path, day: Date, cached: Option<&Arc<Calendar>>) -> Option<Arc<Calendar>> {
+    let (data, digest) = verified(path, 2 << 20)?;
+    if let Some(c) = cached.filter(|c| c.digest == digest && c.day == day) {
+        return Some(c.clone());
+    }
+    let text = ics::decode_file(data)?;
+    if !ics::whole(&text) {
+        return None;
+    }
+    let events = ics::events(&text, day.add(-60), day.add(370), &util::to_local);
+    Some(Arc::new(Calendar { digest, day, events }))
+}
+
+fn plain_folder(dir: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    dir.symlink_metadata().is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
+}
+
+/// Existing flat providers keep working until their files are moved together.
+pub(crate) fn manifest_path(dir: &Path, id: &str) -> std::path::PathBuf {
+    let folder = dir.join(id);
+    if plain_folder(&folder) && folder.join("manifest.toml").is_file() {
+        folder.join("manifest.toml")
+    } else {
+        dir.join(format!("{id}.toml"))
+    }
+}
+
+fn scan(dir: &Path, enabled: &BTreeSet<String>, cached: &BTreeMap<String, Arc<Calendar>>) -> Catalog {
+    let day = Date::of(util::local_now());
+    let mut catalog = Catalog::default();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        catalog.invalid.push("addons".into());
+        return catalog;
+    };
+    let mut entries: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if path.extension().is_some_and(|x| x == "toml") {
+                let id = path.file_stem()?.to_str()?.to_owned();
+                return Some((id, path.clone(), path));
+            }
+            let id = e.file_name().to_str()?.to_owned();
+            if !plain_folder(&path) || !path.join("manifest.toml").exists() {
+                return None;
+            }
+            let data = path.join("data");
+            if data.symlink_metadata().is_ok() && !plain_folder(&data) {
+                catalog.invalid.push(format!("{id}/data"));
+                return None;
+            }
+            Some((id.clone(), path.join("manifest.toml"), data.join(id)))
+        })
+        .take(65)
+        .collect();
+    if entries.len() > 64 {
+        catalog.invalid.push("addons > 64".into());
+    }
+    entries.sort_by_key(|(id, _, _)| (!enabled.contains(id), id.clone()));
+    for (id, manifest, path) in entries.into_iter().take(64) {
+        let id = id.as_str();
+        let Some(m) = addons::valid_id(id).then(|| read(&manifest)).flatten().and_then(|s| addons::manifest(&s)) else {
+            catalog.invalid.push(id.to_owned());
+            continue;
+        };
+        if let Some(other) = catalog.conflict(id, &m) {
+            catalog.conflicts.push((id.into(), other.into()));
+            continue;
+        }
+        let widget = if enabled.contains(id) && m.island.is_empty() {
+            if m.needs_endpoint() {
+                let meta = path.with_extension("collections.json");
+                if let Some(data) = verified(&meta, 512 << 10).and_then(|(bytes, _)| addons::collections(&bytes)) {
+                    catalog.collections.insert(id.into(), data);
+                } else if meta.exists() {
+                    catalog.invalid.push(format!("{id}.collections.json"));
+                }
+            }
+            if m.caldav {
+                let report = path.with_extension("sync.json");
+                if let Some(status) = verified(&report, 128 << 10).and_then(|(bytes, _)| addons::reports(&bytes)) {
+                    for key in status.keys() {
+                        let entry = format!("{id}:{key}");
+                        let ics = path.with_extension(format!("{key}.ics"));
+                        if let Some(c) = calendar(&ics, day, cached.get(&entry)) {
+                            catalog.calendars.insert(entry, c);
+                        } else if ics.exists() {
+                            catalog.invalid.push(format!("{id}.{key}.ics"));
+                        }
+                    }
+                    catalog.sync.insert(id.into(), status);
+                } else if report.exists() {
+                    catalog.invalid.push(format!("{id}.sync.json"));
+                }
+            } else if m.calendar {
+                if let Some(c) = calendar(&path.with_extension("ics"), day, cached.get(id)) {
+                    catalog.calendars.insert(id.into(), c);
+                } else if path.with_extension("ics").exists() {
+                    catalog.invalid.push(format!("{id}.ics"));
+                }
+            }
+            let json = path.with_extension("json");
+            let widget = read(&json).and_then(|s| addons::widget(&s));
+            if widget.is_none() && json.exists() {
+                catalog.invalid.push(format!("{id}.json"));
+            }
+            widget
+        } else {
+            None
+        };
+        catalog.items.insert(id.into(), (m, widget));
+    }
+    catalog
+}
+
+fn install(path: &Path, old: &Manifest, r: &smooth_core::release::Release, bytes: &[u8]) -> Option<()> {
+    let before = read(path)?;
+    if bytes.len() as u64 != r.size || !addons::valid_digest(&r.sum, &util::sha256(bytes)) || !addons::replacement(old, r.version, bytes) || &addons::manifest(&before)? != old {
+        return None;
+    }
+    store::write_atomic(path, bytes).ok()?;
+    if store::write_atomic(&sidecar(path), r.sum.as_bytes()).is_err() {
+        let _ = store::write_atomic(path, before.as_bytes());
+        return None;
+    }
+    (verified(path, 16384)?.1 == r.sum).then_some(())
+}
+
+#[derive(Default)]
+pub enum Install {
+    #[default]
+    Idle,
+    Reading,
+    Preview(Box<Package>),
+    Saving,
+    Failed,
+    Conflict(String),
+}
+
+pub struct Package {
+    pub id: String,
+    pub manifest: Manifest,
+    bytes: Vec<u8>,
+    digest: String,
+}
+
+fn latest(repo: &str) -> Option<String> {
+    web::get_up_to(&format!("https://api.github.com/repos/{repo}/releases/latest"), 512 << 10).ok()
+}
+
+fn package(repo: &str, json: &str, fetch: impl FnOnce(&str) -> Option<Vec<u8>>) -> Option<Package> {
+    let (id, r) = addons::release(repo, json)?;
+    let bytes = fetch(&r.url)?;
+    if bytes.len() as u64 != r.size || !addons::valid_digest(&r.sum, &util::sha256(&bytes)) {
+        return None;
+    }
+    let manifest = addons::manifest(std::str::from_utf8(&bytes).ok()?)?;
+    (manifest.repository == repo && manifest.version == r.version.to_string()).then_some(Package { id, manifest, bytes, digest: r.sum })
+}
+
+fn create(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut f = std::fs::File::create_new(path)?;
+    if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
+        drop(f);
+        let _ = std::fs::remove_file(path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn add(dir: &Path, p: &Package) -> Option<()> {
+    let catalog = scan(dir, &BTreeSet::new(), &BTreeMap::new());
+    let path = dir.join(format!("{}.toml", p.id));
+    if catalog.conflict(&p.id, &p.manifest).is_some()
+        || catalog.items.len() + catalog.invalid.len() + catalog.conflicts.len() >= 64
+        || ["toml", "json", "ics"].iter().any(|ext| {
+            let other = path.with_extension(ext);
+            other.symlink_metadata().is_ok() || sidecar(&other).symlink_metadata().is_ok()
+        })
+        || !addons::valid_digest(&p.digest, &util::sha256(&p.bytes))
+    {
+        return None;
+    }
+    if !addons::valid_id(&p.id) {
+        return None;
+    }
+    let folder = dir.join(&p.id);
+    std::fs::create_dir(&folder).ok()?;
+    let path = folder.join("manifest.toml");
+    let sum = sidecar(&path);
+    let dirs = ["bin", "data", "locales"];
+    let result = (|| {
+        for sub in dirs {
+            std::fs::create_dir(folder.join(sub))?;
+        }
+        create(&sum, p.digest.as_bytes())?;
+        if let Err(e) = create(&path, &p.bytes) {
+            let _ = std::fs::remove_file(&sum);
+            return Err(e);
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        for sub in dirs {
+            let _ = std::fs::remove_dir(folder.join(sub));
+        }
+        let _ = std::fs::remove_dir(folder);
+    }
+    result.ok()
+}
+
+impl App {
+    pub fn preview_addon(&mut self, url: &str) {
+        if matches!(self.st.install_addon, Install::Reading | Install::Saving) {
+            return;
+        }
+        self.dirty |= topic::VIEW;
+        let Some(repo) = addons::github(url).map(str::to_owned) else {
+            self.st.install_addon = Install::Failed;
+            return;
+        };
+        self.st.install_addon = Install::Reading;
+        let link = self.link.clone();
+        util::thread("addon-preview", move || {
+            let p = latest(&repo).and_then(|json| package(&repo, &json, |url| web::fetch(url, 16384, |_| {}).ok()));
+            link.send(Msg::AddonPreview(p.map(Box::new)));
+        });
+    }
+
+    pub fn install_addon(&mut self) {
+        let Install::Preview(p) = &self.st.install_addon else { return };
+        if addons::github(self.st.draft(crate::state::Field::AddonRepo)) != Some(p.manifest.repository.as_str()) {
+            return;
+        }
+        let Install::Preview(p) = std::mem::replace(&mut self.st.install_addon, Install::Saving) else { return };
+        self.dirty |= topic::VIEW;
+        let link = self.link.clone();
+        util::thread("addon-install", move || {
+            let ok = add(&file("addons"), &p).is_some();
+            link.send(Msg::AddonInstalled(p.id, ok));
+        });
+    }
+
+    pub fn scan_addons(&mut self) {
+        if self.addons.scanning {
+            self.addons.again = true;
+            return;
+        }
+        self.addons.scanning = true;
+        let dir = file("addons");
+        if self.addons.watch.is_none() && std::fs::create_dir_all(&dir).is_ok() {
+            let link = self.link.clone();
+            self.addons.watch = files::watch_tree(&dir, move || link.send(Msg::AddonsChanged));
+        }
+        let link = self.link.clone();
+        let enabled = self.st.addons.items.iter().filter(|(_, p)| p.enabled).map(|(id, _)| id.clone()).collect();
+        let cached = self.st.catalog.calendars.clone();
+        util::thread("addons", move || link.send(Msg::Addons(scan(&dir, &enabled, &cached))));
+    }
+
+    pub fn update_addons(&mut self, catalog: Catalog) {
+        self.addons.scanning = false;
+        if std::mem::take(&mut self.addons.again) {
+            self.after(Tick::Addons, 250);
+        }
+        if catalog == self.st.catalog {
+            return;
+        }
+        if let Some((id, text)) = catalog.notice(&self.st.catalog, &self.st.addons) {
+            if self.st.cfg.alerts.in_pill && self.addons.told.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) && !self.quiet() && self.st.toast.as_ref().is_none_or(|t| t.until <= Instant::now())
+            {
+                self.say(&format!("{} · {id}", tr("Add-ons")), text);
+                self.addons.told = Some(Instant::now());
+            }
+        }
+        if catalog.calendars != self.st.catalog.calendars {
+            self.dirty |= topic::AGENDA;
+        }
+        self.st.addon_updates.retain(|id, _| self.st.catalog.items.get(id).map(|i| &i.0) == catalog.items.get(id).map(|i| &i.0));
+        if self.st.expanded_addon.as_ref().is_some_and(|id| !catalog.items.contains_key(id)) {
+            self.st.expand_addon(None);
+        }
+        for (id, accounts) in &catalog.collections {
+            if self.st.catalog.collections.get(id) == Some(accounts) {
+                continue;
+            }
+            let Some(prefs) = self.st.addons.items.get_mut(id) else { continue };
+            for a in &mut prefs.accounts {
+                if let Some(rows) = accounts.get(&a.key) {
+                    if a.calendars.is_empty() {
+                        self.st.expanded_accounts.insert(a.key.clone());
+                    }
+                    a.refresh(rows.clone());
+                    self.unsaved.addons = true;
+                    self.dirty |= topic::AGENDA;
+                }
+            }
+        }
+        if self.unsaved.addons {
+            self.after(Tick::Save, 400);
+        }
+        self.st.catalog = catalog;
+        self.dirty |= topic::VIEW;
+    }
+
+    pub fn update_addon(&mut self, id: String) {
+        let Some((m, _)) = self.st.catalog.items.get(&id) else { return };
+        if !self.st.addons.items.get(&id).is_some_and(|p| p.enabled) {
+            return;
+        }
+        let (repo, version) = (m.repository.clone(), m.version.clone());
+        let release = match self.st.addon_updates.get(&id) {
+            Some(Update::Checking | Update::Installing) => return,
+            Some(Update::Available(r)) => Some(r.clone()),
+            _ => None,
+        };
+        self.st.addon_updates.insert(id.clone(), if release.is_some() { Update::Installing } else { Update::Checking });
+        self.dirty |= topic::VIEW;
+        let link = self.link.clone();
+        util::thread("addon-update", move || {
+            let path = manifest_path(&file("addons"), &id);
+            let run = || {
+                let old = addons::manifest(&read(&path)?)?;
+                if old.repository != repo || old.version != version {
+                    return None;
+                }
+                if let Some(r) = release {
+                    let bytes = web::fetch(&r.url, 16384, |_| {}).ok()?;
+                    install(&path, &old, &r, &bytes)?;
+                    link.send(Msg::AddonsChanged);
+                    Some(Update::Current)
+                } else {
+                    let response = latest(&repo)?;
+                    addons::check(&id, &old, &response)
+                }
+            };
+            let result = run().unwrap_or(Update::Failed);
+            link.send(Msg::AddonUpdate(id, repo, version, result));
+        });
+    }
+
+    pub fn addon_credential(&mut self, id: String, key: Option<String>, url: Option<String>) {
+        let Some((m, _)) = self.st.catalog.items.get(&id) else { return };
+        let Some(prefs) = self.st.addons.items.get(&id) else { return };
+        if self.addons.prompting || !prefs.enabled || !m.credentials || m.needs_endpoint() != key.is_some() {
+            return;
+        }
+        let existing = prefs.accounts.iter().find(|a| Some(&a.key) == key.as_ref());
+        let address = url.as_deref().or_else(|| existing.map(|a| a.url.as_str()));
+        if key.is_some() && !address.is_some_and(addons::valid_endpoint) {
+            return;
+        }
+        self.st.addon_connection = None;
+        self.addons.prompting = true;
+        let link = self.link.clone();
+        let title = format!("{} · {}", m.name(), address.unwrap_or(tr("Credential Manager")));
+        let address = address.map(str::to_owned);
+        util::thread("credential", move || {
+            let mut failed = None;
+            let mut calendars = Vec::new();
+            let result = credentials::prompt(&id, key.as_deref(), &title, |user, password| {
+                let Some(url) = &address else { return Ok(()) };
+                link.send(Msg::CheckingCredential(id.clone()));
+                web::dav::discover(url, user, password).map(|list| calendars = list).inspect_err(|e| {
+                    let reason = match web::http_status(e) {
+                        Some(code @ (401 | 403)) => format!("Login / {} · HTTP {code}", tr("Password")),
+                        Some(code @ 500..=599) => format!("HTTP {code} · {}", tr("Try again")),
+                        Some(code) => format!("URL · HTTP {code}"),
+                        None => "HTTPS · CalDAV · URL".into(),
+                    };
+                    failed = Some(format!("{} · {reason}", tr("Could not connect")));
+                })
+            })
+            .map_err(|_| failed.unwrap_or_else(|| tr("That did not work").into()));
+            let new_account = key.zip(address).map(|(key, url)| (id, addons::Account { key, url, paused: false, request: String::new(), options: Default::default(), calendars }));
+            link.send(Msg::Credential(result, new_account));
+        });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::State;
+    use smooth_core::release::{Release, Version};
+
+    #[test]
+    #[ignore = "set SMOOTH_TEST_MANIFEST to a local manifest, optionally SMOOTH_TEST_RELEASE=1 to compare the live release"]
+    fn check_external_addon() {
+        let path = std::path::PathBuf::from(std::env::var_os("SMOOTH_TEST_MANIFEST").unwrap());
+        let bytes = read(&path).expect("file and sha256");
+        let manifest = addons::manifest(&bytes).expect("valid manifest");
+        if std::env::var_os("SMOOTH_TEST_RELEASE").is_some() {
+            let repo = &manifest.repository;
+            let response = match std::env::var_os("SMOOTH_TEST_RELEASE_JSON") {
+                Some(path) => std::fs::read_to_string(path).expect("release metadata from gh api"),
+                None => latest(repo).expect("GitHub latest release"),
+            };
+            let remote = package(repo, &response, |url| Some(web::fetch(url, 16384, |_| {}).expect("download"))).expect("verified manifest");
+            assert_eq!(remote.id, path.file_stem().unwrap().to_str().unwrap());
+            assert_eq!(remote.bytes, bytes.as_bytes());
+            let dir = std::env::temp_dir().join(format!("smooth-live-{}-{}", std::process::id(), util::local_now()));
+            std::fs::create_dir(&dir).unwrap();
+            add(&dir, &remote).expect("install");
+            let catalog = scan(&dir, &BTreeSet::new(), &BTreeMap::new());
+            assert!(catalog.items[&remote.id].0 == manifest);
+            assert!(matches!(addons::check(&remote.id, &manifest, &response), Some(Update::Current)));
+            assert!(dir.join(&remote.id).join("manifest.toml").is_file());
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn bundled_examples_match_their_checksums() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/addons");
+        let c = scan(&dir, &BTreeSet::from(["agenda".into(), "transfer".into()]), &BTreeMap::new());
+        assert!(c.invalid.is_empty() && c.conflicts.is_empty());
+        assert_eq!(c.items["transfer"].1.as_ref().unwrap().percent, Some(72));
+        assert!(c.calendars["agenda"].events.iter().any(|e| e.title == "Plan tygodnia"));
+    }
+
+    #[test]
+    fn preview_checks_github_digest_and_install_never_overwrites() {
+        let text = "repository='demo/work'\nversion='1.0.0'\nname='Calendar'";
+        let json = serde_json::json!({
+            "tag_name":"v1.0.0","html_url":"https://github.com/demo/work/releases/tag/v1.0.0",
+            "assets":[{"name":"work.toml","digest":format!("sha256:{}",util::sha256(text.as_bytes())),"size":text.len(),
+            "browser_download_url":"https://github.com/demo/work/releases/download/v1.0.0/work.toml"}]
+        })
+        .to_string();
+        let load = |s: &str| package("demo/work", &json, |_| Some(s.as_bytes().to_vec()));
+        assert!(load(&text.replace("1.0.0", "1.0.1")).is_none());
+        let p = load(text).unwrap();
+        let dir = std::env::temp_dir().join(format!("smooth-install-{}-{}", std::process::id(), util::local_now()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("work.toml");
+        std::fs::write(&path, "old").unwrap();
+        assert!(add(&dir, &p).is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        assert!(!sidecar(&path).exists());
+        std::fs::remove_file(&path).unwrap();
+        let folder = dir.join("work");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(add(&dir, &p).is_none());
+        std::fs::remove_dir(&folder).unwrap();
+        add(&dir, &p).unwrap();
+        assert!(add(&dir, &p).is_none());
+        let path = folder.join("manifest.toml");
+        assert_eq!(manifest_path(&dir, "work"), path);
+        for sub in ["data", "bin", "locales"] {
+            assert!(folder.join(sub).is_dir());
+        }
+        assert_eq!(read(&path).unwrap(), text);
+        let other = dir.join("other.toml");
+        std::fs::copy(&path, &other).unwrap();
+        std::fs::copy(sidecar(&path), sidecar(&other)).unwrap();
+        let c = scan(&dir, &BTreeSet::from(["work".into()]), &BTreeMap::new());
+        assert_eq!(c.conflicts, [("other".to_string(), "work".to_string())]);
+        assert_eq!(c.items.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn account_snapshot_uses_only_selected_calendars_and_tracks_color_overrides() {
+        let dir = std::env::temp_dir().join(format!("smooth-dav-{}", windows::core::GUID::new().unwrap().to_u128()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("work/data")).unwrap();
+        let write = |suffix: &str, data: &str| {
+            let path = if suffix == "toml" { dir.join("work/manifest.toml") } else { dir.join("work/data").join(format!("work.{suffix}")) };
+            std::fs::write(&path, data).unwrap();
+            std::fs::write(sidecar(&path), util::sha256(data.as_bytes())).unwrap();
+        };
+        write("toml", "repository='demo/work'\nversion='1.2.0'\nname='Calendar'\ncalendar=true\ncredentials=true\ncaldav=true");
+        let account = "a".repeat(32);
+        let source = "b".repeat(32);
+        write("sync.json", &format!(r#"{{"{account}":{{"request":"1","success":"2026-12-01 09:00:00","attempt":"2026-12-01 09:10:00","state":"network","events":1}}}}"#));
+        let day = Date::of(util::local_now());
+        write(
+            &format!("{account}.ics"),
+            &format!("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:{}\nSUMMARY:Lunch\nX-SMOOTH-SOURCE:{source}\nEND:VEVENT\nEND:VCALENDAR", day.key().replace('-', "")),
+        );
+        let mut st = State::new(Default::default(), util::SystemLook { dark: true, transparency: true, animations: false, h24: true, language: "en", accent: None });
+        st.catalog = scan(&dir, &BTreeSet::from(["work".into()]), &BTreeMap::new());
+        assert_eq!(st.catalog.sync["work"][&account].state, "network");
+        let p = st.addons.items.entry("work".into()).or_default();
+        p.enabled = true;
+        let mut a: addons::Account = serde_json::from_value(serde_json::json!({"key":account,"url":"https://example.test/"})).unwrap();
+        let mut calendar = addons::Collection { id: source, url: "https://example.test/work/".into(), name: "Work".into(), enabled: false, color: "#7aa2f7".into(), local_color: String::new() };
+        a.calendars.push(calendar.clone());
+        p.accounts.push(a);
+        assert!(st.agenda(day).is_empty());
+        let a = &mut st.addons.items.get_mut("work").unwrap().accounts[0];
+        a.calendars[0].enabled = true;
+        a.calendars[0].local_color = "#f472b6".into();
+        calendar.color = "#fb923c".into();
+        a.refresh(vec![calendar]);
+        assert_eq!(st.agenda(day)[0].6, smooth_core::color::Color::parse("#f472b6"));
+        st.addons.items.get_mut("work").unwrap().accounts[0].calendars[0].local_color.clear();
+        assert_eq!(st.agenda(day)[0].6, smooth_core::color::Color::parse("#fb923c"));
+        st.addons.items.get_mut("work").unwrap().accounts[0].paused = true;
+        assert!(st.agenda(day).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn calendar_is_visible_only_while_enabled_and_failed_updates_preserve_the_old_manifest() {
+        let dir = std::env::temp_dir().join(format!("smooth-addons-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("work.toml");
+        let text = "repository='example/work'\nversion='1.0.0'\nname='Calendar'\ncalendar=true";
+        let day = Date::of(util::local_now());
+        let today = format!("{:04}{:02}{:02}", day.y, day.m, day.d);
+        let event = format!("BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Lunch\nDTSTART:{today}T120000\nDTEND:{today}T130000\nEND:VEVENT\nEND:VCALENDAR");
+        std::fs::write(&path, text).unwrap();
+        assert!(read(&path).is_none());
+        std::fs::write(sidecar(&path), util::sha256(text.as_bytes())).unwrap();
+        let ics = dir.join("work.ics");
+        std::fs::write(&ics, &event).unwrap();
+        std::fs::write(sidecar(&ics), util::sha256(event.as_bytes())).unwrap();
+        let mut st = State::new(Default::default(), util::SystemLook { dark: true, transparency: true, animations: false, h24: true, language: "en", accent: None });
+        st.catalog = scan(&dir, &BTreeSet::from(["work".into()]), &BTreeMap::new());
+        assert_eq!(st.count(day, 1), 0);
+        st.addons.items.entry("work".into()).or_default().enabled = true;
+        assert_eq!(st.agenda(day)[0].2, "Lunch");
+        std::fs::write(&ics, event.replace("Lunch", "Other")).unwrap();
+        let changed = scan(&dir, &BTreeSet::from(["work".into()]), &st.catalog.calendars);
+        assert!(changed.calendars.is_empty());
+        assert_eq!(changed.invalid, ["work.ics"]);
+        st.addons.items.get_mut("work").unwrap().enabled = false;
+        assert!(st.agenda(day).is_empty());
+        let old = &st.catalog.items["work"].0;
+        let next = text.replace("1.0.0", "1.1.0");
+        let mut r = Release { version: Version(1, 1, 0), notes: vec![], url: String::new(), page: String::new(), sum: "0".repeat(64), size: next.len() as u64 };
+        assert!(install(&path, old, &r, next.as_bytes()).is_none());
+        assert_eq!(read(&path).unwrap(), text);
+        r.sum = util::sha256(next.as_bytes());
+        install(&path, old, &r, next.as_bytes()).unwrap();
+        assert_eq!(read(&path).unwrap(), next);
+        assert!(install(&path, old, &r, next.as_bytes()).is_none());
+        std::fs::write(&path, text).unwrap();
+        assert!(read(&path).is_none());
+        std::fs::remove_file(sidecar(&path)).unwrap();
+        std::fs::remove_file(sidecar(&ics)).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(dir.join("work.ics")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+}
