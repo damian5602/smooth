@@ -2,6 +2,8 @@
 use crate::jobs::{Link, Msg};
 use smooth_core::color::Color;
 use smooth_core::i18n::tr;
+use smooth_platform::files::PickerSearch;
+use std::io::{BufRead, BufReader, Write};
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering::SeqCst};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -40,7 +42,7 @@ fn reply(mode: &str, code: Option<i32>, output: Vec<u8>) -> std::result::Result<
     let path = std::path::Path::new(&name);
     let ext = path.extension().and_then(|s| s.to_str()).ok_or(())?.to_ascii_lowercase();
     let accepted = match mode {
-        "--picture" => matches!(ext.as_str(), "png" | "ico" | "jpg" | "jpeg" | "webp" | "bmp"),
+        "--picture" => matches!(ext.as_str(), "png" | "ico" | "jpg" | "jpeg" | "webp" | "bmp" | "gif" | "tiff" | "tif" | "jfif"),
         "--open" | "--save" => ext == "toml",
         _ => false,
     };
@@ -50,24 +52,52 @@ fn reply(mode: &str, code: Option<i32>, output: Vec<u8>) -> std::result::Result<
     Ok(Some(name))
 }
 
-fn choose(mode: &str, native: impl FnOnce() -> Option<String>) -> Option<String> {
+// An inherited pipe keeps searches scoped to the picker launched by this bar.
+fn dialog(mut from: impl BufRead, mut to: impl Write, index: Option<PickerSearch>) -> std::io::Result<Vec<u8>> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = std::io::Read::take(&mut from, 131073).read_line(&mut line)?;
+        if n > 131072 {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        let Some(q) = line.strip_prefix('?') else { return Ok(line.into_bytes()) };
+        let q = q.trim();
+        let result = index.as_ref().filter(|_| !q.is_empty() && q.len() <= 2048).and_then(|search| search(q.to_owned()));
+        serde_json::to_writer(&mut to, &result)?;
+        to.write_all(b"\n")?;
+        to.flush()?;
+    }
+}
+
+fn choose(mode: &str, index: Option<PickerSearch>, native: impl FnOnce() -> Option<String>) -> Option<String> {
+    use std::process::{Command, Stdio};
     if let Some(exe) = smooth_platform::shell_modules::file_picker() {
-        if let Ok(output) = std::process::Command::new(exe).arg(mode).output() {
-            if let Ok(selected) = reply(mode, output.status.code(), output.stdout) {
-                return selected;
+        let mut cmd = Command::new(exe);
+        if index.is_some() {
+            cmd.env("SMOOTH_PICKER_INDEX", "1");
+        } else {
+            cmd.env_remove("SMOOTH_PICKER_INDEX");
+        }
+        if let Ok(mut child) = cmd.arg(mode).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
+            let result = dialog(BufReader::new(child.stdout.take().unwrap()), child.stdin.take().unwrap(), index);
+            if let (Ok(bytes), Ok(status)) = (result, child.wait()) {
+                if let Ok(selected) = reply(mode, status.code(), bytes) {
+                    return selected;
+                }
             }
         }
     }
     native()
 }
 
-pub fn picture() -> Option<String> {
-    choose("--picture", || ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null()))
+pub fn picture(index: Option<PickerSearch>) -> Option<String> {
+    choose("--picture", index, || ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tiff;*.tif;*.jfif"), PCWSTR::null()))
 }
 /// A file with settings, to write into or to read from.
-pub fn settings(save: bool) -> Option<String> {
+pub fn settings(save: bool, index: Option<PickerSearch>) -> Option<String> {
     let (kind, suggest) = if save { (&FileSaveDialog, w!("Smooth.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };
-    choose(if save { "--save" } else { "--open" }, || ask(kind, tr("Settings"), w!("*.toml"), suggest))
+    choose(if save { "--save" } else { "--open" }, index, || ask(kind, tr("Settings"), w!("*.toml"), suggest))
 }
 
 /// Where the pointer is while a colour is being picked: x above, y below.
@@ -175,6 +205,13 @@ pub fn colour(link: &Link) {
 #[cfg(test)]
 mod tests {
     use super::reply;
+    #[test]
+    fn picker_pipe_separates_searches_from_the_final_path() {
+        let mut output = Vec::new();
+        let result = super::dialog(&b"?one\n?two\nC:\\file.toml"[..], &mut output, Some(Box::new(|q| Some(vec![q])))).unwrap();
+        assert_eq!(output, b"[\"one\"]\n[\"two\"]\n");
+        assert_eq!(result, br"C:\file.toml");
+    }
     #[test]
     fn picker_distinguishes_cancel_from_failure_and_validates_the_result() {
         assert_eq!(reply("--open", Some(2), vec![]), Ok(None));

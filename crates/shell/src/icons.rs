@@ -16,10 +16,21 @@ pub const BIG: &str = "big:";
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     // Windows cannot look into the pictures that were copied.
     let ours = |p, max| vault::ours(p).then(|| image::decode(&vault::read(p).ok()?, max).ok()).flatten();
-    if key == "launcher:Steam" {
-        use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-        let exe = smooth_platform::util::reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamExe")?.replace('/', "\\");
-        return apps::icon(&exe, SIZE.load(Relaxed));
+    if let Some(name) = key.strip_prefix("launcher:") {
+        use smooth_platform::util::reg_text;
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        if name == "Steam" {
+            let exe = reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamExe")?.replace('/', "\\");
+            return apps::icon(&exe, SIZE.load(Relaxed));
+        }
+        if matches!(name, "chrome.exe" | "firefox.exe" | "msedge.exe" | "brave.exe") {
+            let path = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{name}");
+            return [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| {
+                let exe = reg_text(root, &path, "")?;
+                apps::icon(exe.trim_matches('"'), SIZE.load(Relaxed))
+            });
+        }
+        return None;
     }
     if let Some(p) = key.strip_prefix("preview:") {
         return ours(p, 256).or_else(|| apps::preview(p, 256));

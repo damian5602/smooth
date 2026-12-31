@@ -290,13 +290,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.icons.insert("steam.exe".into(), "launcher:Steam".into());
             What::Island(Island::Apps)
         }
-        "home-downloads" | "pill-multi" => {
+        "home-downloads" | "home-progress" | "pill-multi" | "pill-multi-next" => {
             pick(st, "pill-download")?;
             st.timer = Some(Timer { total: 60, ends: Instant::now() + Duration::from_secs(60), paused: None, focus: false });
             st.tab = Tab::Downloads;
-            st.pill_choice = Some(smooth_core::config::Activity::Downloads);
+            st.pill_choice = Some((smooth_core::config::Activity::Downloads, 0));
             st.downloads.push(os::downloads::Download {
-                source: "Edge",
+                source: "Firefox",
                 name: "Blender.zip".into(),
                 percent: Some(43.),
                 estimated: false,
@@ -305,9 +305,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 phase: Default::default(),
                 eta: Some(29),
             });
-            if name == "home-downloads" {
+            if name == "home-progress" {
+                st.downloads.pop();
+                st.native.insert(1, os::tray::Progress { percent: 62, pace: os::tray::Pace::Going });
+                What::Home
+            } else if name == "home-downloads" {
                 What::Home
             } else {
+                st.timer = None;
+                st.track = None;
+                if name == "pill-multi-next" {
+                    st.cycle_pill(-1);
+                }
                 What::Island(Island::Pill)
             }
         }

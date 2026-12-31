@@ -1,9 +1,9 @@
 //! Optional Smooth Shell integration. A missing component leaves the native action intact.
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use windows::core::w;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::Threading::{OpenEventW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE, SYNCHRONIZATION_SYNCHRONIZE};
 
 fn local() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
@@ -16,6 +16,13 @@ pub fn manager() -> Option<PathBuf> {
 pub fn file_picker() -> Option<PathBuf> {
     let exe = local()?.join(r"Programs\SmoothShell\SmoothFilePicker.exe");
     (exe.is_file() && enabled("FilePicker", true)).then_some(exe)
+}
+
+pub fn visual(pid: u32) -> bool {
+    let Some(path) = crate::util::process_path(pid) else { return false };
+    let Some(root) = local() else { return false };
+    let dir = root.join(r"Programs\SmoothShell");
+    ["SmoothShell.exe", "SmoothDesktop.exe", "SmoothTaskView.exe", "SmoothFilePicker.exe"].iter().any(|name| path.eq_ignore_ascii_case(&dir.join(name).to_string_lossy()))
 }
 
 pub fn session() -> bool {
@@ -35,9 +42,29 @@ fn enabled(name: &str, fallback: bool) -> bool {
         .unwrap_or(false)
 }
 
+pub fn task_view_shortcut() -> bool {
+    session() && enabled("TaskView", true) && local().is_some_and(|root| root.join(r"Programs\SmoothShell\SmoothTaskView.exe").is_file())
+}
+
+fn signal(name: PCWSTR) -> bool {
+    unsafe {
+        let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, name) else { return false };
+        let sent = SetEvent(event).is_ok();
+        let _ = CloseHandle(event);
+        sent
+    }
+}
+
+pub fn dismiss_task_view() -> bool {
+    signal(w!("Local\\SmoothShell.TaskView.Dismiss"))
+}
+
 pub fn switcher(arg: &str) -> bool {
     if !session() || (arg.is_empty() && !enabled("TaskView", true)) {
         return false;
+    }
+    if arg.is_empty() && (dismiss_task_view() || signal(w!("Local\\SmoothShell.Workspaces.show"))) {
+        return true;
     }
     let Some(root) = local() else { return false };
     let mut cmd = Command::new(root.join(r"Programs\SmoothShell\SmoothTaskView.exe"));
@@ -55,6 +82,10 @@ fn provider(name: &str) -> Option<Command> {
     path.is_file().then(|| Command::new(path))
 }
 
+pub fn argus_shortcut() -> bool {
+    session() && provider("Argus").is_some()
+}
+
 fn system_tool(target: &str, root: &Path) -> Option<&'static str> {
     let matches = |name: &str, relative: &str| target.eq_ignore_ascii_case(name) || target.eq_ignore_ascii_case(&root.join(relative).to_string_lossy());
     if matches("taskmgr.exe", r"System32\taskmgr.exe") {
@@ -66,7 +97,14 @@ fn system_tool(target: &str, root: &Path) -> Option<&'static str> {
     }
 }
 
+fn windows_page(target: &str) -> bool {
+    target == "ms-screenclip:" || target.starts_with("ms-settings:")
+}
+
 pub fn open(target: &str) -> bool {
+    if windows_page(target) && session() {
+        return manager().is_some_and(|exe| Command::new(exe).args(["--windows", target]).spawn().is_ok());
+    }
     let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_default();
     if let Some(name) = system_tool(target, &root) {
         return provider(name).is_some_and(|mut c| c.spawn().is_ok());
@@ -89,6 +127,8 @@ mod tests {
     use super::*;
     #[test]
     fn only_system_targets_are_redirected() {
+        assert!(windows_page("ms-settings:") && windows_page("ms-settings:display") && windows_page("ms-screenclip:"));
+        assert!(!windows_page("https://example.org/ms-settings:") && !windows_page("ms-settings-other:"));
         let root = Path::new(r"C:\Windows");
         assert_eq!(system_tool(r"C:\WINDOWS\System32\Taskmgr.exe", root), Some("Argus"));
         assert_eq!(system_tool("explorer.exe", root), Some("Arke"));

@@ -200,14 +200,29 @@ pub(super) fn launcher_action(st: &State, source: &str) -> Act {
     st.wins.iter().find(|w| smooth_platform::downloads::launcher(&w.exe) == Some(source)).map_or(Act::Toggle(What::Home), |w| Act::Window(w.hwnd))
 }
 
-fn launcher_icon(ui: &Ui, source: &str, r: Rect) {
+fn launcher_key<'a>(st: &'a State, source: &str) -> Option<&'a str> {
+    // The visible Steam window often belongs to steamwebhelper.exe.
+    if source == "Steam" {
+        return Some("launcher:Steam");
+    }
+    st.wins
+        .iter()
+        .map(|w| w.exe.as_str())
+        .chain(st.apps.iter().map(|a| a.target.as_str()))
+        .chain(st.tasks.iter().map(|t| t.id.as_str()))
+        .find(|p| smooth_platform::downloads::launcher(p) == Some(source))
+        .or(match source {
+            "Chrome" => Some("launcher:chrome.exe"),
+            "Edge" => Some("launcher:msedge.exe"),
+            "Firefox" => Some("launcher:firefox.exe"),
+            "Brave" => Some("launcher:brave.exe"),
+            _ => None,
+        })
+}
+
+pub(super) fn launcher_icon(ui: &Ui, source: &str, r: Rect) {
     let st = ui.st;
-    let key = if source == "Steam" {
-        // The visible Steam window often belongs to steamwebhelper.exe.
-        Some("launcher:Steam")
-    } else {
-        st.wins.iter().map(|w| w.exe.as_str()).chain(st.apps.iter().map(|a| a.target.as_str())).find(|p| smooth_platform::downloads::launcher(p) == Some(source))
-    };
+    let key = launcher_key(st, source);
     if let Some(image) = key.and_then(|k| st.icon(k)) {
         ui.p.image_fit(&image, r, 1.);
     } else {
@@ -284,7 +299,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Print => (tr("3D printers").into(), Act::Toggle(What::Widget(Island::Printers))),
             Pill::Download => {
-                let d = st.downloads.first()?;
+                let d = st.downloads.get(st.pill_download())?;
                 let (title, detail, value) = download_labels(d);
                 (format!("{} · {title} · {value} · {detail}", tr("Download")), Act::Toggle(What::Home))
             }
@@ -1071,7 +1086,7 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let selected = st.pill();
-    let dots = matches!(selected, Pill::Download | Pill::Print | Pill::Timer | Pill::Media) && st.activities().count() > 1;
+    let dots = matches!(selected, Pill::Download | Pill::Print | Pill::Timer | Pill::Media) && st.activities().nth(1).is_some();
     match selected {
         Pill::Transfer(_, p) => {
             use smooth_platform::tray::Pace;
@@ -1152,11 +1167,13 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             f.gap(14.);
         }
         Pill::Download => {
-            let Some(d) = st.downloads.first() else { return };
+            let index = st.pill_download();
+            let Some(d) = st.downloads.get(index) else { return };
+            let progress = st.progress(index);
             let (title, detail, value) = download_labels(d);
             f.gap(10.0);
             f.add(30.0, |ui, r| {
-                ui.p.ring(r.cx(), r.cy(), 13.0, 2.5, st.progress(0), c.accent, c.track);
+                ui.p.ring(r.cx(), r.cy(), 13.0, 2.5, progress, c.accent, c.track);
                 launcher_icon(ui, d.source, r.center(20., 20.));
             });
             f.gap(10.0);
@@ -1171,13 +1188,10 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 let a = ui.p.area();
                 let line = rect(50., a.bottom() - 6., a.w - 78., 2.5);
                 ui.p.fill(line, 1.25, c.track);
-                if st.progress(0) > 0. {
-                    ui.p.fill(rect(line.x, line.y, line.w * st.progress(0), line.h), 1.25, c.accent);
+                if progress > 0. {
+                    ui.p.fill(rect(line.x, line.y, line.w * progress, line.h), 1.25, c.accent);
                 }
             });
-            if st.downloads.len() > 1 {
-                f.text(&format!(" +{}", st.downloads.len() - 1), 11.5, 500, c.dim);
-            }
             f.gap(14.);
         }
         Pill::Agents => {
@@ -1453,8 +1467,11 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     }
     if dots {
         let active = st.active_pill();
-        for a in st.activities() {
-            f.add(8., |ui, r| ui.p.circle(r.cx(), r.cy(), if Some(a) == active { 2.7 } else { 2. }, if Some(a) == active { c.accent } else { c.faint }));
+        let index = st.activities().position(|a| Some(a) == active).unwrap_or_default();
+        let count = st.activities().count();
+        let first = index.saturating_sub(3).min(count.saturating_sub(7));
+        for i in first..(first + 7).min(count) {
+            f.add(8., |ui, r| ui.p.circle(r.cx(), r.cy(), if i == index { 2.7 } else { 2. }, if i == index { c.accent } else { c.faint }));
         }
         f.gap(11.);
     }
@@ -1641,8 +1658,38 @@ mod tests {
         st.downloads.push(smooth_platform::downloads::Download { source: "Opera GX", percent: Some(33.), ..st.downloads[0].clone() });
         assert_eq!(task_download(&st, &gx).unwrap().percent, Some(33.));
         assert!(matches!(launcher_action(&st, "Opera GX"), Act::Window(78)));
+        assert_eq!(launcher_key(&st, "Steam"), Some("launcher:Steam"));
+        assert_eq!(launcher_key(&st, "Opera GX"), Some(r"C:\Programs\Opera GX\opera.exe"));
+        assert_eq!(launcher_key(&st, "Edge"), Some("msedge.exe"));
+        assert_eq!(launcher_key(&st, "Firefox"), Some("launcher:firefox.exe"));
+        assert_eq!(launcher_key(&st, "Missing"), None);
         st.downloads.clear();
         assert!(task_download(&st, &window).is_none());
+    }
+
+    #[test]
+    fn wheel_cycles_each_download_and_keeps_selection_across_reports() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let a = smooth_platform::downloads::Download { source: "Steam", name: "Game".into(), percent: Some(50.), estimated: false, eta: None, bytes: None, speed: None, phase: Default::default() };
+        let b = smooth_platform::downloads::Download { source: "Firefox", name: "file.zip".into(), percent: Some(20.), ..a.clone() };
+        st.set_downloads(vec![a.clone(), b.clone()]);
+        assert_eq!(st.activities().count(), 2);
+        st.cycle_pill(-1);
+        let label = whole(&st, Island::Pill).unwrap().0;
+        assert!(label.contains("Firefox") && label.contains("file.zip") && label.contains("20"));
+        st.cycle_pill(1);
+        assert_eq!(st.pill_download(), 0);
+        st.cycle_pill(1);
+        assert_eq!(st.pill_download(), 1);
+        st.set_downloads(vec![b, a.clone()]);
+        assert_eq!(st.pill_download(), 0);
+        assert_eq!(whole(&st, Island::Pill).unwrap().0, label);
+        st.set_downloads(vec![a]);
+        assert!(whole(&st, Island::Pill).unwrap().0.contains("Steam"));
+        assert_eq!(st.activities().count(), 1);
+        assert!(st.pill_transition.is_none());
     }
 
     #[test]

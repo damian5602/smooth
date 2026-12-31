@@ -98,7 +98,7 @@ impl Worker {
                                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                             }
                         };
-                        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                        std::thread::park_timeout(due.saturating_duration_since(Instant::now()));
                         pump();
                         let start = Instant::now();
                         if let Err(e) = sample(&mut lenses, &mut batch) {
@@ -126,7 +126,15 @@ impl Worker {
             Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(()),
             Err(_) => return Err(Error::new(E_FAIL, "Background capture stopped")),
         };
-        let exclude = SCREENS.with(|screens| screens.borrow().values().filter_map(Weak::upgrade).flat_map(|c| [Some(c.show), c.settings.get()]).flatten().collect::<Vec<_>>());
+        let exclude = SCREENS.with(|screens| {
+            let mut list = Vec::new();
+            for c in screens.borrow().values().filter_map(Weak::upgrade) {
+                list.push(c.show);
+                list.extend(c.settings.get());
+                c.module_exclusions(&mut list);
+            }
+            list
+        });
         let mut panes = cap.panes.borrow_mut();
         panes.retain(|p| p.strong_count() > 0);
         let mut areas = Vec::new();
@@ -186,6 +194,10 @@ impl Worker {
         batch.patches.resize_with(areas.len(), Patch::default);
         for (patch, area) in batch.patches.iter_mut().zip(areas) {
             patch.rect = area;
+        }
+        // A popup changes both the exclusion list and the background areas. Sample the new set immediately.
+        if batch.exclude != exclude {
+            self.thread.thread().unpark();
         }
         batch.exclude = exclude;
         batch.interval = cap.period.get();

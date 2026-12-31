@@ -151,7 +151,7 @@ pub(super) fn download_rate(line: &str) -> Option<(i64, u64)> {
 
 impl Track {
     fn estimate_writes(&mut self, sample: Option<(u32, u64)>, stage: u64) {
-        self.estimate = None;
+        self.estimated_fraction = None;
         let (Some((pid, written)), Some(fraction)) = (sample, self.fraction) else {
             self.write_base = None;
             return;
@@ -166,9 +166,9 @@ impl Track {
         if stage == 0 || delta < 256 << 10 || fraction >= 1. {
             return;
         }
-        let value = percent(fraction + delta as f64 / stage as f64).min(99.99);
-        if value > percent(fraction) {
-            self.estimate = Some(value);
+        let value = (fraction + delta as f64 / stage as f64).min(0.9999);
+        if percent(value) > percent(fraction) {
+            self.estimated_fraction = Some(value);
         }
     }
 }
@@ -180,7 +180,7 @@ impl Monitor {
             if *source != STEAM || id.parse::<u32>().is_err() {
                 continue;
             }
-            t.estimate = None;
+            t.estimated_fraction = None;
             let name = format!("appmanifest_{id}.acf");
             let Some(path) = self.manifests.keys().find(|p| p.file_name().is_some_and(|s| s == name.as_str())) else { continue };
             let Some(folder) = path.parent() else { continue };

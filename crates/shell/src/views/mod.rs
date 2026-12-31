@@ -170,6 +170,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Island(I::Pill) => (
             match st.pill() {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
+                Pill::Download => st.downloads.get(st.pill_download()).map_or_else(String::new, |d| format!("download-{}-{}", d.source, d.name)),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
                 Pill::Hint => st.hint.as_ref().map_or(String::new(), |h| format!("h{}{}", h.what, h.how)),
@@ -355,7 +356,7 @@ mod tests {
         st.track.as_mut().unwrap().position = 1.5;
         assert_eq!(change(&words, &pill(&st, 2)), Change::InPlace);
         st.timer = Some(Timer::new(60, false));
-        st.pill_choice = Some(smooth_core::config::Activity::Music);
+        st.pill_choice = Some((smooth_core::config::Activity::Music, 0));
         st.track.as_mut().unwrap().playing = false;
         st.keys.as_mut().unwrap().hold = true;
         assert_eq!(st.pill(), Pill::Media);

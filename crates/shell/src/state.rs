@@ -135,6 +135,7 @@ pub enum Page {
     Calendars,
     Printers,
     Privacy,
+    Shell,
     About,
 }
 impl Page {
@@ -145,7 +146,7 @@ impl Page {
         &[Page::Search, Page::Home, Page::Quick],
         &[Page::Alerts, Page::Games],
         &[Page::Feeds, Page::Calendars, Page::Printers, Page::Assistant, Page::Downloads, Page::Ai],
-        &[Page::Privacy, Page::About],
+        &[Page::Privacy, Page::Shell, Page::About],
     ];
     pub fn all() -> impl Iterator<Item = Page> {
         Self::GROUPS.into_iter().flatten().copied()
@@ -421,6 +422,7 @@ pub enum Act {
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
+    ShellSettings(u8),
     Reveal(String),
     Copy(String),
     Town(Town),
@@ -685,7 +687,7 @@ pub struct State {
     pub in_use: os::privacy::InUse,
 
     pub printers: crate::printers::Monitor,
-    pub pill_choice: Option<Activity>,
+    pub pill_choice: Option<(Activity, usize)>,
     pub pill_transition: Option<(Instant, f32, f32)>,
     pub setting_scroll: std::cell::Cell<Option<f32>>,
     pub settings_group: Option<Page>,
@@ -1210,21 +1212,52 @@ impl State {
             own
         }
     }
-    pub fn activities(&self) -> impl Iterator<Item = Activity> + '_ {
-        self.cfg.bar.priorities.iter().copied().filter(|a| match a {
-            Activity::Timer => self.timer.is_some(),
-            Activity::Downloads => !self.downloads.is_empty(),
-            Activity::Music => self.track.as_ref().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)),
-            Activity::Printing => {
-                use os::web::printer::Phase;
-                let i = self.printers.on_bar();
-                self.cfg.bar.printers.get(i).is_some() && self.printers.reports.get(&i).is_some_and(|r| matches!(r.phase, Phase::Printing | Phase::Paused))
-            }
-        })
+    pub fn activities(&self) -> impl Iterator<Item = (Activity, usize)> + '_ {
+        self.cfg
+            .bar
+            .priorities
+            .iter()
+            .copied()
+            .filter(|a| match a {
+                Activity::Timer => self.timer.is_some(),
+                Activity::Downloads => !self.downloads.is_empty(),
+                Activity::Music => self.track.as_ref().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)),
+                Activity::Printing => {
+                    use os::web::printer::Phase;
+                    let i = self.printers.on_bar();
+                    self.cfg.bar.printers.get(i).is_some() && self.printers.reports.get(&i).is_some_and(|r| matches!(r.phase, Phase::Printing | Phase::Paused))
+                }
+            })
+            .flat_map(|activity| {
+                let count = if activity == Activity::Downloads { self.downloads.len() } else { 1 };
+                (0..count).map(move |index| (activity, index))
+            })
     }
 
-    pub fn active_pill(&self) -> Option<Activity> {
+    pub fn active_pill(&self) -> Option<(Activity, usize)> {
         self.pill_choice.filter(|a| self.activities().any(|b| *a == b)).or_else(|| self.activities().next())
+    }
+
+    pub fn pill_download(&self) -> usize {
+        match self.pill_choice {
+            Some((Activity::Downloads, i)) => i,
+            _ => 0,
+        }
+    }
+
+    pub fn set_downloads(&mut self, next: Vec<os::downloads::Download>) {
+        let i = self.pill_download();
+        let old = self.downloads.get(i);
+        let same = |d: &os::downloads::Download| old.is_some_and(|o| o.source == d.source && o.name == d.name);
+        let from = self.progress(i);
+        if matches!(self.pill_choice, Some((Activity::Downloads, _))) && !next.get(i).is_some_and(same) {
+            self.pill_choice = next.iter().position(same).map(|j| (Activity::Downloads, j));
+        }
+        self.pill_transition = next.get(self.pill_download()).filter(|d| same(d)).and_then(|d| {
+            let to = d.percent? as f32 / 100.;
+            (self.look.animations && to > from && to < 1.).then_some((Instant::now(), from, to))
+        });
+        self.downloads = next;
     }
 
     pub fn cycle_pill(&mut self, steps: i32) {
@@ -1234,10 +1267,11 @@ impl State {
         }
         let current = options.iter().position(|a| Some(*a) == self.pill_choice).unwrap_or_default();
         self.pill_choice = Some(options[(current as i32 - steps).rem_euclid(options.len() as i32) as usize]);
+        self.pill_transition = None;
     }
 
     pub fn progress(&self, index: usize) -> f32 {
-        if let (0, Some((since, start, end))) = (index, self.pill_transition) {
+        if let Some((since, start, end)) = self.pill_transition.filter(|_| index == self.pill_download()) {
             let t = (since.elapsed().as_secs_f32() / 0.42).min(1.);
             return start + (end - start) * t * t * (3. - 2. * t);
         }
@@ -1319,7 +1353,7 @@ impl State {
             Pill::UpdateOffer(version)
         } else if let Some((h, p)) = self.explorer_transfer() {
             Pill::Transfer(h, p)
-        } else if let Some(active) = self.active_pill() {
+        } else if let Some((active, _)) = self.active_pill() {
             match active {
                 Activity::Timer => Pill::Timer,
                 Activity::Downloads => Pill::Download,

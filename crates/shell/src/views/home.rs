@@ -12,9 +12,17 @@ const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 
+fn native_transfers(st: &State) -> impl Iterator<Item = (&smooth_platform::wins::Win, smooth_platform::tray::Progress)> {
+    st.wins.iter().filter_map(|w| {
+        let progress = *st.native.get(&w.hwnd)?;
+        let source = smooth_platform::downloads::launcher(&w.exe);
+        (!st.downloads.iter().any(|d| Some(d.source) == source)).then_some((w, progress))
+    })
+}
+
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(!st.downloads.is_empty(), Tab::Downloads), (h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(rows(st, Tab::Downloads) > 0, Tab::Downloads), (h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 fn has_lyrics(st: &State) -> bool {
     st.cfg.bar.lyrics && st.cfg.home.media && st.music().is_some()
@@ -103,7 +111,7 @@ pub fn draw(ui: &mut Ui) {
             .map(|t| {
                 let (name, n) = match t {
                     Tab::Lyrics => (tr("Lyrics"), 0),
-                    Tab::Downloads => ("↓", st.downloads.len()),
+                    Tab::Downloads => ("↓", rows(st, t)),
                     Tab::Stash => (tr("Stash"), 0),
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
                     Tab::Notes => (tr("Notifications"), st.unread()),
@@ -300,12 +308,30 @@ fn timer(ui: &mut Ui, r: Rect) {
 
 fn rows(st: &State, t: Tab) -> usize {
     match t {
-        Tab::Downloads => st.downloads.len(),
+        Tab::Downloads if st.native.is_empty() => st.downloads.len(),
+        Tab::Downloads => st.downloads.len() + native_transfers(st).count(),
         Tab::Stash => st.stash.items.len(),
         Tab::Todo => st.todos.len(),
         Tab::Notes => st.notes.len(),
         Tab::Lyrics => st.lyrics.as_ref().map_or(0, |l| l.len()),
     }
+}
+#[test]
+fn native_progress_is_visible_once_per_window_without_duplicating_downloads() {
+    use smooth_platform::tray::{Pace, Progress};
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let mut st = State::new(Default::default(), look);
+    for (hwnd, exe) in [(1, "msedge.exe"), (2, "explorer.exe")] {
+        st.wins.push(smooth_platform::wins::Win { hwnd, title: exe.into(), aumid: String::new(), exe: exe.into(), pid: 1, minimized: false, monitor: 1 });
+        st.native.insert(hwnd, Progress { percent: 40, pace: Pace::Going });
+    }
+    assert!(tabs(&st).contains(&Tab::Downloads));
+    assert_eq!(rows(&st, Tab::Downloads), 2);
+    st.downloads.push(smooth_platform::downloads::Download { source: "Edge", name: "Test".into(), percent: None, estimated: false, bytes: None, eta: None, speed: None, phase: Default::default() });
+    assert_eq!(rows(&st, Tab::Downloads), 2);
+    assert_eq!(native_transfers(&st).next().unwrap().0.hwnd, 2);
+    st.native.clear();
+    assert_eq!(rows(&st, Tab::Downloads), 1);
 }
 fn row_height(t: Tab) -> f32 {
     match t {
@@ -338,10 +364,13 @@ pub fn body(ui: &mut Ui) {
                 ui.card(r);
                 let mut inside = r.inset(13., 8.);
                 let (name, _, value) = super::bar::download_labels(d);
-                let mut top = inside.cut_top(22.);
+                let mut heading = inside.cut_top(42.);
+                super::bar::launcher_icon(ui, d.source, heading.cut_left(32.).center(30., 30.));
+                heading.cut_left(10.);
+                let mut top = heading.cut_top(22.);
                 ui.right(&value, top.cut_right(88.), 13., 600, c.accent);
                 ui.text(name, top, 13.5, 600, c.text);
-                let mut sub = inside.cut_top(20.);
+                let mut sub = heading;
                 if let Some((done, total)) = d.bytes {
                     let amount = if total > 0 { format!("{} / {}", bytes(done), bytes(total)) } else { bytes(done) };
                     ui.right(&amount, sub.cut_right(161.), 11.5, 400, c.dim);
@@ -362,6 +391,41 @@ pub fn body(ui: &mut Ui) {
                     ui.right(&super::bar::download_eta(d), inside, 12., 400, c.dim);
                 }
                 ui.spot(r, name, 12., super::bar::launcher_action(st, d.source)).detail = format!("{} · {}", d.source, value);
+            }
+            for (w, p) in native_transfers(st) {
+                use smooth_platform::tray::Pace;
+                let r = a.cut_top(h).inset(0., 3.);
+                ui.card(r);
+                let mut inside = r.inset(13., 8.);
+                let mut heading = inside.cut_top(42.);
+                let icon = heading.cut_left(32.).center(30., 30.);
+                let app = st.app_name(if w.aumid.is_empty() { &w.exe } else { &w.aumid });
+                if let Some(source) = smooth_platform::downloads::launcher(&w.exe) {
+                    super::bar::launcher_icon(ui, source, icon);
+                } else if let Some(image) = st.icon(if w.exe.is_empty() { &w.aumid } else { &w.exe }) {
+                    ui.p.image_fit(&image, icon, 1.);
+                } else {
+                    letter(ui.p, &c, &app, icon);
+                }
+                heading.cut_left(10.);
+                let color = match p.pace {
+                    Pace::Paused => c.warn,
+                    Pace::Failed => c.bad,
+                    _ => c.accent,
+                };
+                let progress = (p.pace != Pace::Unknown).then_some(p.percent.min(100) as f32 / 100.);
+                let value = progress.map_or_else(|| "…".into(), super::bar::percent);
+                let mut top = heading.cut_top(22.);
+                ui.right(&value, top.cut_right(88.), 13., 600, color);
+                ui.text(&w.title, top, 13.5, 600, c.text);
+                ui.text(&app, heading, 11.5, 400, c.dim);
+                inside.cut_top(4.);
+                let line = inside.cut_top(4.);
+                ui.p.fill(line, 2., c.track);
+                if let Some(f) = progress {
+                    ui.p.fill(rect(line.x, line.y, line.w * f, line.h), 2., color);
+                }
+                ui.spot(r, &w.title, 12., Act::Window(w.hwnd)).detail = format!("{app} · {value}");
             }
         }
         Tab::Stash => {

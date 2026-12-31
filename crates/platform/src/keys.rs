@@ -17,6 +17,8 @@ pub enum Key {
     App(usize, bool),
     Quick,
     SystemMenu,
+    TaskManager,
+    TaskView,
     /// Win+N: the notifications in the home panel.
     Notifications,
     Tray,
@@ -42,6 +44,8 @@ pub enum Key {
 
 /// Handle standalone Win while leaving Win combinations to Windows.
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
+pub static TASK_MANAGER: AtomicBool = AtomicBool::new(false);
+pub static TASK_VIEW: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
@@ -113,6 +117,8 @@ struct Verdict {
     key: Option<Key>,
 }
 struct On {
+    task_manager: bool,
+    task_view: bool,
     win_only: bool,
     win: bool,
     alt_tab: bool,
@@ -261,7 +267,9 @@ impl Machine {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
         }
-        // Ctrl+Esc is the standard Windows fallback for Start; Ctrl+Shift+Esc stays Task Manager.
+        if on.task_manager && v == VK_ESCAPE && !self.win && !self.alt && self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
+            return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::TaskManager) };
+        }
         if on.win && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
             return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
         }
@@ -277,6 +285,7 @@ impl Machine {
             }
             if !self.alt && !ctrl {
                 let k = match vk {
+                    0x09 if on.task_view && !self.shift => Some(Key::TaskView),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
@@ -366,6 +375,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
                 let on = On {
+                    task_manager: TASK_MANAGER.load(Relaxed),
+                    task_view: TASK_VIEW.load(Relaxed),
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
                     alt_tab: ALT_TAB.load(Relaxed),
@@ -466,7 +477,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { task_manager: false, task_view: false, win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -489,7 +500,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { task_manager: false, task_view: false, win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -538,7 +549,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { task_manager: false, task_view: false, win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -557,7 +568,7 @@ mod tests {
         assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
     }
     #[test]
-    fn win_x_opens_once_and_leaves_win_tab_to_windows() {
+    fn win_x_opens_once_and_leaves_unmanaged_win_tab_to_windows() {
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (VK_X.0, true), (VK_X.0, true), (VK_X.0, false), (win, false)];
             let v = run(&mut Machine::default(), &ALL, &press);
@@ -565,6 +576,21 @@ mod tests {
             assert!(v[2].swallow && v[3].swallow && v[2..].iter().all(|v| v.key.is_none()));
             let task_view = [(win, true), (TAB, true), (TAB, false), (win, false)];
             assert!(run(&mut Machine::default(), &ALL, &task_view).iter().all(|v| *v == Verdict::default()));
+        }
+    }
+    #[test]
+    fn managed_win_tab_opens_once_without_start_or_modifier_conflicts() {
+        for win in [LWIN, VK_RWIN.0] {
+            for on in [On { task_view: true, ..ALL }, On { task_view: true, win: false, ..ALL }] {
+                let keys = [(win, true), (TAB, true), (TAB, true), (TAB, false), (win, false)];
+                let v = run(&mut Machine::default(), &on, &keys);
+                assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::TaskView) });
+                assert!(v[2].swallow && v[3].swallow && v[2..].iter().all(|v| v.key.is_none()));
+                for modifier in [VK_LCONTROL, VK_LSHIFT, VK_LMENU] {
+                    let v = run(&mut Machine::default(), &on, &[(modifier.0, true), (win, true), (TAB, true)]);
+                    assert!(!v[2].swallow && v[2].key.is_none());
+                }
+            }
         }
     }
     #[test]
@@ -767,6 +793,9 @@ mod tests {
         assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
         assert!(v[3].swallow && !v[4].swallow);
         // Ctrl+Shift+Esc stays Task Manager, and handing Win back to Windows leaves Ctrl+Esc alone.
+        let enabled = run(&mut Machine::default(), &On { task_manager: true, ..ALL }, &[(CTRL, true), (VK_LSHIFT.0, true), (ESC, true), (ESC, true), (ESC, false)]);
+        assert_eq!(enabled[2].key, Some(Key::TaskManager));
+        assert!(enabled[3].swallow && enabled[3].key.is_none());
         let v = run(&mut Machine::default(), &ALL, &[(CTRL, true), (VK_LSHIFT.0, true), (ESC, true), (ESC, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(CTRL, true), (ESC, true), (ESC, false), (CTRL, false)]);

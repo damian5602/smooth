@@ -47,6 +47,9 @@ pub enum Ev {
     Active(isize, bool),
     SettingsMoved(isize, i32, i32),
     CloseSettings(isize),
+    ModuleGlass(isize),
+    DesktopClick,
+    ShellShortcuts,
     SensorFailed,
     /// The shell hook: code and window.
     Shell(u32, isize),
@@ -103,6 +106,9 @@ pub const WAKE: u32 = WM_APP + 1;
 /// Callback of the reserved strips.
 pub const STRIP: u32 = WM_APP + 2;
 const NETWORK: u32 = WM_APP + 4;
+const MODULE_GLASS: u32 = WM_APP + 0x375;
+const DESKTOP_CLICK: u32 = WM_APP + 0x376;
+const SHELL_SHORTCUTS: u32 = WM_APP + 0x377;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 static NETWORK_READY: AtomicBool = AtomicBool::new(false);
 static LIVE: AtomicBool = AtomicBool::new(false);
@@ -179,6 +185,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         };
         let [shell, explorer, call] = IDS.get();
         match m {
+            MODULE_GLASS => push(Ev::ModuleGlass(l.0)),
+            DESKTOP_CLICK => push(Ev::DesktopClick),
+            SHELL_SHORTCUTS => push(Ev::ShellShortcuts),
             NETWORK => {
                 if !LIVE.load(Relaxed) {
                     return LRESULT(0);
@@ -467,6 +476,18 @@ pub fn register() -> Result<()> {
 fn home() -> HSTRING {
     smooth_platform::util::data_dir().as_os_str().into()
 }
+pub fn glass_mode(host: isize, mode: isize) {
+    let name = w!("Smooth.Glass.Mode.1");
+    unsafe {
+        if GetPropW(hwnd(host), name).0 as isize != mode {
+            if mode == 0 {
+                let _ = RemovePropW(hwnd(host), name);
+            } else {
+                let _ = SetPropW(hwnd(host), name, Some(HANDLE(mode as _)));
+            }
+        }
+    }
+}
 /// The window that hears about the system. Never shown.
 pub fn host() -> Result<isize> {
     unsafe {
@@ -751,6 +772,15 @@ mod tests {
         network(false);
         assert!(SAMPLE_NETWORK.take().is_none());
         assert_eq!(receive(0, 1), 0);
+    }
+
+    #[test]
+    fn desktop_click_dismisses_without_changing_activation() {
+        unsafe { proc(HWND::default(), DESKTOP_CLICK, WPARAM(0), LPARAM(0)) };
+        assert_eq!(next(), Some(Ev::DesktopClick));
+        unsafe { proc(HWND::default(), SHELL_SHORTCUTS, WPARAM(0), LPARAM(0)) };
+        assert_eq!(next(), Some(Ev::ShellShortcuts));
+        assert_eq!(next(), None);
     }
 
     #[test]

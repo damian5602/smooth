@@ -9,17 +9,23 @@ The base is [version 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7
 
 **Linux** · [Download CPU/GPU monitor and Task View](https://github.com/damian5602/smooth/releases/latest/download/smooth-linux.pyz) · [Installation, automatic updates and Waybar](linux/README.md)
 
-## [What's new in 0.7.35](docs/releases/0.7.35.md)
+## [What's new in 0.7.36](docs/releases/0.7.36.md)
 
-Choose **Recording** in [Liquid Glass settings](#liquid-glass) to keep Smooth visible in screenshots and screen recordings. **GPU** mode retains HDR and higher frame limits. Both modes recover automatically if capture stalls.
+Use **Win+Tab** or the button beside Start to switch windows and desktops in an optional Smooth Shell session. Task View reopens faster and closes when you click outside. Steam estimates and notification scrolling also work with the standalone bar.
 
-[Strict taskbar replacement](#taskbar-recovery) starts Smooth at sign-in, checks all displays and retries early crashes.
+![Smooth Task View desktop tiles and window grid in demo mode](docs/releases/0.7.36/preview.png)
 
 ## Optional Smooth Shell integration
 
-The source build can open [Smooth Shell](https://github.com/damian5602/smooth-shell) from **Settings → About** when the module manager is installed. Choose Arke for folders and Argus for task manager actions there. The optional desktop session provides its own window switcher, Show Desktop and Run. The bar keeps its existing tray and update channel. Explorer remains the default shell.
+Open [Smooth Shell](https://github.com/damian5602/smooth-shell) from **Settings → System → Smooth Shell**. When the manager is installed, shortcuts open its Modules, Appearance, Updates and Sign-in tabs. Choose Arke for folders and Argus for task manager actions there. The optional desktop session provides its own window switcher, Show Desktop and Run. The bar keeps its existing tray and update channel. Explorer remains the default shell.
 
-[Smooth File Picker](https://github.com/damian5602/smooth-file-picker) adds an Arke-inspired dialog for choosing application icons and opening or saving Smooth settings. Turn it off under **Smooth Shell → Modules** to keep using Windows dialogs.
+[Smooth File Picker](https://github.com/damian5602/smooth-file-picker) adds an Arke-inspired dialog for choosing application icons and opening or saving Smooth settings. A compatible picker searches the running bar's index through process pipes. Turn it off under **Smooth Shell → Modules** to keep using Windows dialogs.
+
+During a replacement session, **Ctrl+Shift+Esc** follows the Argus preference. Smooth handles tray icon updates without Explorer and tells Recovery how much screen space to reserve for the bar. Use the combined Smooth Shell installer and select the taskbar component to install matching builds. Test shell replacement in a disposable Windows account first.
+
+Enable **Liquid Glass** with a live background to share the bar's current monitor capture with installed Smooth Shell windows. The bar renders a separate lens for each visible surface. GPU mode excludes participating windows from screen captures. Choose **Recording** for screenshots. If the bar stops, the modules return to a local translucent background.
+
+![Smooth Shell running over the demo desktop in Recording mode](docs/images/shell-glass.png)
 
 ## Windows and Linux features
 
@@ -91,8 +97,9 @@ Enable **Lock island positions** in Settings or right-click the bar to lock or u
 
 <img src="docs/images/pill-switching.gif" width="600" alt="The pill cycles through a focus timer, Steam download, 3D print and music. The blue dot marks the selected activity.">
 
-Use the mouse wheel over the pill to switch between a timer, downloads, a 3D print and music. Dots show how many activities
-are available. Choose their priority in *Settings → Bar and islands → Pill / Notch*. The classic pill can open Home after a 550 ms hover.
+Use the mouse wheel over the pill to switch between a timer, individual downloads, a 3D print and music. The highlighted dot marks the selected item. Choose their priority in *Settings → Bar and islands → Pill / Notch*. The classic pill can open Home after a 550 ms hover.
+
+To adjust system volume over the pill or clock, enable **Volume · Mouse wheel over the bar** under *Settings → Bar and islands → Bar → Islands*. It is off by default. Switching between pill items takes priority over desktop and volume controls. Ctrl + wheel on an app icon still adjusts that app's volume independently.
 
 On Windows, choose **Notch** on that page to move the pill to the top centre of the screen. Hover over the drop for 200 ms or click it to expand. It folds back 450 ms after you leave. The expanded Notch stays attached to the top edge. Set **Drop width** from 30 to 120 px and **Drop height** from 8 to 24 px. The default is 40 × 15 px. You can hide the dot, adjust both delays, turn off the stretch animation and control the two shadows separately. **Shadow under the pill** also applies to the classic pill. New notifications and track changes appear automatically. Move onto the player to reveal the playback controls. In full-screen games, notifications stay at the bottom.
 
@@ -172,7 +179,7 @@ On Windows 11, open **Settings → Appearance → Glass**, choose the **Glass** 
 | **GPU** | 30–265 FPS | Windows hides Smooth to prevent the bar from reflecting itself. This mode keeps frames on the GPU and supports 16-bit floating-point HDR. |
 | **Recording** | 30–60 FPS | Smooth stays visible. Windows Magnification samples the areas behind the islands and panels, excluding Smooth only from its own view. This mode uses 8-bit pixels and samples less often when the background is still. |
 
-Both modes apply refraction on the GPU. Smooth processes frames locally without saving or sending them. If capture stalls, Smooth uses system blur while it retries. In automatic game mode, capture runs only while the notification island is visible. GPU mode asks Windows for permission to hide the capture border. The border remains if access is denied or another app requires it.
+Both modes apply refraction on the GPU. Smooth processes frames locally without saving or sending them. If capture stalls, Smooth uses system blur while it retries. In automatic game mode, capture runs only while the notification island is visible. GPU mode waits for the Windows permission result before starting capture, including when returning from a full-screen game. The border remains if access is denied or another app requires it.
 
 Turn off **Accent on background** to keep the glass neutral while buttons and sliders retain your accent. Select **Wallpaper** to refract just the wallpaper without capturing the display.
 
@@ -190,7 +197,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 |---|---|
 | <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search |
 | <kbd>Win</kbd>+<kbd>X</kbd> or right-click Start | System tools, Terminal, Task Manager and power options |
-| <kbd>Win</kbd>+<kbd>Tab</kbd> or click Task view beside Start | Windows Task View for switching windows and virtual desktops |
+| <kbd>Win</kbd>+<kbd>Tab</kbd> or click Task view beside Start | Switch windows and desktops in Smooth Task View when enabled in Smooth Shell, otherwise use Windows Task View |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
@@ -406,9 +413,11 @@ Pinning a hidden app again brings it back to the bar.
 
 The pill shows the client icon and remaining time in hours, minutes and seconds. Downloads longer than a day still show total hours. If Smooth cannot load the icon, it uses the client’s initial. The time field shows `--:--` until a speed estimate is available.
 
-For one active Steam download, Smooth uses the network rate Steam writes to its content log, typically about once a minute. It converts megabits to bytes before estimating the time left. The estimate can lag behind a sudden speed change. If the rate is missing or stale, Smooth uses measured progress.
+For one active Steam download, Smooth uses the network rate Steam writes to its content log, typically about once a minute. Between checkpoints this rate limits the progress inferred from disk writes, so unpacking files cannot push the estimate beyond the network budget. The byte count, percentage and remaining time use the same progress estimate. A new checkpoint overrides it. If the rate is missing or stale, Smooth uses measured progress. Times can differ from Steam’s internal estimate, especially after a speed change. This works with or without Smooth Shell.
 
 Active Steam transfers refresh every two seconds. Other active downloads refresh every 750 ms. When idle, Smooth checks for new transfers every five seconds.
+
+Open the pill to see the browser or client icon beside each transfer. The list also shows progress reported through the Windows taskbar, including File Explorer operations. A client with tracked downloads appears only once per download. Select a row to return to its window when available. A letter stands in for an unavailable icon.
 
 Turn the download monitor on or off under **Settings → Integrations → Downloads**. The pill shows the game, launcher, progress and an estimated time remaining when available. Click the pill to open Home. Click a download notification to return to the launcher window when available. The pill can notify you with a chime on completion or failure, subject to notification and focus settings.
 
@@ -526,7 +535,7 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 
 ## Known limits
 
-- The button next to Start uses UI Automation to toggle Windows Task View. Keep Task view enabled in Windows taskbar settings. Smooth leaves room for the bar while Task View is open. To hide the button in Smooth, go to *Settings → Bar and islands → Bar → Apps*.
+- In a managed Smooth Shell session, **Win+Tab** and the button next to Start toggle the enabled Smooth Task View module. Click the desktop to dismiss it. Otherwise the button uses Windows UI Automation and requires Task view in Windows taskbar settings. Hide the Smooth button under *Settings → Bar and islands → Bar → Apps*.
 - Night light and casting have no public interface, so those tiles open the page Windows has for them.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
   Alt+Tab behave as usual there.

@@ -232,7 +232,7 @@ impl App {
             }),
             Act::ChooseIcon(id) => {
                 self.close(false);
-                jobs::choose_icon(&self.link, id);
+                jobs::choose_icon(&self.link, id, self.to.index.as_ref().map(|i| i.picker()));
             }
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
@@ -594,6 +594,13 @@ impl App {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
+            Act::ShellSettings(tab) => {
+                if let Some(exe) = smooth_platform::shell_modules::manager() {
+                    if let Err(e) = std::process::Command::new(exe).arg("--tab").arg(tab.to_string()).spawn() {
+                        eprintln!("Smooth Shell: {e}");
+                    }
+                }
+            }
             Act::Url(u) => {
                 self.expect();
                 self.close(false);
@@ -730,11 +737,11 @@ impl App {
             }
             Act::KeepSettings => {
                 self.close(false);
-                jobs::keep_settings(&self.link, self.st.cfg.clone());
+                jobs::keep_settings(&self.link, self.st.cfg.clone(), self.to.index.as_ref().map(|i| i.picker()));
             }
             Act::LoadSettings => {
                 self.close(false);
-                jobs::load_settings(&self.link);
+                jobs::load_settings(&self.link, self.to.index.as_ref().map(|i| i.picker()));
             }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };

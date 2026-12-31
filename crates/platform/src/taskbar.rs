@@ -246,6 +246,9 @@ pub fn hide(strict: bool, done: impl FnOnce() + Send + 'static) {
 }
 
 fn hide_once(strict: bool) -> Watch {
+    if crate::shell_modules::session() && explorer_bars().is_empty() {
+        return Watch::Off;
+    }
     // At logon an absent Explorer would report a bogus initial auto-hide state.
     if strict && !hidden() && explorer_bars().is_empty() {
         return Watch::WaitingForExplorer;
@@ -373,19 +376,30 @@ pub fn work_area(monitor: isize) -> Option<(i32, i32, i32, i32)> {
 }
 
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
+const RESERVE: PCWSTR = w!("Smooth.WorkArea.1");
 pub struct Strip {
     hwnd: isize,
+    standalone: bool,
 }
 impl Strip {
     pub fn new(hwnd: isize, message: u32) -> Strip {
+        if crate::shell_modules::session() && explorer_bars().is_empty() {
+            return Strip { hwnd, standalone: true };
+        }
         ask(move |_| {
             let mut d = data(crate::util::hwnd(hwnd));
             d.uCallbackMessage = message;
             unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
         });
-        Strip { hwnd }
+        Strip { hwnd, standalone: false }
     }
     pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
+        if self.standalone {
+            // Recovery owns the reservation and can undo it even if the bar crashes.
+            let value = if top { -height } else { height };
+            let _ = unsafe { SetPropW(crate::util::hwnd(self.hwnd), RESERVE, Some(HANDLE(value as isize as _))) };
+            return;
+        }
         let rc = strip_rect(m, top, height);
         let edge = if top { ABE_TOP } else { ABE_BOTTOM };
         let hwnd = self.hwnd;
@@ -401,6 +415,10 @@ impl Strip {
 impl Drop for Strip {
     fn drop(&mut self) {
         let h = self.hwnd;
+        if self.standalone {
+            let _ = unsafe { RemovePropW(crate::util::hwnd(h), RESERVE) };
+            return;
+        }
         ask(move |_| {
             unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(h))) };
         });

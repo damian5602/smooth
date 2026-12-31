@@ -1,6 +1,6 @@
 //! File names from Smooth's built-in index or Windows Search.
 mod index;
-pub use index::{Index, Progress};
+pub use index::{Index, PickerSearch, Progress};
 
 use windows::core::*;
 use windows::Storage::Search::*;

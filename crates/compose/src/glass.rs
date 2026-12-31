@@ -236,6 +236,10 @@ impl Glass {
         Ok(())
     }
 
+    pub fn live_ready(&self) -> bool {
+        self.live.borrow().as_ref().is_some_and(|p| p.ready())
+    }
+
     pub fn refract(&self, shape: Shape, settings: bool, live: bool) -> Result<()> {
         if let Some(p) = self.live.borrow().as_ref() {
             p.shape.set(live.then_some(shape));

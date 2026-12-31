@@ -863,7 +863,22 @@ impl App {
                 return;
             }
         }
-        if self.st.cfg.bar.wheel_desktops && matches!(slot, Slot::Bar(_)) && !smooth_platform::keys::busy() {
+        let island = match self.screens[n].surface(slot).map(|s| &s.what) {
+            Some(What::Island(i)) => Some(*i),
+            _ => None,
+        };
+        if island == Some(Island::Pill) && self.st.activities().nth(1).is_some() {
+            self.turned += delta;
+            let steps = self.turned / 120;
+            if steps != 0 {
+                self.turned %= 120;
+                self.st.cycle_pill(steps);
+                self.dirty |= topic::PILL;
+                self.hide_tip();
+            }
+            return;
+        }
+        if self.st.cfg.bar.wheel_desktops && island.is_some() && !smooth_platform::keys::busy() {
             self.turned += delta;
             let steps = self.turned / 120;
             self.turned %= 120;
@@ -872,17 +887,8 @@ impl App {
             }
             return;
         }
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
-        if bar {
-            if slot == Slot::Bar(Island::Pill) && self.st.activities().count() > 1 {
-                self.turned += delta;
-                let steps = self.turned / 120;
-                if steps != 0 {
-                    self.turned %= 120;
-                    self.st.cycle_pill(steps);
-                    self.dirty |= topic::PILL;
-                    self.hide_tip();
-                }
+        if matches!(island, Some(Island::Pill | Island::Status)) {
+            if !self.st.cfg.bar.wheel_volume {
                 return;
             }
             // Fine wheels send many small steps.
@@ -1343,6 +1349,10 @@ impl App {
         };
         match k {
             Key::Win => toggle(self, What::Start, true),
+            Key::TaskView => self.act(Act::TaskView, self.keyboard()),
+            Key::TaskManager => util::thread("task-manager", || {
+                util::open("taskmgr.exe");
+            }),
             Key::SystemMenu => {
                 let monitor = self.here();
                 let menu = What::Menu(Menu::System);

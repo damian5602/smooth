@@ -84,6 +84,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Assistant => (g::HOME, "Home Assistant"),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Shell => (g::WINDOW, "Smooth Shell"),
         Page::About => (g::INFO, tr("About")),
     }
 }
@@ -592,8 +593,12 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
+            l.toggle(island_name(Island::Status), tr("Show on the bar"), cfg.bar.show_status, |c| c.bar.show_status ^= true);
             l.toggle(tr("Manual island positions"), tr("Keep apps centered and place other islands anywhere on the bar"), cfg.bar.free_layout, |c| c.bar.free_layout ^= true);
             l.toggle(tr("Switch desktops"), tr("Mouse wheel over the bar"), cfg.bar.wheel_desktops, |c| c.bar.wheel_desktops ^= true);
+            l.toggle(&format!("{} · {}", tr("Volume"), tr("Mouse wheel over the bar")), &format!("{} · {}", tr("Pill"), island_name(Island::Status)), cfg.bar.wheel_volume, |c| {
+                c.bar.wheel_volume ^= true
+            });
             l.toggle(tr("Lock island positions"), tr("Prevent islands from being dragged"), cfg.bar.locked, |c| c.bar.locked ^= true);
             if cfg.bar.free_layout && !cfg.bar.positions.is_empty() {
                 l.button(tr("Reset island positions"), "", tr("Reset"), Act::Set(Rc::new(|c| c.bar.positions.clear())));
@@ -975,11 +980,19 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
+        Page::Shell => {
+            l.section("Smooth Shell");
+            if smooth_platform::shell_modules::manager().is_some() {
+                l.button(tr("General"), "Desktop · Task View · File Picker · Arke · Argus", tr("Open"), Act::ShellSettings(0));
+                l.button(tr("Appearance"), "Glass", tr("Open"), Act::ShellSettings(1));
+                l.button(tr("Version"), "GitHub", tr("Open"), Act::ShellSettings(2));
+                l.button(tr("Start with Windows"), "Smooth Shell · Explorer", tr("Open"), Act::ShellSettings(3));
+            } else {
+                l.button("damian5602/smooth-shell", "GitHub", tr("Open"), Act::Url("https://github.com/damian5602/smooth-shell".into()));
+            }
+        }
         Page::About => {
             l.section(smooth_core::APP);
-            if let Some(path) = smooth_platform::shell_modules::manager() {
-                l.button("Smooth Shell", "", tr("Open"), Act::Url(path.to_string_lossy().into_owned()));
-            }
             let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));

@@ -644,7 +644,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         post(Event::Balloon { hwnd: r.hwnd, title: r.title.clone(), body: r.info.clone() });
                     }
                 }
-                let through = forward(m, w, l);
+                let standalone = explorer().is_none() && crate::shell_modules::session();
+                let through = if standalone { LRESULT(0) } else { forward(m, w, l) };
                 let mut ok = through;
                 let mut events = vec![];
                 let mut ask = vec![];
@@ -658,14 +659,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                         }
-                        None if r.what == MODIFY && through.0 != 0 => {
+                        None if r.what == MODIFY && (through.0 != 0 || standalone) => {
                             if adopt(&mut host.icons, &r, image) {
+                                if standalone {
+                                    ok = LRESULT(1);
+                                }
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             } else if r.hwnd != 0 && host.asked.again(r.hwnd) {
                                 ask.push(r.hwnd);
                             }
-                            // Allow the sender to retry with its complete registration.
-                            ok = LRESULT(0);
+                            // An incomplete modification needs a fresh registration.
+                            if !standalone {
+                                ok = LRESULT(0);
+                            }
                         }
                         None => {}
                     }

@@ -315,9 +315,9 @@ impl Overlay {
         let mut style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         style.capture = self.style.capture.take();
         self.style = style;
-        // Preserve contours behind Glass, especially at the low end of the blur slider.
+        // Keep small slider changes visible even at the low end.
         let blur = st.cfg.look.blur as f32;
-        self.style.blur = if st.cfg.look.glass_theme { blur * blur * 0.0025 } else { blur * 0.35 } * self.scale;
+        self.style.blur = blur * if st.cfg.look.glass_theme { 0.25 } else { 0.35 } * self.scale;
         self.redo(st, motion)
     }
 
@@ -346,6 +346,24 @@ impl Overlay {
 
     pub fn glass_frames(&self) -> Option<u64> {
         self.style.capture.as_ref().map(|c| c.frames.get())
+    }
+
+    pub fn glass_mode(&self) -> Option<isize> {
+        self.style.capture.as_ref().map(|cap| if cap.recording() { 2 } else { 1 })
+    }
+
+    pub fn glass_module_count(&self) -> usize {
+        self.style.capture.as_ref().map_or(0, |cap| cap.module_count())
+    }
+
+    pub fn glass_islands(&self) -> usize {
+        self.bar.iter().filter(|(_, s)| s.glass.live_ready()).count()
+    }
+
+    pub fn module_glass(&self, h: isize) {
+        if let Some(cap) = &self.style.capture {
+            cap.module(h, self.m.id, self.style.blur, smooth_platform::shell_modules::visual);
+        }
     }
 
     pub fn capture_deadline(&self) -> Option<Instant> {
@@ -397,9 +415,13 @@ impl Overlay {
                 self.capture_retry = Some((look.recording_glass, now + Duration::from_millis(16)));
                 return if changed { self.redo(st, motion) } else { Ok(()) };
             }
-            let Ok(capture) = smooth_compose::live::Capture::start(&self.gfx, self.m.id, (self.m.x, self.m.y), self.show, self.settings_hwnd(), self.hdr, look.recording_glass) else {
-                self.capture_retry = Some((look.recording_glass, now + Duration::from_secs(5)));
-                return self.redo(st, motion);
+            let capture = match smooth_compose::live::Capture::start(&self.gfx, self.m.id, (self.m.x, self.m.y), self.show, self.settings_hwnd(), self.hdr, look.recording_glass) {
+                Ok(cap) => cap,
+                Err(err) => {
+                    eprintln!("Glass capture startup: {err:?}");
+                    self.capture_retry = Some((look.recording_glass, now + Duration::from_secs(5)));
+                    return self.redo(st, motion);
+                }
             };
             capture.limit(look.glass_fps);
             if game && !motion.reduced {
@@ -1160,6 +1182,9 @@ impl Overlay {
         }
         soon(self.thumbs_at);
         soon(self.capture_deadline());
+        if let Some(cap) = &self.style.capture {
+            soon(cap.expire_modules(now));
+        }
         let panels = &self.panels;
         self.fading_drags.retain(|(v, t)| {
             if now >= *t {
@@ -1293,6 +1318,62 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual integration with visible WPF modules in an isolated Smooth profile"]
+    fn shared_module_glass() {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let home = std::path::PathBuf::from(std::env::var_os("SMOOTH_HOME").unwrap());
+        assert!(home.join("test-profile").is_file());
+        let e = crate::ui::tests::Easel::new();
+        register_once();
+        let host = win::host().unwrap();
+        let m = smooth_platform::util::monitors().into_iter().find(|m| m.primary).unwrap();
+        let mut st = crate::ui::tests::state();
+        st.cfg.look.glass_theme = true;
+        st.cfg.look.live_refraction = true;
+        st.cfg.look.glass = smooth_core::config::Glass::Live;
+        let mut o = Overlay::new(&e.gfx, &st, &m).unwrap();
+        o.side = Side::Here;
+        o.style.blur = 1.1;
+        let since = Instant::now();
+        let mut last = since;
+        let mut hits = 0;
+        let mut painted = false;
+        while since.elapsed().as_secs() < 90 && !home.join("stop").exists() {
+            let recording = !home.join("gpu").exists();
+            if o.style.capture.is_none() || st.cfg.look.recording_glass != recording {
+                st.cfg.look.recording_glass = recording;
+                o.sync_capture(&st, Motion::default(), true, false).unwrap();
+                win::glass_mode(host, o.glass_mode().unwrap_or(0));
+            }
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            while let Some(ev) = win::next() {
+                if let win::Ev::ModuleGlass(h) = ev {
+                    o.module_glass(h);
+                    hits += 1;
+                }
+            }
+            if let Some(cap) = &o.style.capture {
+                cap.expire_modules(Instant::now());
+                if last.elapsed().as_millis() > 500 {
+                    let count = cap.module_count();
+                    painted |= count > 0 && cap.frames.get() > 0;
+                    eprintln!("mode={} requests={hits} panes={count} frames={} failed={}", if recording { "recording" } else { "gpu" }, cap.frames.get(), cap.failed.get());
+                    last = Instant::now();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        win::destroy(host);
+        assert!(painted);
+    }
+
+    #[test]
     #[ignore = "uses the primary monitor and Windows capture permissions"]
     fn failed_gpu_session_restarts_and_can_switch_source() {
         let e = crate::ui::tests::Easel::new();
@@ -1306,6 +1387,38 @@ mod tests {
         o.side = Side::Here;
         let sync = |o: &mut Overlay, st: &State| o.sync_capture(st, Motion::default(), true, false).unwrap();
         sync(&mut o, &st);
+        o.refresh(&st, Motion::default(), &Shown::default(), views::topic::ALL).unwrap();
+        let wait_for_bar = |o: &Overlay| {
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            let cap = o.style.capture.as_ref().unwrap();
+            let start = Instant::now();
+            while o.glass_islands() < o.bar.len() && !cap.failed.get() && start.elapsed() < Duration::from_secs(3) {
+                unsafe {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            assert!(!cap.recording() && cap.frames.get() > 0 && !cap.failed.get());
+            assert!(!o.bar.is_empty());
+            assert_eq!(o.glass_islands(), o.bar.len());
+        };
+        wait_for_bar(&o);
+        for _ in 0..2 {
+            st.game_monitor = Some(m.id);
+            sync(&mut o, &st);
+            assert!(o.style.capture.is_none());
+            st.game_monitor = None;
+            sync(&mut o, &st);
+            wait_for_bar(&o);
+            eprintln!("Resumed Glass border required: {:?}", o.glass_border_required());
+        }
+        st.cfg.look.blur = 80;
+        o.restyle(&st, Motion::default(), false, None).unwrap();
+        wait_for_bar(&o);
         o.style.capture.as_ref().unwrap().failed.set(true);
         sync(&mut o, &st);
         assert!(o.style.capture.is_none());

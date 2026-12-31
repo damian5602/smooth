@@ -266,6 +266,7 @@ pub struct Bar {
     pub drop_shadow: bool,
     pub pill_shadow: bool,
     pub wheel_desktops: bool,
+    pub wheel_volume: bool,
     /// Caps Lock, Num Lock and another sound output show for a moment.
     pub changes: bool,
     /// Keys for the music while it is pointed at.
@@ -276,6 +277,7 @@ pub struct Bar {
     pub lyrics: bool,
     pub priorities: Vec<Activity>,
     pub low_battery: bool,
+    pub show_status: bool,
     pub printers: Vec<Printer>,
     pub hide_offline_printers: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -372,7 +374,7 @@ impl Bar {
     }
     /// Whether an island that is on the bar is on that of this screen too.
     pub fn islands(&self) -> impl Iterator<Item = Island> + '_ {
-        self.order.iter().copied()
+        self.order.iter().copied().filter(|i| self.show_status || *i != Island::Status)
     }
     pub fn is_on(&self, i: Island, screen: &str) -> bool {
         self.screens.get(screen).is_none_or(|s| !s.without.contains(&i))
@@ -677,6 +679,7 @@ impl Default for Bar {
             progress: false,
             lyrics: false,
             wheel_desktops: false,
+            wheel_volume: false,
             pill_hover: true,
             notch: false,
             notch_delay_ms: 200,
@@ -689,6 +692,7 @@ impl Default for Bar {
             pill_shadow: true,
             priorities: Activity::ALL.to_vec(),
             low_battery: true,
+            show_status: true,
             printers: vec![],
             hide_offline_printers: true,
             pins: None,
@@ -1047,6 +1051,15 @@ mod tests {
     }
 
     #[test]
+    fn hiding_status_preserves_its_position() {
+        let mut cfg = Config::parse("[bar]\nshow_status = false");
+        let order = cfg.bar.order.clone();
+        assert!(order.contains(&Island::Status) && !cfg.bar.islands().any(|i| i == Island::Status));
+        cfg.bar.show_status = true;
+        assert_eq!(cfg.bar.islands().collect::<Vec<_>>(), order);
+    }
+
+    #[test]
     fn neutral_gpu_glass_keeps_controls_and_opacity() {
         let mut cfg = Config::parse("[look]\nglass_theme = true\nlive_refraction = true");
         assert!(cfg.look.glass_accent);
@@ -1190,6 +1203,15 @@ mod tests {
         q.toggle(Cast);
         assert_eq!(q.tiles, [Sound, Network, Quiet, Cast]);
     }
+    #[test]
+    fn wheel_volume_is_opt_in_and_independent_of_desktops() {
+        let mut c = Config::parse("[bar]\nwheel_desktops = true");
+        assert!(!c.bar.wheel_volume);
+        c.bar.wheel_volume = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.bar.wheel_volume && saved.bar.wheel_desktops);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

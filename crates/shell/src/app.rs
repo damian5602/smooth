@@ -511,6 +511,8 @@ impl App {
             "strict_taskbar": !self.run.trial && st.cfg.general.strict_taskbar,
             "glass_hdr": self.screens.iter().map(|s|s.hdr).collect::<Vec<_>>(),
             "glass_frames": self.screens.iter().map(|s|s.glass_frames()).collect::<Vec<_>>(),
+            "glass_islands": self.screens.iter().map(|s|s.glass_islands()).collect::<Vec<_>>(),
+            "glass_module_windows": self.screens.iter().map(|s|s.glass_module_count()).collect::<Vec<_>>(),
             "glass_recording": self.st.cfg.look.recording_glass,
             "glass_border_required": self.screens.iter().map(|s|s.glass_border_required()).collect::<Vec<_>>(),
             "cs2":st.cs2.map(|_|match st.cs2_status{
@@ -638,6 +640,7 @@ impl App {
             failed |= s.sync_capture(&self.st, motion, self.visible, settings).is_err();
             failed |= s.refresh(&self.st, motion, &self.shown, dirty).is_err();
         }
+        win::glass_mode(self.host, self.screens.iter().find_map(|s| s.glass_mode()).unwrap_or(0));
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
         if failed && self.gfx.recover() {
             for s in &mut self.screens {
@@ -793,6 +796,11 @@ impl App {
                 }
             }
             Tick::Minute => {
+                if keys::TASK_MANAGER.load(Relaxed) != (!self.run.trial && os::shell_modules::argus_shortcut())
+                    || keys::TASK_VIEW.load(Relaxed) != (!self.run.trial && os::shell_modules::task_view_shortcut())
+                {
+                    self.take_keys();
+                }
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
                 self.remind(was);
                 // Also runs at startup and after wake. Never request elevation here.
@@ -1079,6 +1087,21 @@ impl App {
 
     fn event(&mut self, e: Ev) {
         match e {
+            Ev::ShellShortcuts => self.take_keys(),
+            Ev::DesktopClick => {
+                // Smooth Desktop deliberately never takes foreground focus.
+                os::shell_modules::dismiss_task_view();
+                if self.panel().is_some_and(in_the_middle) {
+                    self.close_menu();
+                } else {
+                    self.close(false);
+                }
+            }
+            Ev::ModuleGlass(h) => {
+                for screen in &self.screens {
+                    screen.module_glass(h);
+                }
+            }
             Ev::SettingsMoved(h, x, y) => {
                 if let Some(s) = self.screens.iter_mut().find(|s| s.settings_hwnd() == Some(h)) {
                     s.settings_moved(x, y);
@@ -1476,10 +1499,15 @@ impl App {
             }
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::Hidden(h)) => {
+                if self.st.wins.iter().any(|w| w.hwnd == h) {
+                    self.after(Tick::Windows, 40);
+                }
+            }
             Msg::Windows(wins::Change::Foreground(h)) => {
                 self.tray_foreground(false);
                 self.task_view_changed(h);
-                if self.game {
+                if self.game || smooth_platform::shell_modules::session() {
                     self.after(Tick::Windows, 40);
                 }
             }
@@ -1499,13 +1527,8 @@ impl App {
             Msg::Downloads(report) => {
                 if st.cfg.alerts.downloads {
                     if st.downloads != report.active {
-                        let transition = st.downloads.first().zip(report.active.first()).and_then(|(old, new)| {
-                            let (from, to) = (st.progress(0), new.percent? as f32 / 100.);
-                            (st.look.animations && old.source == new.source && old.name == new.name && to > from && to < 1.).then_some((Instant::now(), from, to))
-                        });
-                        st.pill_transition = transition;
-                        st.downloads = report.active;
-                        if transition.is_some() {
+                        st.set_downloads(report.active);
+                        if st.pill_transition.is_some() {
                             self.after(Tick::DownloadFrame, 25);
                         }
                         self.dirty |= topic::PILL | topic::DOWNLOADS;
@@ -2188,6 +2211,10 @@ impl App {
         let on = !self.run.trial && !self.game;
         let win_only = !self.run.trial && self.game && g.win_key;
         keys::WIN_ONLY.store(win_only, Relaxed);
+        let task_manager = !self.run.trial && os::shell_modules::argus_shortcut();
+        keys::TASK_MANAGER.store(task_manager, Relaxed);
+        let task_view = !self.run.trial && os::shell_modules::task_view_shortcut();
+        keys::TASK_VIEW.store(task_view, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
@@ -2198,7 +2225,7 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.bar.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        if task_manager || task_view || win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -3423,8 +3450,7 @@ impl App {
         }
         if was.alerts.downloads != now.alerts.downloads {
             self.to.downloads = None;
-            self.st.downloads.clear();
-            self.st.pill_transition = None;
+            self.st.set_downloads(Vec::new());
             self.st.download_notices.clear();
             if self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Download { .. })) {
                 self.st.toast = None;

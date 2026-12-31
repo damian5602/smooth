@@ -83,7 +83,7 @@ struct Track {
     steam_total: Option<u64>,
     steam_rate: Option<(i64, u64)>,
     write_base: Option<(u32, u64)>,
-    estimate: Option<f64>,
+    estimated_fraction: Option<f64>,
 }
 
 impl Download {
@@ -103,21 +103,32 @@ fn percent(fraction: f64) -> f64 {
 impl Track {
     fn display(&self, elapsed: u64) -> Download {
         let mut d = self.item.clone();
+        let network = self.steam_rate.filter(|(at, _)| (0..=150).contains(&(util::local_now() - at))).map(|(_, speed)| speed);
+        let mut fraction = self.fraction.unwrap_or(0.);
         if d.source == STEAM {
-            if let Some(percent) = self.estimate {
-                d.estimated = true;
-                d.percent = Some(percent);
+            if let Some(mut projected) = self.estimated_fraction.filter(|_| d.phase == Phase::Download) {
+                // Disk writes include unpacking. Never credit more than the network could have delivered.
+                if let (Some(speed), Some(total)) = (network, self.steam_total.filter(|&n| n > 0)) {
+                    projected = projected.min(fraction + speed as f64 * elapsed.min(90) as f64 / total as f64);
+                }
+                if projected > fraction {
+                    fraction = projected;
+                    d.estimated = true;
+                    d.percent = Some(percent(fraction).min(99.99));
+                }
             }
             d.eta = d.eta.and_then(|s| (s > elapsed as i64).then_some(s - elapsed as i64));
         }
         if let Some(total) = self.steam_total {
-            let done = (total as f64 * self.fraction.unwrap_or(0.)) as u64;
+            let done = (total as f64 * fraction).round() as u64;
             d.bytes = Some((done, total));
             // Journal batches can be many seconds apart. Do not treat a whole batch as one poll's traffic.
-            if let Some((_, speed)) = self.steam_rate.filter(|(at, _)| (0..=150).contains(&(util::local_now() - at))) {
+            if let Some(speed) = network {
                 d.speed = Some(speed);
                 let remaining = total.saturating_sub(done);
-                d.eta = (speed > 0 && remaining > 0).then(|| remaining.div_ceil(speed).saturating_sub(elapsed.min(90)).clamp(1, i64::MAX as u64) as i64);
+                // A projected byte count already includes time since the checkpoint.
+                let countdown = if d.estimated { 0 } else { elapsed.min(90) };
+                d.eta = (speed > 0 && remaining > 0).then(|| remaining.div_ceil(speed).saturating_sub(countdown).clamp(1, i64::MAX as u64) as i64);
             } else if self.rate > 0. && elapsed < 16 {
                 d.speed = Some((self.rate * total as f64) as u64);
             }
@@ -145,7 +156,7 @@ impl Track {
         self.fraction = Some(fraction);
         self.changed = now;
         self.write_base = None;
-        self.estimate = None;
+        self.estimated_fraction = None;
         self.item.percent = Some(if self.item.hundredths() { percent(fraction) } else { (fraction * 100. + 1e-8).floor() });
         let seconds = ((1. - fraction) / self.rate).ceil() as i64;
         self.item.eta = (1..=604800).contains(&seconds).then_some(seconds);
@@ -174,7 +185,7 @@ impl Transfers {
             steam_total: None,
             steam_rate: None,
             write_base: None,
-            estimate: None,
+            estimated_fraction: None,
         });
         if (track.item.name.is_empty() || track.item.name == id) && !name.is_empty() && name != id {
             track.item.name = name.chars().filter(|c| !c.is_control()).take(120).collect();
@@ -708,6 +719,24 @@ mod tests {
         t.steam_manifest(&manifest(256, 100));
         t.steam_line("[ts] AppID 12 update canceled : Disk Write Failure");
         assert!(t.notices[1].1);
+    }
+
+    #[test]
+    fn steam_progress_and_eta_share_the_network_budget() {
+        let mut t = Transfers::default();
+        t.steam_line("[ts] AppID 12 update started : download 10000000/100000000, store 0/0");
+        let track = t.active.values_mut().next().unwrap();
+        track.steam_rate = Some((util::local_now(), 1_000_000));
+        track.estimated_fraction = Some(0.6);
+        let d = track.display(5);
+        assert_eq!((d.bytes, d.percent, d.eta), (Some((15_000_000, 100_000_000)), Some(15.), Some(85)));
+        assert!(d.estimated);
+        track.steam_rate = Some((util::local_now(), 0));
+        let d = track.display(6);
+        assert_eq!((d.percent, d.eta, d.estimated), (Some(10.), None, false));
+        track.item.phase = Phase::Installing;
+        track.steam_rate = Some((util::local_now(), 1_000_000));
+        assert!(!track.display(7).estimated);
     }
 
     #[test]

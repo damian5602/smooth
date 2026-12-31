@@ -45,6 +45,8 @@ enum Work {
     Stop,
 }
 
+pub type PickerSearch = Box<dyn Fn(String) -> Option<Vec<String>> + Send>;
+
 pub struct Index {
     tx: Sender<Work>,
     stop: Option<Arc<OwnedHandle>>,
@@ -89,6 +91,23 @@ impl Index {
             });
         });
         index
+    }
+
+    pub fn picker(&self) -> PickerSearch {
+        let tx = self.tx.clone();
+        Box::new(move |query| {
+            let (send, receive) = channel();
+            tx.send(Work::Query(
+                query,
+                1200,
+                Box::new(move |hits| {
+                    let _ = send.send(hits);
+                }),
+            ))
+            .ok()?;
+            let hits = receive.recv_timeout(Duration::from_secs(2)).ok()?;
+            Some(hits.into_iter().map(|h| h.path).collect())
+        })
     }
 
     pub fn forget(self) {

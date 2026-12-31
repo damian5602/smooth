@@ -739,30 +739,30 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
 }
 
 /// Let the user choose a picture for an app.
-pub fn choose_icon(link: &Link, id: String) {
+pub fn choose_icon(link: &Link, id: String, index: Option<os::files::PickerSearch>) {
     let link = link.clone();
     thread("icon", move || {
-        if let Some(p) = crate::pick::picture() {
+        if let Some(p) = crate::pick::picture(index) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
 }
 
 /// Write the settings into a file the user chooses.
-pub fn keep_settings(link: &Link, mut cfg: Config) {
+pub fn keep_settings(link: &Link, mut cfg: Config, index: Option<os::files::PickerSearch>) {
     cfg.use_local(&Config::default());
     let link = link.clone();
     thread("settings", move || {
-        if let Some(p) = crate::pick::settings(true) {
+        if let Some(p) = crate::pick::settings(true, index) {
             link.send(Msg::Kept(cfg.save(Path::new(&p)).map_err(|e| e.to_string())));
         }
     });
 }
 /// Read them from such a file.
-pub fn load_settings(link: &Link) {
+pub fn load_settings(link: &Link, index: Option<os::files::PickerSearch>) {
     let link = link.clone();
     thread("settings", move || {
-        if let Some(p) = crate::pick::settings(false) {
+        if let Some(p) = crate::pick::settings(false, index) {
             link.send(Msg::Loaded(std::fs::read_to_string(p).ok().and_then(|t| Config::given(&t)).map(Box::new)));
         }
     });
