@@ -207,6 +207,8 @@ pub struct Manifest {
     #[serde(default)]
     pub island: Vec<Tab>,
     #[serde(default)]
+    pub standalone: bool,
+    #[serde(default)]
     pub i18n: BTreeMap<String, Translation>,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -254,6 +256,10 @@ fn color(s: &str) -> Option<Color> {
 }
 
 impl Manifest {
+    pub fn provides_card(&self) -> bool {
+        !self.standalone && self.island.is_empty()
+    }
+
     pub fn needs_endpoint(&self) -> bool {
         self.caldav
     }
@@ -427,6 +433,7 @@ pub fn replacement(old: &Manifest, version: Version, bytes: &[u8]) -> bool {
         && m.caldav == old.caldav
         && m.calendar == old.calendar
         && m.island == old.island
+        && m.standalone == old.standalone
         && Version::parse(&m.version) == Some(version)
         && Version::parse(&old.version).is_some_and(|v| v < version)
 }
@@ -442,6 +449,7 @@ pub fn manifest(text: &str) -> Option<Manifest> {
         return None;
     }
     if !repository(&m.repository)
+        || m.standalone && (!m.island.is_empty() || m.inbox || m.calendar || m.credentials || m.style.is_some())
         || m.inbox && (m.calendar || m.credentials || !m.island.is_empty())
         || (m.caldav && !(m.calendar && m.credentials))
         || Version::parse(&m.version).is_none_or(|v| v.to_string() != m.version)
@@ -535,7 +543,7 @@ impl Catalog {
     pub fn pill<'a>(&'a self, settings: &Settings) -> Option<&'a str> {
         let mut active = None;
         for (id, (manifest, widget)) in &self.items {
-            let Some(p) = settings.items.get(id).filter(|p| p.enabled && manifest.island.is_empty()) else { continue };
+            let Some(p) = settings.items.get(id).filter(|p| p.enabled && manifest.provides_card()) else { continue };
             match p.pill {
                 PillMode::Pinned if widget.is_some() || manifest.calendar || manifest.inbox && !p.sender.is_empty() => return Some(id),
                 PillMode::Automatic if active.is_none() && widget.as_ref().is_some_and(|w| w.percent.is_some_and(|v| v < 100) || w.unread.unwrap_or(0) > 0) => active = Some(id.as_str()),
@@ -548,7 +556,7 @@ impl Catalog {
     /// A click may outlive the snapshot that supplied its button.
     pub fn press(&self, settings: &mut Settings, id: &str, target: &str, key: &str) -> bool {
         let Some((m, Some(w))) = self.items.get(id) else { return false };
-        if m.inbox || w.target != target || !w.actions.iter().any(|a| a.key == key) {
+        if !m.provides_card() || m.inbox || w.target != target || !w.actions.iter().any(|a| a.key == key) {
             return false;
         }
         let Some(p) = settings.items.get_mut(id).filter(|p| p.enabled) else { return false };
@@ -591,6 +599,23 @@ impl Catalog {
 mod tests {
     use super::*;
     const BASE: &str = "repository='demo/calendar'\nversion='1.0.0'\nname='Calendar'";
+
+    #[test]
+    fn standalone_does_not_claim_a_card_or_change_mode_on_update() {
+        let text = format!("{BASE}\nstandalone=true");
+        let m = manifest(&text).unwrap();
+        assert!(!m.provides_card());
+        for extra in ["calendar=true", "inbox=true", "credentials=true", "island=['clock']"] {
+            assert!(manifest(&format!("{text}\n{extra}")).is_none());
+        }
+        let next = BASE.replace("1.0.0", "1.1.0");
+        assert!(!replacement(&m, Version::parse("1.1.0").unwrap(), next.as_bytes()));
+        let mut c = Catalog::default();
+        c.items.insert("test".into(), (m, widget(r#"{"summary":"old"}"#)));
+        let s = serde_json::from_str(r#"{"items":{"test":{"enabled":true,"pill":"pinned","window":true}}}"#).unwrap();
+        assert_eq!(c.pill(&s), None);
+        assert!(c.island(&s).is_none());
+    }
 
     #[test]
     fn pill_is_opt_in_and_returns_to_active_progress_after_unpinning() {

@@ -143,6 +143,7 @@ A manifest needs its own checksum even if there is no data file. Hash every data
 | `tags`, `screenshots` | Up to 10 tags of 24 characters and 6 PNG basenames such as `overview.png`. Reserved for discovery. This build has no store or gallery. |
 | `[[options]]` | Up to eight unique ID-like keys. A label can have 48 characters. Omit `choices` for a switch or use 2–4 labels of up to 12 characters. |
 | `calendar`, `credentials`, `caldav` | Optional flags. CalDAV requires the other two. Use only `calendar` for an ordinary ICS provider. |
+| `standalone` | Enable settings and updates for a separately started app with its own UI. Smooth creates no card, Pill entry, floating window or shared island tab. Incompatible with layouts, inbox, calendar, credentials and card styles. |
 | `inbox` | An optional host-rendered count for the notification sender selected by the user. Mutually exclusive with calendar, credentials and layout flags. |
 | `island` | An ordered list for a layout. Cannot be combined with calendar or credential flags. |
 
@@ -163,6 +164,22 @@ border = "#2c5063"
 ```
 
 Users choose the palette in the expanded row. Smooth falls back to its own colours if text contrast is below 4.5:1. High contrast takes precedence. Animation speed, motion style and disabled animations follow Smooth.
+
+## Use an independent window owned by the add-on
+
+Set `standalone = true` in the manifest for a companion that draws its own interface. Smooth still validates the manifest and stores options. It neither installs nor starts an executable. Start the companion separately and have it read `items.<id>.enabled` and `options` from `addons.json`. Hide its windows and stop processing when disabled. This mode does not consume a widget snapshot. Changing between a card and a standalone app requires reinstallation.
+
+```toml
+name = "Independent panel"
+repository = "example/panel"
+version = "1.0.0"
+standalone = true
+
+[[options]]
+key = "appearance"
+label = "Appearance"
+choices = ["Original", "Smooth"]
+```
 
 ## Show a card in the Pill or a separate window
 

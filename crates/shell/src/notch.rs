@@ -61,7 +61,7 @@ fn cards(st: &State) -> Vec<Card> {
         list.push(Card { tab: Tab::Weather, id: "builtin:weather".into(), name: tr("Weather").into(), summary: bar::degrees(st, w.temp), detail: widgets::sky_name(w.sky).into(), percent: None });
     }
     for (id, (manifest, _)) in &st.catalog.items {
-        if manifest.island.is_empty() && st.addons.items.get(id).is_some_and(|p| p.enabled) {
+        if manifest.provides_card() && st.addons.items.get(id).is_some_and(|p| p.enabled) {
             list.extend(provider(st, id));
         }
     }
@@ -405,7 +405,7 @@ fn window_mode(st: &State, id: &str) -> Option<island::Mode> {
     }
     let prefs = st.addons.items.get(id)?;
     let (m, _) = st.catalog.items.get(id)?;
-    (prefs.enabled && prefs.window && m.island.is_empty()).then_some(island::Mode::WINDOW)
+    (prefs.enabled && prefs.window && m.provides_card()).then_some(island::Mode::WINDOW)
 }
 
 impl App {
@@ -482,7 +482,14 @@ mod tests {
         st.pal = Palette::new(false, smooth_core::color::rgb(0x115577), 0.63);
         assert_eq!(card_palette(&st, "builtin:clock"), st.pal);
         assert_eq!(card_palette(&st, "file"), st.pal);
+        let standalone = manifest("name='Panel'\nversion='1.0.0'\nrepository='example/panel'\nstandalone=true").unwrap();
+        st.catalog.items.insert("panel".into(), (standalone, None));
+        let p = st.addons.items.entry("panel".into()).or_default();
+        p.enabled = true;
+        p.window = true;
+        assert!(window_mode(&st, "panel").is_none());
         let list = cards(&st);
+        assert!(!list.iter().any(|c| c.id == "panel"));
         assert_eq!(list.len(), 6);
         assert_eq!(list[island::activity(&list, true)].id, "file");
         let prefs = st.addons.items.get_mut("profile").unwrap();

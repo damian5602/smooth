@@ -543,7 +543,9 @@ fn addons(l: &mut List) {
             Install::Saving => l.note(tr("Fetching the new version")),
             Install::Preview(p) if smooth_core::addons::github(url) == Some(&p.manifest.repository) => {
                 let m = &p.manifest;
-                let mut features = if m.inbox {
+                let mut features = if m.standalone {
+                    vec![tr("App")]
+                } else if m.inbox {
                     vec![tr("App"), tr("Notifications")]
                 } else if m.island.is_empty() {
                     vec![tr("Notifications")]
@@ -635,7 +637,7 @@ fn addons(l: &mut List) {
                 }
             }
         };
-        if manifest.island.is_empty() {
+        if manifest.provides_card() {
             use smooth_core::addons::PillMode::*;
             let choice = |name: &str, mode| {
                 let id = id.clone();
@@ -821,7 +823,7 @@ fn addons(l: &mut List) {
         if manifest.credentials && prefs.enabled && !manifest.needs_endpoint() {
             l.button(tr("Save or replace password"), &credential_target(id).unwrap(), tr("Credential Manager"), Act::Credential(id.clone(), None));
         }
-        if manifest.island.is_empty() && !manifest.inbox {
+        if manifest.provides_card() && !manifest.inbox {
             l.switch(tr("Notifications"), manifest.name(), prefs.notifications, change(Rc::new(|p| p.notifications = !p.notifications)));
         }
         if !manifest.caldav {

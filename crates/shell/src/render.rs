@@ -105,7 +105,7 @@ pub fn run(args: &[String]) -> Result<()> {
         if matches!(name, "pill-addon" | "addon-window") {
             quiet(&mut st);
             let (id, (m, w)) = st.catalog.items.iter_mut().next().ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
-            if !m.island.is_empty() {
+            if !m.provides_card() {
                 return Err(windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG));
             }
             if m.inbox {

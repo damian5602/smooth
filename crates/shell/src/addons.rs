@@ -119,7 +119,7 @@ fn scan(dir: &Path, enabled: &BTreeSet<String>, cached: &BTreeMap<String, Arc<Ca
             catalog.conflicts.push((id.into(), other.into()));
             continue;
         }
-        let widget = if enabled.contains(id) && m.island.is_empty() && !m.inbox {
+        let widget = if enabled.contains(id) && m.provides_card() && !m.inbox {
             if m.needs_endpoint() {
                 let meta = path.with_extension("collections.json");
                 if let Some(data) = verified(&meta, 512 << 10).and_then(|(bytes, _)| addons::collections(&bytes)) {
