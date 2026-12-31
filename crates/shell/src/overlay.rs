@@ -423,7 +423,14 @@ impl Overlay {
         }
     }
     fn whole_screen(&self) -> (f32, f32) {
-        (self.m.w as f32, self.m.h as f32)
+        (self.m.w as f32, (self.m.h - self.bottom_inset()) as f32)
+    }
+    fn bottom_inset(&self) -> i32 {
+        if self.edge == Edge::Bottom {
+            self.system_inset.max(self.addon_inset)
+        } else {
+            0
+        }
     }
     /// A place on this screen as the bar sees it, in units of the interface.
     pub fn seat(&self, r: Rect) -> Seat {
@@ -506,7 +513,7 @@ impl Overlay {
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
         let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::PILL_H) * self.scale).round() as i32);
-        (r.left, r.top, r.right, r.bottom)
+        (r.left, r.top - self.bottom_inset(), r.right, r.bottom - self.bottom_inset())
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;
@@ -1450,7 +1457,8 @@ impl Overlay {
             || self.held.is_some()
             || self.target.iter().flatten().any(|f| f.at().is_some());
         let furthest = self.bar.iter().map(|b| self.seat(b.1.rect).far()).fold(self.depth, f32::max);
-        let rest = (!open).then(|| ((furthest + REACH) * self.scale).ceil() as i32);
+        // Seats use the raised edge, but the compositor window is pinned to the physical monitor.
+        let rest = (!open).then(|| self.bottom_inset() + ((furthest + REACH) * self.scale).ceil() as i32);
         let full = if self.edge.upright() { self.m.w } else { self.m.h };
         let left = self.bar.iter().map(|b| b.1.glass.left(now)).max().unwrap_or_default();
         let h = |still| smooth_core::layout::show_height(self.reach, rest, full, still);

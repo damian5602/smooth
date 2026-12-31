@@ -726,11 +726,10 @@ impl App {
     fn refresh(&mut self, dirty: u32) {
         let mut failed = false;
         let mut whole = dirty == topic::ALL;
+        let dirty = if self.sync_status() { dirty | topic::KEYBOARD } else { dirty };
         let dock = self.dock_bounds();
         for s in &mut self.screens {
             s.dock_addon(&self.st, dock);
-        }
-        for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
@@ -1336,6 +1335,7 @@ impl App {
                 }
                 self.after(Tick::Cover, 1500);
             }
+            Ev::AddonStatus(h) => self.register_status(h),
             Ev::AddonDock(h) => self.addon_dock(h),
             Ev::Strip => {
                 for s in &mut self.screens {

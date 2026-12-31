@@ -20,6 +20,7 @@ pub struct Runtime {
     again: bool,
     pub prompting: bool,
     dock: Option<(isize, String)>,
+    status: BTreeMap<String, isize>,
     told: Option<Instant>,
 }
 
@@ -262,36 +263,102 @@ fn add(dir: &Path, p: &Package) -> Option<()> {
     result.ok()
 }
 
+// Resolve the add-on from the running executable, never from an ID supplied in a message.
+fn owner(h: isize) -> Option<String> {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(util::hwnd(h), Some(&mut pid));
+    }
+    let path = util::process_path(pid)?;
+    let dir = Path::new(&path).parent()?.strip_prefix(file("addons")).ok()?;
+    let id = dir.parent()?.to_str()?;
+    (dir.file_name()? == "bin" && addons::valid_id(id)).then(|| id.to_owned())
+}
+fn status_icon(h: isize, host: isize) -> Option<char> {
+    use windows::{core::w, Win32::UI::WindowsAndMessaging::GetPropW};
+    let hwnd = util::hwnd(h);
+    unsafe {
+        if GetPropW(hwnd, w!("SmoothStatusHost")).0 as isize != host {
+            return None;
+        }
+        let icon = GetPropW(hwnd, w!("SmoothStatusIcon")).0 as usize;
+        (0xe000..=0xf8ff).contains(&icon).then(|| char::from_u32(icon as u32))?
+    }
+}
+fn status_message(h: isize, host: isize, action: isize) {
+    use windows::Win32::{
+        Foundation::{LPARAM, WPARAM},
+        UI::WindowsAndMessaging::{PostMessageW, WM_APP},
+    };
+    unsafe {
+        let _ = PostMessageW(Some(util::hwnd(h)), WM_APP + 5, WPARAM(host as usize), LPARAM(action));
+    }
+}
 impl App {
-    // A standalone program may request space for its own visible window. Never trust a supplied size or path.
-    pub fn addon_dock(&mut self, h: isize) {
-        use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
-        if self.addons.dock.as_ref().is_none_or(|(old, _)| *old != h) {
-            let mut pid = 0;
-            unsafe {
-                GetWindowThreadProcessId(util::hwnd(h), Some(&mut pid));
+    fn standalone(&self, id: &str) -> bool {
+        self.st.addons.items.get(id).is_some_and(|p| p.enabled) && self.st.catalog.items.get(id).is_some_and(|(m, _)| m.standalone)
+    }
+    pub fn register_status(&mut self, h: isize) {
+        // Registration can arrive before the first asynchronous catalog scan.
+        if let Some(id) = owner(h).filter(|_| status_icon(h, self.link_host()).is_some()) {
+            self.st.status_buttons.remove(&id);
+            if let Some(old) = self.addons.status.insert(id, h).filter(|old| *old != h) {
+                if status_icon(old, self.link_host()).is_some() {
+                    status_message(old, self.link_host(), 0);
+                }
             }
-            let Some(exe) = util::process_path(pid) else { return };
-            let Some(bin) = Path::new(&exe).parent() else { return };
-            let Some((id, _)) =
-                self.st.catalog.items.iter().find(|(id, (m, _))| m.standalone && self.st.addons.items.get(*id).is_some_and(|p| p.enabled) && file("addons").join(id).join("bin") == bin)
-            else {
-                return;
-            };
-            self.addons.dock = Some((h, id.clone()));
+        }
+        self.dirty |= topic::KEYBOARD;
+    }
+    pub fn sync_status(&mut self) -> bool {
+        use smooth_core::config::{Island, Symbol};
+        if self.addons.status.is_empty() && self.st.status_buttons.is_empty() {
+            return false;
+        }
+        let host = self.link_host();
+        let visible = self.st.cfg.status.shows(Symbol::Clock) && self.screens.iter().any(|s| s.m.primary && self.st.islands_on(s.m.id).any(|i| i == Island::Status));
+        let mut changed = false;
+        self.addons.status.retain(|id, h| {
+            let icon = status_icon(*h, host);
+            let show = visible && self.st.addons.items.get(id).is_some_and(|p| p.enabled) && self.st.catalog.items.get(id).is_some_and(|(m, _)| m.standalone);
+            if let Some(icon) = icon.filter(|_| show) {
+                if self.st.status_buttons.get(id) != Some(&icon) {
+                    self.st.status_buttons.insert(id.clone(), icon);
+                    status_message(*h, host, 1);
+                    changed = true;
+                }
+            } else if self.st.status_buttons.remove(id).is_some() {
+                if icon.is_some() {
+                    status_message(*h, host, 0);
+                }
+                changed = true;
+            }
+            icon.is_some()
+        });
+        changed
+    }
+    pub fn toggle_status(&self, id: &str) {
+        if let Some(&h) = self.addons.status.get(id) {
+            let host = self.link_host();
+            if self.st.status_buttons.contains_key(id) && self.standalone(id) && status_icon(h, host).is_some() {
+                status_message(h, host, 2);
+            }
+        }
+    }
+    pub fn addon_dock(&mut self, h: isize) {
+        if self.addons.dock.as_ref().is_none_or(|(old, _)| *old != h) {
+            let Some(id) = owner(h).filter(|id| self.standalone(id)) else { return };
+            self.addons.dock = Some((h, id));
         }
         self.dirty |= topic::VIEW;
     }
-
     pub fn dock_bounds(&mut self) -> Option<windows::Win32::Foundation::RECT> {
         use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
         let (handle, id) = self.addons.dock.as_ref()?;
         let h = util::hwnd(*handle);
         let mut r = Default::default();
-        if self.st.addons.items.get(id).is_some_and(|p| p.enabled)
-            && self.st.catalog.items.get(id).is_some_and(|(m, _)| m.standalone)
-            && unsafe { IsWindowVisible(h).as_bool() && GetPropW(h, w!("SmoothDockHost")).0 as isize == self.link_host() && GetWindowRect(h, &mut r).is_ok() }
-        {
+        if self.standalone(id) && unsafe { IsWindowVisible(h).as_bool() && GetPropW(h, w!("SmoothDockHost")).0 as isize == self.link_host() && GetWindowRect(h, &mut r).is_ok() } {
             return Some(r);
         }
         self.addons.dock = None;

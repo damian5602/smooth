@@ -704,6 +704,7 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Here => jobs::here(&self.link),
+            Act::AddonStatus(id) => self.toggle_status(&id),
             Act::AddonButton(id, target, key) => {
                 if self.st.catalog.press(&mut self.st.addons, &id, &target, &key) {
                     self.unsaved.addons = true;

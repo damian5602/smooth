@@ -258,6 +258,7 @@ pub enum Act {
     None,
     Addon(Rc<dyn Fn(&mut smooth_core::addons::Settings)>),
     AddonButton(String, String, String),
+    AddonStatus(String),
     Credential(String, Option<String>),
     InstallAddon,
     AddonDetails(Option<String>),
@@ -626,6 +627,7 @@ impl TrayDrag {
 pub struct State {
     pub addons: smooth_core::addons::Settings,
     pub catalog: smooth_core::addons::Catalog,
+    pub status_buttons: BTreeMap<String, char>,
     pub install_addon: crate::addons::Install,
     pub expanded_addon: Option<String>,
     pub expanded_accounts: HashSet<String>,
@@ -877,6 +879,7 @@ impl State {
         State {
             addons: Default::default(),
             catalog: Default::default(),
+            status_buttons: Default::default(),
             install_addon: Default::default(),
             expanded_addon: None,
             expanded_accounts: HashSet::new(),

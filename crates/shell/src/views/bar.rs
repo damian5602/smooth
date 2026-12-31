@@ -754,6 +754,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 f.sized(&time, &like, 13.5, 600, c.text);
             });
+            for (id, icon) in &st.status_buttons {
+                let Some((manifest, _)) = st.catalog.items.get(id) else { continue };
+                let label = manifest.name();
+                chunk(f, label, String::new(), Some(label.into()), Act::AddonStatus(id.clone()), &mut |f| f.icon(*icon, 15.0, c.dim));
+            }
             f.gap(6.0);
             return;
         }
@@ -1953,6 +1958,33 @@ mod tests {
                 assert!(dot.off > 0.0 && dot.far() <= icon.off + 0.01, "{edge:?} {size}: {dot:?} {icon:?}");
                 assert!(icon.off + big > icon.far(), "it grows away from the edge");
             }
+        }
+    }
+
+    #[test]
+    fn standalone_status_buttons_are_independent_clock_neighbours() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let ctx = screen(1080.);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let easel = Easel::new();
+        for (id, glyph) in [("keys", g::KEYBOARD), ("vpn", g::SHIELD)] {
+            let manifest = smooth_core::addons::manifest(&format!("name='{id}'\nrepository='demo/{id}'\nversion='1.0.0'\nstandalone=true")).unwrap();
+            st.catalog.items.insert(id.into(), (manifest, None));
+            st.status_buttons.insert(id.into(), glyph);
+        }
+        for edge in [Edge::Bottom, Edge::Left] {
+            st.cfg.bar.edge = edge;
+            let bounds = size(&st, &sh, ctx, Island::Status);
+            let out = easel.draw(&st, ctx, bounds, |ui| draw(ui, Island::Status));
+            let buttons: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::AddonStatus(_))).collect();
+            assert_eq!(buttons.len(), 2);
+            assert_eq!(buttons[0].label, "keys");
+            assert_eq!(buttons[1].label, "vpn");
+            let (a, b) = (buttons[0].r, buttons[1].r);
+            assert!(a.right() <= b.x || a.bottom() <= b.y);
+            assert!(b.right() <= bounds.0 && b.bottom() <= bounds.1);
         }
     }
 

@@ -87,6 +87,7 @@ pub enum Ev {
     /// Explorer reported that appbar positions changed (`ABN_POSCHANGED`).
     Strip,
     AddonDock(isize),
+    AddonStatus(isize),
     /// The session ends; keep what must be kept.
     Ending,
     /// Another instance was started with this request.
@@ -383,6 +384,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             // ABN_POSCHANGED (1): Explorer recalculated the work area; check our strip.
             // ABN_FULLSCREENAPP (2) and friends: look at the windows again.
+            m if m == WM_APP + 4 => push(Ev::AddonStatus(w.0 as isize)),
             m if m == WM_APP + 3 => push(Ev::AddonDock(w.0 as isize)),
             STRIP if w.0 == 1 => push(Ev::Strip),
             STRIP => push(Ev::Shell(4, 0)),
@@ -502,6 +504,7 @@ pub fn host() -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
+        SetPropW(h, w!("SmoothAddonStatusV1"), Some(HANDLE(1 as _)))?;
         SetPropW(h, w!("SmoothAddonDockV1"), Some(HANDLE(1 as _)))?;
         if !listen(id(h)) {
             let _ = RegisterShellHookWindow(h);
