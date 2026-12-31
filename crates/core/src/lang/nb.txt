@@ -956,4 +956,5 @@ Add-ons = Tillegg
 Save or replace password = Lagre eller erstatt passord
 Conflict = Konflikt
 Last sync = Siste synkronisering
+Pending actions = Ventende handlinger
 Allow actions = Tillat handlinger

@@ -75,6 +75,10 @@ pub struct Preferences {
     pub sender: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<ActionRequest>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<ActionRequest>,
+    #[serde(skip)]
+    pub completed: Option<ActionRequest>,
     pub notifications: bool,
     pub custom_style: bool,
     pub options: BTreeMap<String, u8>,
@@ -115,8 +119,15 @@ impl Collection {
     }
 }
 
+pub const MAX_PENDING: usize = 16;
+
 fn request_id() -> String {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_string()
+    // Two clicks may arrive in the same Windows clock tick.
+    static LAST: std::sync::Mutex<u128> = std::sync::Mutex::new(0);
+    let mut last = LAST.lock().unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    *last = now.max(*last + 1);
+    last.to_string()
 }
 
 impl Account {
@@ -156,6 +167,15 @@ pub fn collections(bytes: &[u8]) -> Option<Collections> {
 }
 
 impl Preferences {
+    pub fn accepts_actions(&self) -> bool {
+        self.enabled && !self.block_actions && self.pending.len() < MAX_PENDING
+    }
+
+    pub fn clear_actions(&mut self) {
+        self.action = None;
+        self.pending.clear();
+        self.completed = None;
+    }
     pub fn collection(&self, source: &str) -> Option<&Collection> {
         self.accounts.iter().filter(|a| !a.paused).flat_map(|a| &a.calendars).find(|c| c.enabled && c.id == source)
     }
@@ -219,6 +239,8 @@ pub struct Manifest {
     pub standalone: bool,
     /// Optional panel attached by the user to an existing surface.
     pub panel: Option<Island>,
+    #[serde(default)]
+    pub queued_actions: bool,
     #[serde(default)]
     pub i18n: BTreeMap<String, Translation>,
     #[serde(default)]
@@ -422,7 +444,7 @@ struct Reply {
 impl Widget {
     pub fn reply(&self, p: &Preferences, lang: &str) -> Option<(bool, &str)> {
         let reply = self.reply.as_ref()?;
-        let action = p.action.as_ref()?;
+        let action = p.completed.as_ref().or(p.action.as_ref())?;
         (p.enabled && p.panel && !p.block_actions && action.target == self.target && action.request == reply.request).then(|| (reply.ok, reply.i18n.get(lang).unwrap_or(&reply.message).as_str()))
     }
 
@@ -500,6 +522,7 @@ pub fn replacement(old: &Manifest, version: Version, bytes: &[u8]) -> bool {
         && m.island == old.island
         && m.standalone == old.standalone
         && m.panel == old.panel
+        && m.queued_actions == old.queued_actions
         && old.options.iter().all(|before| {
             m.options
                 .iter()
@@ -540,6 +563,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, &'static str> {
         return Err("TOML");
     }
     if !repository(&m.repository)
+        || m.queued_actions && (!m.provides_card() || m.inbox || m.calendar)
         || m.panel.is_some_and(|i| {
             !m.provides_card()
                 || m.inbox
@@ -665,6 +689,29 @@ impl Catalog {
         active
     }
 
+    /// Only a verified reply for the head advances a provider's queue.
+    pub fn acknowledge(&self, settings: &mut Settings) -> bool {
+        let mut changed = false;
+        for (id, (m, widget)) in &self.items {
+            let Some(p) = settings.items.get_mut(id) else { continue };
+            if !p.enabled || p.block_actions || m.queued_actions && p.action.is_some() || !m.queued_actions && !p.pending.is_empty() {
+                changed |= p.action.is_some() || !p.pending.is_empty();
+                p.clear_actions();
+                continue;
+            }
+            let Some(w) = widget else { continue };
+            let Some(head) = p.pending.first() else { continue };
+            if head.target != w.target || p.pending.len() > MAX_PENDING {
+                p.clear_actions();
+                changed = true;
+            } else if w.reply.as_ref().is_some_and(|r| r.request == head.request) {
+                p.completed = Some(p.pending.remove(0));
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// A click may outlive the snapshot that supplied its button.
     pub fn press(&self, settings: &mut Settings, id: &str, target: &str, key: &str) -> bool {
         let Some((m, Some(w))) = self.items.get(id) else { return false };
@@ -674,11 +721,17 @@ impl Catalog {
         let Some(p) = settings.items.get_mut(id).filter(|p| p.enabled) else { return false };
         let panel = p.panel && m.panel.is_some();
         let row = panel && w.rows.iter().filter_map(|r| r.button.as_ref()).any(|b| b.key == key);
-        if p.block_actions || !row && !w.actions.iter().any(|a| a.key == key) {
+        if !p.accepts_actions() || !row && !w.actions.iter().any(|a| a.key == key) {
             return false;
         }
         let values = m.options.iter().filter(|o| panel && o.inline).map(|o| (o.key.clone(), o.value(p))).collect();
-        p.action = Some(ActionRequest { key: key.into(), target: target.into(), request: request_id(), values });
+        let request = ActionRequest { key: key.into(), target: target.into(), request: request_id(), values };
+        p.completed = None;
+        if m.queued_actions {
+            p.pending.push(request);
+        } else {
+            p.action = Some(request);
+        }
         true
     }
 
@@ -688,12 +741,8 @@ impl Catalog {
         (m.panel.is_some() && p.enabled && p.panel).then_some((m, w.as_ref()?, p))
     }
 
-    pub fn panel_owner<'a>(&'a self, settings: &Settings, slot: Island) -> Option<&'a str> {
-        self.items.iter().find_map(|(id, (m, _))| (m.panel == Some(slot) && settings.items.get(id).is_some_and(|p| p.enabled && p.panel)).then_some(id.as_str()))
-    }
-
-    pub fn attached<'a>(&'a self, settings: &Settings, slot: Island) -> Option<&'a str> {
-        self.panel_owner(settings, slot).filter(|id| self.panel(settings, id).is_some())
+    pub fn attached<'a>(&'a self, settings: &'a Settings, slot: Island) -> impl Iterator<Item = &'a str> {
+        self.items.iter().filter_map(move |(id, (m, w))| (m.panel == Some(slot) && w.is_some() && settings.items.get(id).is_some_and(|p| p.enabled && p.panel)).then_some(id.as_str()))
     }
 
     pub fn island<'a>(&'a self, settings: &'a Settings) -> Option<(&'a Manifest, &'a Preferences)> {
@@ -803,7 +852,7 @@ mod tests {
         let p = s.items.get_mut("queue").unwrap();
         p.panel = true;
         p.options = BTreeMap::from([("limit".into(), 50), ("mode".into(), 255), ("other".into(), 20)]);
-        assert_eq!(c.attached(&s, Island::Network), Some("queue"));
+        assert_eq!(c.attached(&s, Island::Network).next(), Some("queue"));
         assert!(!c.press(&mut s, "queue", "old", "pause-video"));
         assert!(press(&mut s));
         let p = s.items.get_mut("queue").unwrap();
@@ -812,6 +861,65 @@ mod tests {
         assert!(!press(&mut s));
         assert!(!c.press(&mut s, "queue", "queue-42", "apply"));
     }
+    #[test]
+    fn queued_clicks_survive_reload_and_only_the_head_can_finish() {
+        let mut c = Catalog::default();
+        let m = manifest(&format!("{BASE}\nqueued_actions=true\npanel='network'")).unwrap();
+        let w = widget(include_str!("../../../examples/addons/queue/data/queue.json"));
+        c.items.insert("test".into(), (m, w));
+        let mut s = Settings::default();
+        let p = s.items.entry("test".into()).or_default();
+        p.enabled = true;
+        p.panel = true;
+        for key in ["pause-video", "pause-assets"] {
+            assert!(c.press(&mut s, "test", "queue-42", key));
+        }
+        let mut s: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        let p = &s.items["test"];
+        assert!(p.action.is_none());
+        let first = p.pending[0].request.clone();
+        let second = p.pending[1].request.clone();
+        assert_ne!(first, second);
+        let mut reply = |request: &str, ok| {
+            let w = c.items.get_mut("test").unwrap().1.as_mut().unwrap();
+            w.reply = Some(Reply { request: request.into(), ok, message: "Result".into(), i18n: BTreeMap::new() });
+            c.acknowledge(&mut s)
+        };
+        assert!(!reply(&second, true));
+        assert!(reply(&first, false));
+        assert!(!reply(&first, false));
+        assert!(reply(&second, true));
+        let (_, w, p) = c.panel(&s, "test").unwrap();
+        assert!(p.pending.is_empty());
+        assert_eq!(w.reply(p, "en"), Some((true, "Result")));
+        assert!(!c.acknowledge(&mut s));
+    }
+
+    #[test]
+    fn full_queues_apply_backpressure_and_invalidated_jobs_cannot_replay() {
+        let mut c = Catalog::default();
+        let m = manifest(&format!("{BASE}\nqueued_actions=true")).unwrap();
+        assert!(!replacement(&m, Version(1, 1, 0), BASE.replace("1.0.0", "1.1.0").as_bytes()));
+        assert!(manifest(&format!("{BASE}\nqueued_actions=true\ninbox=true")).is_none());
+        let w = widget(r#"{"summary":"file","target":"file-7","actions":[{"key":"pause","label":"Pause"}]}"#);
+        c.items.insert("test".into(), (m, w));
+        let mut s = Settings::default();
+        s.items.entry("test".into()).or_default().enabled = true;
+        for _ in 0..MAX_PENDING {
+            assert!(c.press(&mut s, "test", "file-7", "pause"));
+        }
+        assert!(!c.press(&mut s, "test", "file-7", "pause"));
+        let pending = &s.items["test"].pending;
+        assert_eq!(pending.iter().map(|a| &a.request).collect::<BTreeSet<_>>().len(), MAX_PENDING);
+        c.items.get_mut("test").unwrap().1.as_mut().unwrap().target = "file-8".into();
+        assert!(c.acknowledge(&mut s));
+        assert!(s.items["test"].pending.is_empty());
+        assert!(c.press(&mut s, "test", "file-8", "pause"));
+        s.items.get_mut("test").unwrap().block_actions = true;
+        assert!(c.acknowledge(&mut s));
+        assert!(s.items["test"].pending.is_empty());
+    }
+
     #[test]
     fn panel_replies_match_only_the_current_permitted_request_and_target() {
         let json = r#"{"summary":"file","target":"file-7","reply":{"request":"123","ok":false,"message":"File moved","i18n":{"pl":"Przeniesiono plik"}}}"#;
@@ -840,7 +948,7 @@ mod tests {
     }
 
     #[test]
-    fn losing_an_attachment_never_hides_another_providers_card() {
+    fn attachments_share_an_island_and_skip_unavailable_panels() {
         let mut c = Catalog::default();
         let mut s = Settings::default();
         for id in ["first", "second"] {
@@ -850,12 +958,13 @@ mod tests {
             p.enabled = true;
             p.panel = true;
         }
-        assert_eq!(c.attached(&s, Island::Network), Some("first"));
+        assert_eq!(c.attached(&s, Island::Network).collect::<Vec<_>>(), ["first", "second"]);
+        assert!(c.attached(&s, Island::Disk).next().is_none());
         assert!(c.panel(&s, "second").is_some());
         c.items.get_mut("first").unwrap().1 = None;
-        assert!(c.attached(&s, Island::Network).is_none());
-        s.items.get_mut("first").unwrap().enabled = false;
-        assert_eq!(c.attached(&s, Island::Network), Some("second"));
+        assert_eq!(c.attached(&s, Island::Network).collect::<Vec<_>>(), ["second"]);
+        s.items.get_mut("second").unwrap().enabled = false;
+        assert!(c.attached(&s, Island::Network).next().is_none());
     }
 
     #[test]

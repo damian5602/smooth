@@ -707,6 +707,7 @@ impl App {
             Act::AddonStatus(id) => self.toggle_status(&id),
             Act::AddonButton(id, target, key) => {
                 if self.st.catalog.press(&mut self.st.addons, &id, &target, &key) {
+                    self.dirty |= topic::VIEW | topic::PILL;
                     self.unsaved.addons = true;
                     self.after(Tick::Save, 0);
                 }

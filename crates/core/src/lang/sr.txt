@@ -958,4 +958,5 @@ Add-ons = Dodaci
 Save or replace password = Sačuvaj ili zameni lozinku
 Conflict = Сукоб
 Last sync = Последња синхронизација
+Pending actions = Радње на чекању
 Allow actions = Дозволи радње

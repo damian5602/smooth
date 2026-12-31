@@ -1,4 +1,4 @@
-//! Optional second page for an island. All controls belong to Smooth.
+//! Optional provider pages for an island. All controls belong to Smooth.
 use crate::{state::*, ui::*};
 use smooth_core::{
     addons::{Manifest, Widget},
@@ -28,9 +28,24 @@ pub fn tabs(ui: &mut Ui, a: &mut Rect, id: &str, slot: Island, selected: bool) {
     if slot == Island::Pill {
         ui.text(m.name(), r, 16., 600, ui.c.text);
     } else {
-        let native = Act::Open(What::Widget(slot));
-        let extra = Act::Open(What::AddonPanel(id.into(), slot));
-        ui.segments(r, &[(super::settings::island_name(slot).into(), !selected, native), (m.name().into(), selected, extra)]);
+        let panels: Vec<_> = ui.st.catalog.attached(&ui.st.addons, slot).collect();
+        let open = |key: &str| Act::Open(What::AddonPanel(key.into(), slot));
+        let mut items = vec![(super::settings::island_name(slot).into(), !selected, Act::Open(What::Widget(slot)))];
+        if panels.len() > 2 {
+            let at = panels.iter().position(|key| *key == id).unwrap_or(0);
+            let n = panels.len();
+            for (index, glyph, hint) in [((at + 1) % n, g::RIGHT, tr("Next")), ((at + n - 1) % n, g::LEFT, tr("Previous"))] {
+                let key = panels[index];
+                let name = ui.st.catalog.items[key].0.name();
+                ui.icon_button(r.cut_right(32.).center(30., 30.), glyph, hint, open(key)).detail = name.into();
+            }
+            items.push((m.name().into(), selected, open(id)));
+        } else {
+            for key in panels {
+                items.push((ui.st.catalog.items[key].0.name().into(), selected && key == id, open(key)));
+            }
+        }
+        ui.segments(r, &items);
     }
 }
 pub fn draw(ui: &mut Ui, id: &str, slot: Island) {
@@ -42,7 +57,13 @@ pub fn draw(ui: &mut Ui, id: &str, slot: Island) {
     };
     tabs(ui, &mut a, id, slot, true);
     let (title, detail, _) = w.text(language_code());
-    ui.text(title, a.cut_top(25.), 15., 600, ui.c.text);
+    let mut heading = a.cut_top(25.);
+    if !p.pending.is_empty() {
+        let mut count = heading.cut_right(74.);
+        ui.p.icon(g::CLOCK, count.cut_left(18.), 12., ui.c.dim);
+        ui.right(&format!("{} / {}", p.pending.len(), smooth_core::addons::MAX_PENDING), count, 12., 500, ui.c.text);
+    }
+    ui.text(title, heading, 15., 600, ui.c.text);
     let mut line = a.cut_top(22.);
     if let Some((ok, message)) = w.reply(p, language_code()) {
         ui.p.icon(if ok { g::CHECK } else { g::INFO }, line.cut_left(20.), 13., ui.c.text);
@@ -51,7 +72,7 @@ pub fn draw(ui: &mut Ui, id: &str, slot: Island) {
         ui.text(detail, line, 12., 400, ui.c.dim);
     }
     a.cut_top(10.);
-    if !p.block_actions && !w.actions.is_empty() {
+    if p.accepts_actions() && !w.actions.is_empty() {
         let r = a.cut_bottom(35.);
         a.cut_bottom(10.);
         for (i, (text, act)) in st.provider_buttons(id).into_iter().enumerate() {
@@ -73,7 +94,7 @@ pub fn body(ui: &mut Ui, id: &str) {
         ui.card(r);
         let mut q = r.inset(13., 8.);
         let (title, detail) = row.text(language_code());
-        if let Some(b) = row.button.as_ref().filter(|_| !p.block_actions) {
+        if let Some(b) = row.button.as_ref().filter(|_| p.accepts_actions()) {
             let width = (ui.p.measure(b.text(), 12.5, 500) + 28.).min(q.w * 0.42);
             let act = Act::AddonButton(id.to_owned(), w.target.clone(), b.key.clone());
             ui.button(q.cut_right(width).center(width, 32.), None, b.text(), Kind::Normal, act).detail = title.into();

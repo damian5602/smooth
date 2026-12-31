@@ -957,4 +957,5 @@ Add-ons = Extensions
 Save or replace password = Enregistrer ou remplacer le mot de passe
 Conflict = Conflit
 Last sync = Dernière synchronisation
+Pending actions = Actions en attente
 Allow actions = Autoriser les actions

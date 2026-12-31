@@ -951,4 +951,5 @@ Add-ons = Doplňky
 Save or replace password = Uložit nebo nahradit heslo
 Conflict = Konflikt
 Last sync = Poslední synchronizace
+Pending actions = Čekající akce
 Allow actions = Povolit akce

@@ -957,4 +957,5 @@ Add-ons = Dodatki
 Save or replace password = Shrani ali zamenjaj geslo
 Conflict = Spor
 Last sync = Zadnja sinhronizacija
+Pending actions = Čakajoča dejanja
 Allow actions = Dovoli dejanja

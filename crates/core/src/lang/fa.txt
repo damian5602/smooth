@@ -960,4 +960,5 @@ Add-ons = افزونه‌ها
 Save or replace password = ذخیره یا جایگزینی گذرواژه
 Conflict = تداخل
 Last sync = آخرین همگام‌سازی
+Pending actions = عملیات در انتظار
 Allow actions = اجازهٔ انجام عملیات

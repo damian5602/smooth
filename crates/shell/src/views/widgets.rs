@@ -54,7 +54,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
                 }
                 _ => (300.0, 200.0),
             };
-            if st.catalog.attached(&st.addons, *i).is_some() {
+            if st.catalog.attached(&st.addons, *i).next().is_some() {
                 (width, (height + 44.).min(max))
             } else {
                 (width, height)
@@ -96,7 +96,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Widget(i) => *i,
         _ => return,
     };
-    if let Some(id) = st.catalog.attached(&st.addons, i) {
+    if let Some(id) = st.catalog.attached(&st.addons, i).next() {
         super::addon_panel::tabs(ui, &mut a, id, i, false);
     }
     match i {
@@ -802,6 +802,39 @@ mod tests {
     use super::*;
     use crate::ui::tests::Easel;
     use smooth_core::feeds::{Day, Sky, Weather};
+
+    #[test]
+    fn provider_tabs_keep_the_native_view_and_wrap_in_both_directions() {
+        use smooth_core::addons::{manifest, widget};
+        let easel = Easel::new();
+        let mut st = example();
+        let ctx = Ctx { apps: 1, monitor: 1, w: 1920., h: 1080. };
+        let draw_tabs = |state: &State, view: What| {
+            let out = easel.draw(state, ctx, size(state, ctx, &What::Widget(Island::Network)), |ui| super::super::draw(ui, &view));
+            let mut ids = Vec::new();
+            for spot in &out.spots {
+                match &spot.act {
+                    Act::Open(What::Widget(Island::Network)) => ids.push("network".to_owned()),
+                    Act::Open(What::AddonPanel(id, Island::Network)) => ids.push(id.clone()),
+                    _ => {}
+                }
+            }
+            ids.sort();
+            ids
+        };
+        for id in ["a", "b", "c", "d"] {
+            let m = manifest(&format!("name='{id}'\nversion='1.0.0'\nrepository='demo/{id}'\npanel='network'")).unwrap();
+            st.catalog.items.insert(id.into(), (m, widget(r#"{"summary":"file"}"#)));
+            let p = st.addons.items.entry(id.into()).or_default();
+            p.enabled = true;
+            p.panel = true;
+            if id == "b" {
+                assert_eq!(draw_tabs(&st, What::Widget(Island::Network)), ["a", "b", "network"]);
+            }
+        }
+        assert_eq!(draw_tabs(&st, What::Widget(Island::Network)), ["a", "b", "d", "network"]);
+        assert_eq!(draw_tabs(&st, What::AddonPanel("d".into(), Island::Network)), ["a", "c", "d", "network"]);
+    }
 
     #[test]
     fn attached_queue_preserves_the_native_panel_and_checks_permissions() {

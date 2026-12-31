@@ -955,4 +955,5 @@ Add-ons = Complementos
 Save or replace password = Guardar ou substituir a palavra-passe
 Conflict = Conflito
 Last sync = Última sincronização
+Pending actions = Ações pendentes
 Allow actions = Permitir ações

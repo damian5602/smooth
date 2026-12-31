@@ -592,7 +592,14 @@ fn addons(l: &mut List) {
         let prefs = settings.items.get(id).unwrap_or(&off);
         let change = |f: Rc<dyn Fn(&mut Preferences)>| {
             let id = id.clone();
-            Act::Addon(Rc::new(move |s| f(s.items.entry(id.clone()).or_default())))
+            Act::Addon(Rc::new(move |s| {
+                let p = s.items.entry(id.clone()).or_default();
+                let attached = p.panel;
+                f(p);
+                if !p.enabled || p.block_actions || attached && !p.panel {
+                    p.clear_actions();
+                }
+            }))
         };
         let open = st.expanded_addon.as_ref() == Some(id);
         let source = format!("{} · {} · API {}", manifest.repository, manifest.version, manifest.api);
@@ -658,29 +665,16 @@ fn addons(l: &mut List) {
             l.switch(tr("New window"), manifest.name(), prefs.window, change(Rc::new(|p| p.window = !p.window)));
         }
         if let Some(slot) = manifest.panel {
-            let owner = st.catalog.panel_owner(settings, slot).filter(|other| *other != id && slot != Island::Pill);
-            if let Some(other) = owner {
-                l.note(&format!("{} · {} · {}", tr("Conflict"), island_name(slot), other));
-            }
-            if owner.is_none() || prefs.panel {
-                l.switch(tr("Show on the bar"), island_name(slot), prefs.panel, change(Rc::new(|p| p.panel = !p.panel)));
-            }
+            l.switch(tr("Show on the bar"), island_name(slot), prefs.panel, change(Rc::new(|p| p.panel = !p.panel)));
             if st.catalog.panel(settings, id).is_some() {
                 l.button(manifest.name(), island_name(slot), tr("Open"), Act::Open(What::AddonPanel(id.clone(), Island::Pill)));
             }
         }
         if manifest.provides_card() && !manifest.inbox && !manifest.calendar {
-            l.switch(
-                tr("Allow actions"),
-                manifest.name(),
-                !prefs.block_actions,
-                change(Rc::new(|p| {
-                    p.block_actions = !p.block_actions;
-                    if p.block_actions {
-                        p.action = None;
-                    }
-                })),
-            );
+            l.switch(tr("Allow actions"), manifest.name(), !prefs.block_actions, change(Rc::new(|p| p.block_actions = !p.block_actions)));
+        }
+        if !prefs.pending.is_empty() {
+            l.note(&format!("{} · {} / {}", tr("Pending actions"), prefs.pending.len(), smooth_core::addons::MAX_PENDING));
         }
         if manifest.inbox {
             let mut senders = std::collections::BTreeMap::new();

@@ -67,9 +67,15 @@ pub fn title(st: &State, w: &What) -> String {
         What::Start => tr("Start").into(),
         What::AddonPanel(id, _) => st.catalog.panel(&st.addons, id).map_or_else(
             || tr("Add-ons").into(),
-            |(m, w, p)| match w.reply(p, smooth_core::i18n::language_code()) {
-                Some((_, message)) => format!("{}, {message}", m.name()),
-                None => m.name().into(),
+            |(m, w, p)| {
+                let mut title = m.name().to_owned();
+                if !p.pending.is_empty() {
+                    title.push_str(&format!(", {} {} / {}", tr("Pending actions"), p.pending.len(), smooth_core::addons::MAX_PENDING));
+                }
+                if let Some((_, message)) = w.reply(p, smooth_core::i18n::language_code()) {
+                    title.push_str(&format!(", {message}"));
+                }
+                title
             },
         ),
         What::Code => tr("Login code").into(),

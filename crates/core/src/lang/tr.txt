@@ -955,4 +955,5 @@ Add-ons = Eklentiler
 Save or replace password = Parolayı kaydet veya değiştir
 Conflict = Çakışma
 Last sync = Son eşitleme
+Pending actions = Bekleyen işlemler
 Allow actions = Eylemlere izin ver

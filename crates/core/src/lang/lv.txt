@@ -957,4 +957,5 @@ Add-ons = Papildinājumi
 Save or replace password = Saglabāt vai aizstāt paroli
 Conflict = Konflikts
 Last sync = Pēdējā sinhronizācija
+Pending actions = Gaidošās darbības
 Allow actions = Atļaut darbības

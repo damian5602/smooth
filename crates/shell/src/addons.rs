@@ -442,6 +442,9 @@ impl App {
         if catalog == self.st.catalog {
             return;
         }
+        if catalog.acknowledge(&mut self.st.addons) {
+            self.unsaved.addons = true;
+        }
         if let Some((id, text)) = catalog.notice(&self.st.catalog, &self.st.addons) {
             if self.st.cfg.alerts.in_pill && self.addons.told.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) && !self.quiet() && self.st.toast.as_ref().is_none_or(|t| t.until <= Instant::now())
             {

@@ -199,7 +199,7 @@ inline = true
 
 Add the top-level fields before the first TOML table. Supported destinations are `pill`, `ai`, `network`, `disk`, `memory`, `cpu`, `gpu`, `github`, `screen-time` and `wallpaper`. Choose `pill` to skip the second tab on a native widget. Other destinations need the corresponding island on the bar. Layouts, standalone programs, inboxes, calendars and credential providers cannot claim a panel.
 
-Each native widget has one optional second tab. Settings name the conflicting owner. Release its attachment before selecting another. When an imported profile has competing enabled entries, the first ID in sorted order owns the tab. A missing or invalid snapshot cannot transfer ownership. Other providers still work as cards. A pinned Pill has its own existing one-provider rule.
+Several providers can share a native widget. Enable **Show on the bar** for each one. The native tab stays visible. Smooth shows one or two provider tabs directly. With three or more, use **Previous** and **Next** to cycle through them in add-on ID order. A missing or invalid snapshot hides only its own tab. Opening a panel directly from settings or the Pill still shows that provider alone. The pinned Pill keeps its single-provider rule.
 
 ```json
 {
@@ -224,7 +224,7 @@ The form uses the same translated controls and stored values as the expanded set
 {"key":"apply","target":"queue-42","request":"1798759886545053500","values":{"mode":2,"limit":35}}
 ```
 
-Only declared inline controls contribute to `values` while the panel is enabled. Missing or invalid values resolve to zero. The field is omitted for ordinary buttons without inline values. Consumers should ignore unknown optional fields. The latest request replaces the previous one. Store the last handled request ID, check the current target, and publish the result as a new verified snapshot. Keep secrets and free-form private messages out of settings and request files. Use an independent companion for private input.
+Only declared inline controls contribute to `values` while the panel is enabled. Missing or invalid values resolve to zero. The field is omitted for ordinary buttons without inline values. Consumers should ignore unknown optional fields. By default the latest request replaces the previous one. To preserve successive clicks, [opt in to ordered actions](#process-actions-in-order). Store the last handled request ID, check the current target, and publish the result as a new verified snapshot. Keep secrets and free-form private messages out of settings and request files. Use an independent companion for private input.
 
 ### Reply to a panel action
 
@@ -250,6 +250,25 @@ Write-SmoothSample $path ($snapshot | ConvertTo-Json -Depth 10 -Compress)
 ```
 
 For an error, send `"ok": false` and an actionable message, for example `"File moved. Refresh the list."`. Do not copy raw service errors, tokens or local paths into the message. The reply is the provider’s report. Smooth cannot independently confirm a remote operation.
+
+### Process actions in order
+
+Add `queued_actions = true` at the top level of a **new** card or panel manifest. The default is `false`. An update cannot silently switch delivery modes. Use a fresh installation when changing the contract. The Queue sample above uses the default mode.
+
+In this mode, Smooth writes `items.<id>.pending` in `addons.json` instead of `action`. Each entry has the same request shape as above. Treat a missing array as empty. A provider with two pending clicks might see the following.
+
+```json
+{"pending":[
+  {"key":"apply","target":"queue-42","request":"101","values":{"mode":2,"limit":35}},
+  {"key":"pause-assets","target":"queue-42","request":"102","values":{"mode":2,"limit":35}}
+]}
+```
+
+1. Read only `pending[0]`. Check that the provider is enabled, actions are allowed and the key, target and values still make sense. Save the outcome by request ID so a restart or delayed settings write cannot repeat the operation.
+2. Publish the outcome with the same snapshot target and an updated SHA-256. For the first click, include `"reply":{"request":"101","ok":true,"message":"Settings applied"}`. A failure with `ok: false` also finishes that request. Leave the reply in the snapshot until Smooth removes the head.
+3. Wait until `pending[0]` changes before processing the next click. An early reply for `102` cannot remove `101`. Smooth owns the settings file. The provider only writes its snapshot.
+
+Smooth keeps up to **16 pending requests per provider**. The panel and expanded settings show the count. At capacity, action buttons disappear until a slot opens. Saved requests survive a restart. Disabling the add-on, turning off its panel or revoking **Allow actions** clears its pending work. A new snapshot target discards requests for the old target. This cannot cancel work already started by a provider. If a provider stops responding, revoke permission before restarting it to discard its backlog.
 
 ## Use an independent window owned by the add-on
 
@@ -363,7 +382,7 @@ on preferences changed:
 
 - A snapshot accepts up to two primary buttons plus one optional button per panel row. Each needs a unique `key` in the add-on ID format and a label of 1–16 characters. Keep translated labels short. `i18n` maps language codes to labels.
 - `target` is an optional ID for the current job, conversation or other object. Change it when the object changes. Smooth rechecks the target and key against the current snapshot before saving the request.
-- `action` is a single slot for the latest request. Rapid clicks can overwrite one another. Keep operations idempotent and avoid replaying an old request after a restart. Validate the target again in the companion. Local preference files can be edited. Never pass values from them to a shell.
+- By default, `action` is a single slot for the latest request. Providers can opt in to [ordered actions](#process-actions-in-order). Rapid clicks can overwrite one another. Keep operations idempotent and avoid replaying an old request after a restart. Validate the target again in the companion. Local preference files can be edited. Never pass values from them to a shell.
 - To show the result, publish the next snapshot with updated labels, such as **Resume** after a pause. A provider can remove the buttons when the job ends. A calendar without a snapshot can show its next event. For CalDAV, **Refresh** requests a sync for active accounts.
 
 ### Preview without installing anything else
@@ -524,7 +543,7 @@ See [Profile.cs](https://github.com/damian5602/smooth-caldav/blob/v1.3.1/Profile
 2. Test in a new profile. Include a README with the data format, permissions, screenshots made from sample data and any companion installation steps. Publish checksums for independently downloaded files.
 3. Create a stable release tagged `v1.0.0` or `1.0.0`. Attach exactly one TOML file, `<id>.toml`. For the tutorial, copy `manifest.toml` to `build_status.toml` before uploading. The default branch alone is insufficient. Additional assets may include images and a separately verified helper.
 4. Paste the repository URL into a fresh Smooth profile. Check the preview and install. The installer verifies the asset path, size, version and GitHub SHA-256, saves `manifest.toml` and its checksum, then creates `bin/`, `data/` and `locales/`. New installations start disabled. Supply the actual data separately.
-5. Publish a higher version, then use **Refresh** and **Update now**. The installer preserves data and preferences. Keep the ID, base name, repository, flags, panel destination and ordered layout stable. Preserve existing option IDs, types, slider maxima, inline placement and English choice order. New choices can be appended within the limit. For a change to the integration type, document a fresh installation. Helper binaries have a separate update cycle.
+5. Publish a higher version, then use **Refresh** and **Update now**. The installer preserves data and preferences. Keep the ID, base name, repository, flags, action delivery mode, panel destination and ordered layout stable. Preserve existing option IDs, types, slider maxima, inline placement and English choice order. New choices can be appended within the limit. For a change to the integration type, document a fresh installation. Helper binaries have a separate update cycle.
 
 ## Manage a companion
 

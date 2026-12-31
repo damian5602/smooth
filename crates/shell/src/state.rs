@@ -1517,7 +1517,7 @@ impl State {
         if m.inbox {
             return self.inbox(id).next().map(|n| (tr("Open").into(), Act::NoteOpen(n.id))).into_iter().collect();
         }
-        if self.addons.items.get(id).is_some_and(|p| p.block_actions) {
+        if !self.addons.items.get(id).is_some_and(|p| p.accepts_actions()) {
             return vec![];
         }
         if let Some(w) = w {

@@ -954,4 +954,5 @@ Add-ons = 加载项
 Save or replace password = 保存或替换密码
 Conflict = 冲突
 Last sync = 上次同步
+Pending actions = 待处理的操作
 Allow actions = 允许操作

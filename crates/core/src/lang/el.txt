@@ -955,4 +955,5 @@ Add-ons = Πρόσθετα
 Save or replace password = Αποθήκευση ή αντικατάσταση κωδικού
 Conflict = Διένεξη
 Last sync = Τελευταίος συγχρονισμός
+Pending actions = Ενέργειες σε αναμονή
 Allow actions = Να επιτρέπονται ενέργειες

@@ -956,4 +956,5 @@ Add-ons = Uitbreidingen
 Save or replace password = Wachtwoord opslaan of vervangen
 Conflict = Conflict
 Last sync = Laatste synchronisatie
+Pending actions = Wachtende acties
 Allow actions = Acties toestaan

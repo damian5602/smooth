@@ -956,4 +956,5 @@ Add-ons = Қондырмалар
 Save or replace password = Құпиясөзді сақтау немесе ауыстыру
 Conflict = Қайшылық
 Last sync = Соңғы синхрондау
+Pending actions = Күтілудегі әрекеттер
 Allow actions = Әрекеттерге рұқсат беру
