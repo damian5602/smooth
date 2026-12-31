@@ -955,5 +955,7 @@ Add-ons = Tilføjelser
 Save or replace password = Gem eller erstat adgangskode
 Conflict = Konflikt
 Last sync = Seneste synkronisering
+Roll back = Rul tilbage
+Error history = Fejlhistorik
 Pending actions = Ventende handlinger
 Allow actions = Tillad handlinger

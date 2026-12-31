@@ -954,5 +954,7 @@ Add-ons = Pengaya
 Save or replace password = Simpan atau ganti kata sandi
 Conflict = Konflik
 Last sync = Sinkronisasi terakhir
+Roll back = Kembalikan
+Error history = Riwayat kesalahan
 Pending actions = Tindakan tertunda
 Allow actions = Izinkan tindakan

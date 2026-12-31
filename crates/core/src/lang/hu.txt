@@ -952,5 +952,7 @@ Add-ons = Bővítmények
 Save or replace password = Jelszó mentése vagy cseréje
 Conflict = Ütközés
 Last sync = Utolsó szinkronizálás
+Roll back = Visszaállítás
+Error history = Hibaelőzmények
 Pending actions = Függő műveletek
 Allow actions = Műveletek engedélyezése

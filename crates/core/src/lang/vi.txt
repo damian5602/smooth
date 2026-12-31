@@ -956,5 +956,7 @@ Add-ons = Tiện ích bổ sung
 Save or replace password = Lưu hoặc thay thế mật khẩu
 Conflict = Xung đột
 Last sync = Đồng bộ gần nhất
+Roll back = Khôi phục
+Error history = Lịch sử lỗi
 Pending actions = Thao tác đang chờ
 Allow actions = Cho phép thao tác

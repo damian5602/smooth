@@ -959,5 +959,7 @@ Add-ons = Complements
 Save or replace password = Desa o substitueix la contrasenya
 Conflict = Conflicte
 Last sync = Última sincronització
+Roll back = Torna enrere
+Error history = Historial d’errors
 Pending actions = Accions pendents
 Allow actions = Permet accions

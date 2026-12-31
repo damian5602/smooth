@@ -312,6 +312,13 @@ pub fn details() -> [(Detail, &'static str); 5] {
     [(Detail::Rings, tr("Only rings")), (Detail::Apart, tr("A ring for each account")), (Detail::Numbers, tr("Numbers")), (Detail::Marks, tr("Symbols too")), (Detail::Names, tr("Names too"))]
 }
 
+pub fn addon_position(st: &State, id: &str) -> Option<Island> {
+    let (manifest, _) = st.catalog.items.get(id)?;
+    let default = manifest.panel?;
+    let Some(p) = st.addons.items.get(id) else { return Some(default) };
+    let slot = p.slot(default);
+    (slot != Island::Pill || !p.window || p.pill != smooth_core::addons::PillMode::Off).then_some(slot)
+}
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
@@ -529,6 +536,15 @@ fn page_rows(l: &mut List, p: Page) {
     }
 }
 
+fn addon_stamp(at: i64) -> String {
+    use smooth_core::date::{clock_seconds, Date};
+    if !(0..=253402300799).contains(&at) {
+        return "—".into();
+    }
+    let local = smooth_platform::util::to_local(at);
+    format!("{} {}", Date::of(local).key(), clock_seconds(local, true))
+}
+
 fn addons(l: &mut List) {
     use smooth_core::addons::{credential_target, Preferences, Update};
     use smooth_core::color::Color;
@@ -603,13 +619,29 @@ fn addons(l: &mut List) {
         };
         let open = st.expanded_addon.as_ref() == Some(id);
         let source = format!("{} · {} · API {}", manifest.repository, manifest.version, manifest.api);
-        let status = widget.as_ref().filter(|_| prefs.enabled).map_or_else(|| source.clone(), |w| format!("{} · {}", manifest.version, w.text(smooth_core::i18n::language_code()).0));
+        let activity = st.catalog.activity.get(id).filter(|_| prefs.enabled);
+        let connection = activity.and_then(|a| {
+            use smooth_core::addons::Connection;
+            let (at, _) = a.heartbeat?;
+            let label = match a.connection(utc(st)) {
+                Some(Connection::Connected) => tr("Connected"),
+                Some(Connection::Connecting) => tr("Connecting…"),
+                Some(Connection::Offline) => tr("Not connected"),
+                Some(Connection::Error) => tr("Could not connect"),
+                None => tr("Not available"),
+            };
+            Some((at, label))
+        });
+        let mut status = widget.as_ref().filter(|_| prefs.enabled).map_or_else(|| source.clone(), |w| format!("{} · {}", manifest.version, w.text(smooth_core::i18n::language_code()).0));
+        if let Some((_, label)) = connection {
+            status = format!("{label} · {status}");
+        }
         if let Some(mut row) = l.card(manifest.name(), &status, 98.0) {
             let switch = row.cut_right(74.0);
             let arrow = rect(row.right() - 33.0, row.y, 28.0, row.h);
             l.ui.p.icon(if open { g::UP } else { g::DOWN }, arrow, 12.0, l.ui.c.dim);
             let label = format!("{} · {}", manifest.name(), if open { tr("Close") } else { tr("Settings") });
-            l.ui.spot(row, &label, ROW_RADIUS, Act::AddonDetails((!open).then(|| id.clone()))).detail = source.clone();
+            l.ui.spot(row, &label, ROW_RADIUS, Act::AddonDetails((!open).then(|| id.clone()))).detail = connection.map_or_else(|| source.clone(), |(_, label)| format!("{label}, {source}"));
             l.ui.toggle(switch, ROW_PAD, ROW_RADIUS, prefs.enabled, manifest.name(), change(Rc::new(|p| p.enabled = !p.enabled)));
         }
         if !open && l.find.is_none() {
@@ -620,6 +652,12 @@ fn addons(l: &mut List) {
         l.a.w -= 16.0;
         if !manifest.description().is_empty() {
             l.note(manifest.description());
+        }
+        if let Some((at, label)) = connection {
+            l.note(&format!("{} · {label} · {}", manifest.name(), addon_stamp(at)));
+        }
+        if let Some(at) = activity.and_then(|a| a.data) {
+            l.note(&format!("{} · {}", tr("Activity"), addon_stamp(at)));
         }
         let options = |l: &mut List, account: Option<&smooth_core::addons::Account>| {
             for spec in &manifest.options {
@@ -664,10 +702,14 @@ fn addons(l: &mut List) {
             l.choose(tr("Pill"), manifest.name(), &modes);
             l.switch(tr("New window"), manifest.name(), prefs.window, change(Rc::new(|p| p.window = !p.window)));
         }
-        if let Some(slot) = manifest.panel {
-            l.switch(tr("Show on the bar"), island_name(slot), prefs.panel, change(Rc::new(|p| p.panel = !p.panel)));
+        if manifest.panel.is_some() {
+            let position = addon_position(st, id).map_or_else(|| tr("New window"), island_name);
+            l.switch(tr("Show on the bar"), position, prefs.panel, change(Rc::new(|p| p.panel = !p.panel)));
+            if prefs.panel {
+                l.select(tr("Position"), manifest.name(), position, 164., Menu::AddonPosition(id.clone()));
+            }
             if st.catalog.panel(settings, id).is_some() {
-                l.button(manifest.name(), island_name(slot), tr("Open"), Act::Open(What::AddonPanel(id.clone(), Island::Pill)));
+                l.button(manifest.name(), position, tr("Open"), Act::Open(What::AddonPanel(id.clone(), Island::Pill)));
             }
         }
         if manifest.provides_card() && !manifest.inbox && !manifest.calendar {
@@ -829,6 +871,23 @@ fn addons(l: &mut List) {
                 None => (tr("Look for new versions").into(), tr("Refresh")),
             };
             l.button(&label, &source, button, Act::UpdateAddon(id.clone()));
+        }
+        if !prefs.errors.is_empty() {
+            use smooth_core::addons::Problem;
+            l.button(tr("Error history"), manifest.name(), tr("Delete"), change(Rc::new(|p| p.errors.clear())));
+            for &(at, issue) in prefs.errors.iter().take(5) {
+                let label = match issue {
+                    Problem::Data => tr("This file cannot be read"),
+                    Problem::Connection => tr("Could not connect"),
+                    Problem::Action => tr("That did not work"),
+                    Problem::Update => tr("Look for new versions"),
+                    Problem::Sync => tr("Last sync"),
+                };
+                l.note(&format!("{} · {label}", addon_stamp(at)));
+            }
+        }
+        if let Some(version) = st.catalog.previous.get(id) {
+            l.button(&format!("{} · {} → {version}", tr("Version"), manifest.version), "manifest.toml", tr("Roll back"), Act::RollbackAddon(id.clone(), version.clone()));
         }
         if manifest.style.is_some() || manifest.accent.is_some() {
             let custom = manifest.style.as_ref().map_or_else(|| tr("Accent"), |s| s.name.as_str());

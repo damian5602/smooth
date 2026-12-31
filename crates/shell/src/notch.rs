@@ -299,7 +299,7 @@ impl Notch {
                 self.painted = None;
             }
         } else if self.expanded && self.list[self.index].tab == Tab::Widgets {
-            let controls = st.provider_buttons(&self.list[self.index].id);
+            let controls = st.window_buttons(&self.list[self.index].id);
             if !self.controls.iter().map(|c| &c.0).eq(controls.iter().map(|c| &c.0)) {
                 self.painted = None;
             }
@@ -478,6 +478,8 @@ mod tests {
         let first = island::action_rect(396.0, 164.0, 0, 2);
         let second = island::action_rect(396.0, 164.0, 1, 2);
         assert!(first.right() < second.x && second.right() < 356.0);
+        let three = [0, 1, 2].map(|i| island::action_rect(396., 164., i, 3));
+        assert!(three[0].x > 0. && three.windows(2).all(|pair| pair[0].right() < pair[1].x) && three[2].right() < 356.);
         st.addons.items.entry("profile".into()).or_default().enabled = true;
         st.pal = Palette::new(false, smooth_core::color::rgb(0x115577), 0.63);
         assert_eq!(card_palette(&st, "builtin:clock"), st.pal);

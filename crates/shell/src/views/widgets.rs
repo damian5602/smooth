@@ -854,6 +854,8 @@ mod tests {
         assert_eq!(size.1, original.1 + 44.);
         let out = easel.draw(&st, ctx, size, |ui| draw(ui, &network));
         assert!(out.spots.iter().any(|b| matches!(&b.act,Act::Open(What::AddonPanel(id,Island::Network)) if id=="queue")));
+        assert_eq!(st.window_buttons("queue").len(), 3);
+        assert!(matches!(st.window_buttons("queue")[0].1, Act::Open(What::AddonPanel(_, Island::Pill))));
         let panel = What::AddonPanel("queue".into(), Island::Network);
         let rows = |state: &State| easel.draw(state, ctx, (372., 288.), |ui| crate::views::body(ui, &panel));
         assert_eq!(rows(&st).spots.iter().filter(|b| matches!(b.act, Act::AddonButton(..))).count(), 2);

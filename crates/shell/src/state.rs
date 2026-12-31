@@ -75,6 +75,7 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    AddonPosition(String),
     App(String),
     /// An app with an icon for each window, and this one.
     One(String, isize),
@@ -266,6 +267,7 @@ pub enum Act {
     AddonDetails(Option<String>),
     AccountDetails(String),
     UpdateAddon(String),
+    RollbackAddon(String, String),
     Open(What),
     Toggle(What),
     Close,
@@ -1510,6 +1512,14 @@ impl State {
     fn inbox<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a os::notify::Note> {
         let sender = self.addons.items.get(id).filter(|p| p.enabled && !p.sender.is_empty() && self.cfg.home.notifications && !self.notes_denied);
         self.notes.iter().filter(move |n| sender.is_some_and(|p| n.aumid == p.sender && !self.mutes(n)))
+    }
+
+    pub fn window_buttons(&self, id: &str) -> Vec<(String, Act)> {
+        let mut buttons = self.provider_buttons(id);
+        if self.catalog.panel(&self.addons, id).is_some() {
+            buttons.insert(0, (tr("Open").into(), Act::Open(What::AddonPanel(id.into(), Island::Pill))));
+        }
+        buttons
     }
 
     pub fn provider_buttons(&self, id: &str) -> Vec<(String, Act)> {

@@ -955,5 +955,7 @@ Add-ons = Tillägg
 Save or replace password = Spara eller ersätt lösenord
 Conflict = Konflikt
 Last sync = Senaste synkronisering
+Roll back = Återställ
+Error history = Felhistorik
 Pending actions = Väntande åtgärder
 Allow actions = Tillåt åtgärder

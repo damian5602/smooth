@@ -1836,6 +1836,13 @@ impl App {
             }
             Msg::AddonUpdate(id, repo, version, result) => {
                 if self.st.catalog.items.get(&id).is_some_and(|(m, _)| m.repository == repo && m.version == version) {
+                    if matches!(result, smooth_core::addons::Update::Failed) {
+                        if let Some(p) = self.st.addons.items.get_mut(&id) {
+                            p.record_error(util::now(), smooth_core::addons::Problem::Update);
+                            self.unsaved.addons = true;
+                            self.after(Tick::Save, 400);
+                        }
+                    }
                     self.st.addon_updates.insert(id, result);
                     self.dirty |= topic::VIEW;
                 }

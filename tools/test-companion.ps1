@@ -43,6 +43,18 @@ $update = { & $tool @opts -Action Update -Repository demo/example -Asset Sample.
 $status = & $tool @opts -Action Status
 if ($status.SHA256 -ne $expected -or $status.ProcessIds.Count -ne 0) { throw 'Unexpected state' }
 Assert-Rejection { & $tool @opts -Action Start } 'Enable this add-on'
+foreach ($text in 'sample 2','sample 3') {
+    [IO.File]::WriteAllText($payload,$text,$utf)
+    $expected = (Get-FileHash $payload).Hash
+    & $update | Out-Null
+}
+[IO.File]::AppendAllText("$program.previous",'changed')
+Assert-Rejection { & $tool @opts -Action Rollback } 'SHA-256 mismatch'
+if ((Get-FileHash $program).Hash -ne $expected) { throw 'Rollback replaced a valid EXE with damaged bytes' }
+[IO.File]::WriteAllText("$program.previous",'sample 2',$utf)
+$expected = (Get-FileHash "$program.previous").Hash
+$restored = & $tool @opts -Action Rollback
+if ($restored.SHA256 -ne $expected -or (Test-Path -LiteralPath "$program.previous")) { throw 'Rollback failed' }
 [IO.File]::AppendAllText($payload,'changed')
 Assert-Rejection $update 'Release checksum mismatch'
 if ((Get-FileHash $program).Hash -ne $expected -or [IO.File]::ReadAllText("$folder\data\example.json") -ne 'preserve me') { throw 'Update damaged the installed version' }

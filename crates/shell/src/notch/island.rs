@@ -94,8 +94,13 @@ pub(super) fn key_rect(w: f32, h: f32, i: usize, count: usize) -> Rect {
     rect((width / 2.0 + dx - 19.0) * w / width, 97.0 * h / height, 38.0 * w / width, 38.0 * h / height)
 }
 pub(super) fn action_rect(w: f32, h: f32, i: usize, count: usize) -> Rect {
-    let dx = (i as f32 - (count - 1) as f32 / 2.0) * 142.0;
-    rect((131.0 + dx) * w / 396.0, 115.0 * h / 164.0, 134.0 * w / 396.0, 32.0 * h / 164.0)
+    // The short Open label leaves room for two translated actions and the side dots.
+    let (x, width) = match (count, i) {
+        (3, 0) => (26., 76.),
+        (3, n) => (110. + (n - 1) as f32 * 124., 116.),
+        _ => (131. + (i as f32 - (count - 1) as f32 / 2.) * 142., 134.),
+    };
+    rect(x * w / 396., 115. * h / 164., width * w / 396., 32. * h / 164.)
 }
 
 fn icon(card: &Card) -> char {
@@ -207,7 +212,7 @@ pub(super) fn draw(p: &Painter, c: Palette, st: &State, (list, index): (&[Card],
             mid(&card.name, 15.0, 13.0, 550, c.dim);
             mid(&card.summary, 46.0, 21.0, 600, c.text);
             mid(&card.detail, 79.0, 13.5, 400, c.dim);
-            let buttons = st.provider_buttons(&card.id);
+            let buttons = st.window_buttons(&card.id);
             for (i, (name, _)) in buttons.iter().enumerate() {
                 let area = action_rect(a.w, a.h, i, buttons.len());
                 p.fill(area, 16.0, c.track);

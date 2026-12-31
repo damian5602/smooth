@@ -1,7 +1,7 @@
 # Run this tool yourself. Smooth never runs it or interprets a command from a manifest.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Status','Update','Start','Stop','Restart')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Status','Update','Rollback','Start','Stop','Restart')][string]$Action,
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9_-]{1,40}\z')][string]$Id,
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9_-]{1,64}\.exe\z')][string]$Executable,
     [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,38}/[a-z0-9_-][a-z0-9._-]{0,99}\z')][string]$Repository,
@@ -54,14 +54,24 @@ function Read-ZipEntry($Archive, [string]$Name, [long]$Maximum) {
         return ,$output.ToArray()
     } finally { $stream.Dispose(); $output.Dispose() }
 }
-function Set-CompanionFile([string]$Source, [string]$Digest) {
+function Set-CompanionFile([string]$Source, [string]$Digest, [switch]$Rollback) {
     if ((Get-FileHash -LiteralPath $Source).Hash -ne $Digest) { throw 'Companion checksum mismatch' }
     if (Get-Companion) { throw 'Stop the running companion first' }
     $side = "$exe.sha256"
     $old = [IO.File]::Exists($exe)
-    if ($old -or [IO.File]::Exists($side)) { [void](Get-VerifiedHash $exe $limit) }
-    $backup = "$Source.previous"
-    [IO.File]::WriteAllText("$Source.sha256",$Digest.ToLowerInvariant(),$utf)
+    $backup = "$exe.previous"
+    if ($old -or [IO.File]::Exists($side)) {
+        if ((Get-VerifiedHash $exe $limit) -eq $Digest) { return }
+    }
+    if ($Rollback) {
+        if (!$old) { throw 'No installed companion' }
+        $backup = Join-Path $bin ([Guid]::NewGuid().ToString('N'))
+    } else {
+        if ((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath "$backup.sha256")) {
+            [void](Get-VerifiedHash $backup $limit)
+        }
+        [IO.File]::WriteAllText("$Source.sha256",$Digest.ToLowerInvariant(),$utf)
+    }
     if ($old) {
         [IO.File]::Replace($Source,$exe,$backup)
         try { [IO.File]::Replace("$Source.sha256",$side,"$backup.sha256") }
@@ -72,7 +82,7 @@ function Set-CompanionFile([string]$Source, [string]$Digest) {
         catch { [IO.File]::Move($exe,$Source); throw }
     }
     [void](Get-VerifiedHash $exe $limit)
-    if ($old) {
+    if ($Rollback) {
         [IO.File]::Delete($backup)
         [IO.File]::Delete("$backup.sha256")
     }
@@ -116,13 +126,15 @@ function Update-Companion {
         foreach ($file in $download,$source,"$source.sha256") {
             if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
         }
-        if ([IO.File]::Exists("$source.previous")) {
-            Write-Warning "Previous files retained in $stage"
-        } else { [IO.Directory]::Delete($stage) }
+        [IO.Directory]::Delete($stage)
     }
 }
 $manifestHash = Get-VerifiedHash $manifest 16KB
 if ($Action -eq 'Update') { Update-Companion }
+if ($Action -eq 'Rollback') {
+    $previous = "$exe.previous"
+    Set-CompanionFile $previous (Get-VerifiedHash $previous $limit) -Rollback
+}
 $exeHash = Get-VerifiedHash $exe $limit
 $oldHome = $env:SMOOTH_HOME
 try {

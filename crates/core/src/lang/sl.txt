@@ -957,5 +957,7 @@ Add-ons = Dodatki
 Save or replace password = Shrani ali zamenjaj geslo
 Conflict = Spor
 Last sync = Zadnja sinhronizacija
+Roll back = Povrni različico
+Error history = Zgodovina napak
 Pending actions = Čakajoča dejanja
 Allow actions = Dovoli dejanja

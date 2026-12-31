@@ -86,6 +86,11 @@ pub(crate) fn manifest_path(dir: &Path, id: &str) -> std::path::PathBuf {
     }
 }
 
+fn modified(path: &Path) -> Option<i64> {
+    let stamp = path.symlink_metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+    (stamp <= util::now()).then_some(stamp)
+}
+
 fn scan(dir: &Path, enabled: &BTreeSet<String>, cached: &BTreeMap<String, Arc<Calendar>>) -> Catalog {
     let day = Date::of(util::local_now());
     let mut catalog = Catalog::default();
@@ -132,6 +137,10 @@ fn scan(dir: &Path, enabled: &BTreeSet<String>, cached: &BTreeMap<String, Arc<Ca
             catalog.conflicts.push((id.into(), other.into()));
             continue;
         }
+        if let Some((_, version)) = previous(&manifest, &m) {
+            catalog.previous.insert(id.into(), version);
+        }
+        let invalid = catalog.invalid.len();
         let widget = if enabled.contains(id) && m.provides_card() && !m.inbox {
             if m.needs_endpoint() {
                 let meta = path.with_extension("collections.json");
@@ -183,9 +192,76 @@ fn scan(dir: &Path, enabled: &BTreeSet<String>, cached: &BTreeMap<String, Arc<Ca
         } else {
             None
         };
+        if enabled.contains(id) {
+            use addons::{Activity, Connection, Heartbeat, Problem};
+            let mut info = Activity::default();
+            if widget.is_some() {
+                info.data = modified(&path.with_extension("json"));
+            } else if let Some(sync) = catalog.sync.get(id) {
+                info.data = modified(&path.with_extension("sync.json"));
+                if sync.values().any(|s| matches!(s.state.as_str(), "auth" | "network" | "error")) {
+                    info.problem = Some(Problem::Sync);
+                }
+            } else if catalog.calendars.contains_key(id) {
+                info.data = modified(&path.with_extension("ics"));
+            }
+            let status = path.with_extension("status.json");
+            if status.exists() {
+                info.heartbeat = verified(&status, 1024).and_then(|(bytes, _)| {
+                    let report: Heartbeat = serde_json::from_slice(&bytes).ok()?;
+                    Some((modified(&status)?, report.state))
+                });
+                match info.heartbeat {
+                    None => catalog.invalid.push(format!("{id}.status.json")),
+                    Some((_, Connection::Error)) => info.problem = Some(Problem::Connection),
+                    _ => {}
+                }
+            }
+            if catalog.invalid.len() != invalid {
+                info.problem = Some(Problem::Data);
+            }
+            catalog.activity.insert(id.into(), info);
+        }
         catalog.items.insert(id.into(), (m, widget));
     }
     catalog
+}
+
+fn backup(path: &Path) -> std::path::PathBuf {
+    path.with_extension("toml.previous")
+}
+
+fn previous(path: &Path, current: &Manifest) -> Option<(String, String)> {
+    let candidate = read(&backup(path))?;
+    let old = addons::manifest(&candidate)?;
+    let installed = read(path)?;
+    if &addons::manifest(&installed)? != current || !addons::replacement(&old, smooth_core::release::Version::parse(&current.version)?, installed.as_bytes()) {
+        return None;
+    }
+    Some((candidate, old.version))
+}
+
+fn replace_pair(path: &Path, before: &str, bytes: &[u8]) -> Option<()> {
+    if read(path)?.as_str() != before {
+        return None;
+    }
+    let sum = util::sha256(bytes);
+    store::write_atomic(path, bytes).ok()?;
+    if store::write_atomic(&sidecar(path), sum.as_bytes()).is_ok() && verified(path, 16384).is_some_and(|(_, digest)| digest == sum) {
+        return Some(());
+    }
+    store::write_atomic(path, before.as_bytes()).ok()?;
+    store::write_atomic(&sidecar(path), util::sha256(before.as_bytes()).as_bytes()).ok()?;
+    None
+}
+
+fn rollback(path: &Path, current: &Manifest, expected: &str) -> Option<()> {
+    let before = read(path)?;
+    let (candidate, version) = previous(path, current)?;
+    if version != expected || &addons::manifest(&before)? != current {
+        return None;
+    }
+    replace_pair(path, &before, candidate.as_bytes())
 }
 
 fn install(path: &Path, old: &Manifest, r: &smooth_core::release::Release, bytes: &[u8]) -> Option<()> {
@@ -193,12 +269,24 @@ fn install(path: &Path, old: &Manifest, r: &smooth_core::release::Release, bytes
     if bytes.len() as u64 != r.size || !addons::valid_digest(&r.sum, &util::sha256(bytes)) || !addons::replacement(old, r.version, bytes) || &addons::manifest(&before)? != old {
         return None;
     }
-    store::write_atomic(path, bytes).ok()?;
-    if store::write_atomic(&sidecar(path), r.sum.as_bytes()).is_err() {
-        let _ = store::write_atomic(path, before.as_bytes());
+    let saved = backup(path);
+    if saved.symlink_metadata().is_ok() || sidecar(&saved).symlink_metadata().is_ok() {
+        let prior = read(&saved)?;
+        if addons::manifest(&prior)?.repository != old.repository {
+            return None;
+        }
+        replace_pair(&saved, &prior, before.as_bytes())?;
+    } else {
+        create(&saved, before.as_bytes()).ok()?;
+        if create(&sidecar(&saved), util::sha256(before.as_bytes()).as_bytes()).is_err() {
+            let _ = std::fs::remove_file(&saved);
+            return None;
+        }
+    }
+    if read(&saved)? != before {
         return None;
     }
-    (verified(path, 16384)?.1 == r.sum).then_some(())
+    replace_pair(path, &before, bytes)
 }
 
 #[derive(Default)]
@@ -445,6 +533,9 @@ impl App {
         if catalog.acknowledge(&mut self.st.addons) {
             self.unsaved.addons = true;
         }
+        if catalog.record_errors(&self.st.catalog, &mut self.st.addons, util::now()) {
+            self.unsaved.addons = true;
+        }
         if let Some((id, text)) = catalog.notice(&self.st.catalog, &self.st.addons) {
             if self.st.cfg.alerts.in_pill && self.addons.told.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) && !self.quiet() && self.st.toast.as_ref().is_none_or(|t| t.until <= Instant::now())
             {
@@ -482,9 +573,9 @@ impl App {
         self.dirty |= topic::VIEW | topic::PILL;
     }
 
-    pub fn update_addon(&mut self, id: String) {
+    pub fn update_addon(&mut self, id: String, restore: Option<String>) {
         let Some((m, _)) = self.st.catalog.items.get(&id) else { return };
-        if !self.st.addons.items.get(&id).is_some_and(|p| p.enabled) {
+        if restore.is_none() && !self.st.addons.items.get(&id).is_some_and(|p| p.enabled) {
             return;
         }
         let (repo, version) = (m.repository.clone(), m.version.clone());
@@ -493,7 +584,7 @@ impl App {
             Some(Update::Available(r)) => Some(r.clone()),
             _ => None,
         };
-        self.st.addon_updates.insert(id.clone(), if release.is_some() { Update::Installing } else { Update::Checking });
+        self.st.addon_updates.insert(id.clone(), if release.is_some() || restore.is_some() { Update::Installing } else { Update::Checking });
         self.dirty |= topic::VIEW;
         let link = self.link.clone();
         util::thread("addon-update", move || {
@@ -503,7 +594,11 @@ impl App {
                 if old.repository != repo || old.version != version {
                     return None;
                 }
-                if let Some(r) = release {
+                if let Some(target) = restore {
+                    rollback(&path, &old, &target)?;
+                    link.send(Msg::AddonsChanged);
+                    Some(Update::Current)
+                } else if let Some(r) = release {
                     let bytes = web::fetch(&r.url, 16384, |_| {}).ok()?;
                     install(&path, &old, &r, &bytes)?;
                     link.send(Msg::AddonsChanged);
@@ -586,6 +681,34 @@ mod tests {
             assert!(dir.join(&remote.id).join("manifest.toml").is_file());
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn connection_reports_require_a_verified_recent_heartbeat_and_an_enabled_provider() {
+        use addons::{Connection, Problem};
+        let dir = std::env::temp_dir().join(format!("smooth-heartbeat-{}", windows::core::GUID::new().unwrap().to_u128()));
+        std::fs::create_dir(&dir).unwrap();
+        let save = |name: &str, text: &str| {
+            let path = dir.join(name);
+            create(&path, text.as_bytes()).unwrap();
+            create(&sidecar(&path), util::sha256(text.as_bytes()).as_bytes()).unwrap();
+        };
+        save("test.toml", "name='Test'\nrepository='demo/test'\nversion='1.0.0'");
+        save("test.json", r#"{"summary":"file"}"#);
+        let scan_test = || scan(&dir, &BTreeSet::from(["test".into()]), &BTreeMap::new());
+        assert!(scan_test().activity["test"].heartbeat.is_none());
+        save("test.status.json", r#"{"state":"connected"}"#);
+        let c = scan_test();
+        let a = &c.activity["test"];
+        let at = a.heartbeat.unwrap().0;
+        assert!(a.data.is_some() && a.connection(at + 120) == Some(Connection::Connected));
+        assert!(a.connection(at + 121).is_none());
+        assert!(scan(&dir, &BTreeSet::new(), &BTreeMap::new()).activity.is_empty());
+        std::fs::write(dir.join("test.status.json"), r#"{"state":"offline"}"#).unwrap();
+        let c = scan_test();
+        assert!(c.activity["test"].problem == Some(Problem::Data));
+        assert!(c.activity["test"].heartbeat.is_none() && c.items["test"].1.is_some());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -733,6 +856,21 @@ mod tests {
         install(&path, old, &r, next.as_bytes()).unwrap();
         assert_eq!(read(&path).unwrap(), next);
         assert!(install(&path, old, &r, next.as_bytes()).is_none());
+        let current = addons::manifest(&next).unwrap();
+        assert_eq!(scan(&dir, &BTreeSet::new(), &BTreeMap::new()).previous["work"], "1.0.0");
+        assert!(rollback(&path, &current, "0.9.0").is_none());
+        let saved = backup(&path);
+        std::fs::write(&saved, "corrupt").unwrap();
+        assert!(rollback(&path, &current, "1.0.0").is_none());
+        assert_eq!(read(&path).unwrap(), next);
+        std::fs::write(&saved, text).unwrap();
+        rollback(&path, &current, "1.0.0").unwrap();
+        assert_eq!(read(&path).unwrap(), text);
+        assert!(previous(&path, old).is_none());
+        assert_eq!(std::fs::read_to_string(&ics).unwrap(), event.replace("Lunch", "Other"));
+        install(&path, old, &r, next.as_bytes()).unwrap();
+        std::fs::remove_file(sidecar(&saved)).unwrap();
+        std::fs::remove_file(saved).unwrap();
         std::fs::write(&path, text).unwrap();
         assert!(read(&path).is_none());
         std::fs::remove_file(sidecar(&path)).unwrap();

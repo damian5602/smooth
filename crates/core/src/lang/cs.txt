@@ -951,5 +951,7 @@ Add-ons = Doplňky
 Save or replace password = Uložit nebo nahradit heslo
 Conflict = Konflikt
 Last sync = Poslední synchronizace
+Roll back = Vrátit verzi
+Error history = Historie chyb
 Pending actions = Čekající akce
 Allow actions = Povolit akce

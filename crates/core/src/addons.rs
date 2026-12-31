@@ -50,7 +50,21 @@ pub struct ActionRequest {
     pub values: BTreeMap<String, u8>,
 }
 
+pub const PANEL_SLOTS: &[Island] = &[Island::Pill, Island::Ai, Island::Network, Island::Disk, Island::Memory, Island::Cpu, Island::Gpu, Island::Github, Island::ScreenTime, Island::Wallpaper];
+
 impl Settings {
+    /// Pick one destination first. The independent Pill and window controls can add mirrors afterwards.
+    pub fn move_panel(&mut self, id: &str, position: Option<Island>) {
+        if position.is_some_and(|i| !PANEL_SLOTS.contains(&i)) {
+            return;
+        }
+        self.set_pill(id, if position == Some(Island::Pill) { PillMode::Pinned } else { PillMode::Off });
+        let p = self.items.get_mut(id).unwrap();
+        p.panel = true;
+        p.position = Some(position.unwrap_or(Island::Pill));
+        p.window = position.is_none();
+    }
+
     pub fn set_pill(&mut self, id: &str, mode: PillMode) {
         if mode == PillMode::Pinned {
             for other in self.items.values_mut().filter(|p| p.pill == PillMode::Pinned) {
@@ -69,6 +83,8 @@ pub struct Preferences {
     pub window: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub panel: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<Island>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub block_actions: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -79,6 +95,8 @@ pub struct Preferences {
     pub pending: Vec<ActionRequest>,
     #[serde(skip)]
     pub completed: Option<ActionRequest>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<(i64, Problem)>,
     pub notifications: bool,
     pub custom_style: bool,
     pub options: BTreeMap<String, u8>,
@@ -167,8 +185,17 @@ pub fn collections(bytes: &[u8]) -> Option<Collections> {
 }
 
 impl Preferences {
+    pub fn slot(&self, default: Island) -> Island {
+        self.position.filter(|i| PANEL_SLOTS.contains(i)).unwrap_or(default)
+    }
+
     pub fn accepts_actions(&self) -> bool {
         self.enabled && !self.block_actions && self.pending.len() < MAX_PENDING
+    }
+
+    pub fn record_error(&mut self, now: i64, issue: Problem) {
+        self.errors.insert(0, (now, issue));
+        self.errors.truncate(5);
     }
 
     pub fn clear_actions(&mut self) {
@@ -564,13 +591,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, &'static str> {
     }
     if !repository(&m.repository)
         || m.queued_actions && (!m.provides_card() || m.inbox || m.calendar)
-        || m.panel.is_some_and(|i| {
-            !m.provides_card()
-                || m.inbox
-                || m.calendar
-                || m.credentials
-                || !matches!(i, Island::Pill | Island::Ai | Island::Network | Island::Disk | Island::Cpu | Island::Memory | Island::Gpu | Island::Github | Island::ScreenTime | Island::Wallpaper)
-        })
+        || m.panel.is_some_and(|i| !m.provides_card() || m.inbox || m.calendar || m.credentials || !PANEL_SLOTS.contains(&i))
         || m.options.iter().any(|o| o.inline && m.panel.is_none() || o.max.is_some_and(|n| n < 2 || !o.choices.is_empty() || m.caldav))
         || m.standalone && (!m.island.is_empty() || m.inbox || m.calendar || m.credentials || m.style.is_some())
         || m.inbox && (m.calendar || m.credentials || !m.island.is_empty())
@@ -657,9 +678,49 @@ pub fn reports(bytes: &[u8]) -> Option<SyncReports> {
     reports.iter().all(|(k, r)| account_target("calendar", k).is_some() && stamp(&r.success) && stamp(&r.attempt)).then_some(reports)
 }
 
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Problem {
+    Data,
+    Connection,
+    Action,
+    Update,
+    Sync,
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Connection {
+    Connected,
+    Connecting,
+    Offline,
+    Error,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Heartbeat {
+    pub state: Connection,
+}
+
+#[derive(Default, PartialEq)]
+pub struct Activity {
+    pub data: Option<i64>,
+    pub heartbeat: Option<(i64, Connection)>,
+    pub problem: Option<Problem>,
+}
+
+impl Activity {
+    pub fn connection(&self, now: i64) -> Option<Connection> {
+        self.heartbeat.filter(|(at, _)| (0..=120).contains(&now.saturating_sub(*at))).map(|(_, state)| state)
+    }
+}
+
 #[derive(Default, PartialEq)]
 pub struct Catalog {
+    pub activity: BTreeMap<String, Activity>,
     pub items: BTreeMap<String, (Manifest, Option<Widget>)>,
+    pub previous: BTreeMap<String, String>,
     pub invalid: Vec<String>,
     pub conflicts: Vec<(String, String)>,
     pub calendars: BTreeMap<String, std::sync::Arc<Calendar>>,
@@ -687,6 +748,23 @@ impl Catalog {
             }
         }
         active
+    }
+
+    pub fn record_errors(&self, previous: &Self, settings: &mut Settings, now: i64) -> bool {
+        let mut changed = false;
+        for (id, activity) in &self.activity {
+            let Some(p) = settings.items.get_mut(id).filter(|p| p.enabled) else { continue };
+            if let Some(issue) = activity.problem.filter(|issue| previous.activity.get(id).and_then(|a| a.problem) != Some(*issue)) {
+                p.record_error(now, issue);
+                changed = true;
+            }
+            let failed = |catalog: &Self| catalog.items.get(id).and_then(|(_, w)| w.as_ref()).is_some_and(|w| matches!(w.reply(p, "en"), Some((false, _))));
+            if failed(self) && !failed(previous) {
+                p.record_error(now, Problem::Action);
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Only a verified reply for the head advances a provider's queue.
@@ -742,7 +820,11 @@ impl Catalog {
     }
 
     pub fn attached<'a>(&'a self, settings: &'a Settings, slot: Island) -> impl Iterator<Item = &'a str> {
-        self.items.iter().filter_map(move |(id, (m, w))| (m.panel == Some(slot) && w.is_some() && settings.items.get(id).is_some_and(|p| p.enabled && p.panel)).then_some(id.as_str()))
+        self.items.iter().filter_map(move |(id, (m, w))| {
+            let default = m.panel?;
+            let p = settings.items.get(id)?;
+            (w.is_some() && p.enabled && p.panel && p.slot(default) == slot).then_some(id.as_str())
+        })
     }
 
     pub fn island<'a>(&'a self, settings: &'a Settings) -> Option<(&'a Manifest, &'a Preferences)> {
@@ -862,6 +944,25 @@ mod tests {
         assert!(!c.press(&mut s, "queue", "queue-42", "apply"));
     }
     #[test]
+    fn provider_history_is_bounded_and_contains_no_raw_messages() {
+        let mut s = Settings::default();
+        let p = s.items.entry("test".into()).or_default();
+        p.enabled = true;
+        for i in 0..8 {
+            p.record_error(i, Problem::Update);
+        }
+        assert_eq!(p.errors.len(), 5);
+        assert_eq!(p.errors[0].0, 7);
+        let mut c = Catalog::default();
+        c.activity.insert("test".into(), Activity { problem: Some(Problem::Connection), ..Default::default() });
+        assert!(c.record_errors(&Catalog::default(), &mut s, 9));
+        assert!(!c.record_errors(&c, &mut s, 10));
+        assert!(s.items["test"].errors[0] == (9, Problem::Connection));
+        s.items.get_mut("test").unwrap().errors.clear();
+        assert!(!serde_json::to_string(&s).unwrap().contains("errors"));
+    }
+
+    #[test]
     fn queued_clicks_survive_reload_and_only_the_head_can_finish() {
         let mut c = Catalog::default();
         let m = manifest(&format!("{BASE}\nqueued_actions=true\npanel='network'")).unwrap();
@@ -961,6 +1062,16 @@ mod tests {
         assert_eq!(c.attached(&s, Island::Network).collect::<Vec<_>>(), ["first", "second"]);
         assert!(c.attached(&s, Island::Disk).next().is_none());
         assert!(c.panel(&s, "second").is_some());
+        s.move_panel("first", Some(Island::Disk));
+        assert_eq!(c.attached(&s, Island::Disk).next(), Some("first"));
+        assert_eq!(c.attached(&s, Island::Network).next(), Some("second"));
+        s.move_panel("first", Some(Island::Pill));
+        assert_eq!(c.pill(&s), Some("first"));
+        s.move_panel("first", None);
+        assert!(s.items["first"].window);
+        assert!(c.pill(&s).is_none());
+        s.move_panel("first", Some(Island::Network));
+        assert!(!s.items["first"].window);
         c.items.get_mut("first").unwrap().1 = None;
         assert_eq!(c.attached(&s, Island::Network).collect::<Vec<_>>(), ["second"]);
         s.items.get_mut("second").unwrap().enabled = false;

@@ -183,6 +183,18 @@ Use [Queue’s manifest](../examples/addons/queue/manifest.toml) and [snapshot](
 | ![Network and Queue tabs in Polish](images/addons/queue-network.png) | ![Two jobs, priority, bandwidth and actions](images/addons/queue.png) |
 | ![Expanded controls in German](images/addons/queue-settings-de.png) | ![German panel in light mode](images/addons/queue-de.png) |
 
+### Move a panel
+
+After enabling **Show on the bar**, use **Position** in the expanded add-on row. The manifest supplies the initial destination. The user can move the panel without editing the manifest.
+
+- Choose an island such as **Disks** to attach the panel there. Add that island to the bar if it is hidden.
+- Choose **Pill** to pin the card, replacing a previous pin. Press the body of the card to open the full panel.
+- Choose **New window** to show the compact card independently. Expand the card and press **Open** to reach the full panel with its rows and actions.
+
+![Queue in a separate window with Open and its two primary actions](images/addons/queue-window.png)
+
+Moving chooses one destination. The separate Pill and window controls can add mirrors afterwards. The profile stores the selection across restarts and compatible updates. Standalone programs still own their native windows.
+
 ### Panel contract
 
 ```toml
@@ -566,6 +578,33 @@ $provider = @{ Id = 'keyboard'; Executable = 'SmoothKeyboard.exe' }
 - **Status** checks the manifest and EXE sidecars and lists PIDs at that profile’s exact executable path. A changed checksum or missing file raises an error. Verify the publisher separately before running an executable.
 - **Start** requires an enabled provider and runs `--listen`. **Restart** and **Stop** use the companion’s cooperative `--stop` protocol. A standalone window must be closed first. A timeout reports failure without forcing termination. For helpers that implement it, `-Demo` adds `--demo` to the listener. Quit detection is the listener’s responsibility as described above.
 - **Offline check**. Run `.\tools\test-companion.ps1`. It substitutes release metadata and inert bytes in a fresh temporary profile. It checks installation, replacement, disabled starts, mismatched hashes, a mismatched release and preservation of data.
+
+## Roll back an update
+
+**Settings → Add-ons → expand the provider → Roll back** restores the previous manifest. Check both versions shown on the button row. Smooth verifies the installed manifest and the SHA-256 of `manifest.toml.previous`, then checks that the current version was a compatible update of that manifest. The button appears only when there is a compatible older copy. This restores one version. Options, calendars, saved credentials and provider data stay in place.
+
+Executable updates are separate. Stop the listener first. The companion tool keeps the previous distinct EXE and its checksum beside the installed pair. Restore it only if you trust that version and it matches the manifest you intend to use.
+
+```powershell
+& $tool @provider -Action Stop
+# Restore the corresponding manifest in Smooth if necessary.
+& $tool @provider -Action Rollback
+& $tool @provider -Action Status
+```
+
+Rollback verifies both pairs and leaves the executable stopped. It consumes the saved EXE. An older version may have bugs or be unable to read data written by a newer version. Back up your profile before downgrading. Local checksums detect accidental changes. An application with write access to both a file and its checksum can replace both.
+
+## Report connection status
+
+A provider may publish `addons/<id>/data/<id>.status.json` and its `.sha256` sidecar. Keep the UTF-8 JSON within 1 KiB. For example, in the trial session run the following command.
+
+```powershell
+Write-SmoothSample (Join-Path $addons 'queue\data\queue.status.json') '{"state":"connected"}'
+```
+
+Use `connecting`, `connected`, `offline` or `error`. Refresh the file at least once a minute while online. The expanded settings row uses the verified file’s modification time. After 120 seconds it reports **Not available** on the next clock refresh. A missing report leaves the connection state unspecified. The separate **Activity** timestamp comes from the last verified snapshot, calendar or sync report. It does not confirm that a process is running. Existing providers work without this file.
+
+**Error history** keeps the last five detected problems for each provider in `addons.json`. Entries contain a timestamp and a category for a connection, data file, panel action, update or calendar sync failure. Smooth omits service messages, event contents and credentials. Use **Delete** beside the history to clear it. Use the existing per-account sync reports for CalDAV details.
 
 ## Diagnose and remove
 

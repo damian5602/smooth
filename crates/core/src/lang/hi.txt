@@ -951,5 +951,7 @@ Add-ons = ऐड-ऑन
 Save or replace password = पासवर्ड सहेजें या बदलें
 Conflict = टकराव
 Last sync = पिछला सिंक
+Roll back = पिछला संस्करण
+Error history = त्रुटि इतिहास
 Pending actions = लंबित कार्रवाइयाँ
 Allow actions = कार्रवाइयों की अनुमति दें

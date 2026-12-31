@@ -953,5 +953,7 @@ Add-ons = Extensii
 Save or replace password = Salvează sau înlocuiește parola
 Conflict = Conflict
 Last sync = Ultima sincronizare
+Roll back = Revino la versiunea anterioară
+Error history = Istoricul erorilor
 Pending actions = Acțiuni în așteptare
 Allow actions = Permite acțiuni

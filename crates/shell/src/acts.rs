@@ -733,7 +733,8 @@ impl App {
                 self.st.expand_addon(id);
                 self.dirty |= topic::VIEW;
             }
-            Act::UpdateAddon(id) => self.update_addon(id),
+            Act::UpdateAddon(id) => self.update_addon(id, None),
+            Act::RollbackAddon(id, version) => self.update_addon(id, Some(version)),
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
