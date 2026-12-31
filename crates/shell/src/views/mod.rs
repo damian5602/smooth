@@ -65,7 +65,13 @@ pub fn title(st: &State, w: &What) -> String {
         What::StartFolder(_) => st.start_folder().map_or_else(|| tr("Folder").into(), |f| f.name.clone()),
         What::Calendar => tr("Calendar").into(),
         What::Start => tr("Start").into(),
-        What::AddonPanel(id, _) => st.catalog.items.get(id).map_or_else(|| tr("Add-ons").into(), |(m, _)| m.name().into()),
+        What::AddonPanel(id, _) => st.catalog.panel(&st.addons, id).map_or_else(
+            || tr("Add-ons").into(),
+            |(m, w, p)| match w.reply(p, smooth_core::i18n::language_code()) {
+                Some((_, message)) => format!("{}, {message}", m.name()),
+                None => m.name().into(),
+            },
+        ),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),

@@ -226,6 +226,31 @@ The form uses the same translated controls and stored values as the expanded set
 
 Only declared inline controls contribute to `values` while the panel is enabled. Missing or invalid values resolve to zero. The field is omitted for ordinary buttons without inline values. Consumers should ignore unknown optional fields. The latest request replaces the previous one. Store the last handled request ID, check the current target, and publish the result as a new verified snapshot. Keep secrets and free-form private messages out of settings and request files. Use an independent companion for private input.
 
+### Reply to a panel action
+
+A provider can include an optional `reply` in its next snapshot. Smooth shows the message in place of the detail line and includes it in the accessible panel name. Use `ok` for the outcome and describe the result in words. The English message and each translation can contain up to 120 characters. Keep the snapshot’s `target` unchanged and echo the exact `request` string. A new click, a different target or revoking action permission hides the old reply. Omit `reply` from the next snapshot to restore the detail line. A missing reply means the outcome is unknown.
+
+After clicking **Apply** in Queue, run this once in the same trial PowerShell session. It acknowledges the example request without performing a download. Click **Pause** to see the acknowledgement disappear.
+
+```powershell
+$p = (Get-Content "$env:SMOOTH_HOME\addons.json" -Raw | ConvertFrom-Json).items.queue
+$a = $p.action
+if (!$p.enabled -or !$p.panel -or $p.block_actions -or $a.key -cne 'apply' -or
+    $a.target -cne 'queue-42' -or $a.request -cnotmatch '^[0-9]{1,39}$') { throw 'Expected Queue Apply' }
+$path = Join-Path $addons 'queue\data\queue.json'
+if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne [IO.File]::ReadAllText("$path.sha256").Trim()) {
+    throw 'Invalid snapshot digest'
+}
+$snapshot = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+if ($snapshot.target -cne $a.target) { throw 'Snapshot changed' }
+$reply = @{ request = $a.request; ok = $true; message = 'Demo settings received'
+            i18n = @{ pl = 'Odebrano ustawienia demonstracyjne'; de = 'Demo-Einstellungen empfangen' } }
+$snapshot | Add-Member -NotePropertyName reply -NotePropertyValue $reply -Force
+Write-SmoothSample $path ($snapshot | ConvertTo-Json -Depth 10 -Compress)
+```
+
+For an error, send `"ok": false` and an actionable message, for example `"File moved. Refresh the list."`. Do not copy raw service errors, tokens or local paths into the message. The reply is the provider’s report. Smooth cannot independently confirm a remote operation.
+
 ## Use an independent window owned by the add-on
 
 Set `standalone = true` in the manifest for a companion that draws its own interface. Smooth still validates the manifest and stores options. It neither installs nor starts an executable. Start the companion separately and have it read `items.<id>.enabled` and `options` from `addons.json`. Hide its windows and stop processing when disabled. This mode does not consume a widget snapshot. Changing between a card and a standalone app requires reinstallation.

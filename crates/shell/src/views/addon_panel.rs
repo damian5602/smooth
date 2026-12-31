@@ -43,7 +43,13 @@ pub fn draw(ui: &mut Ui, id: &str, slot: Island) {
     tabs(ui, &mut a, id, slot, true);
     let (title, detail, _) = w.text(language_code());
     ui.text(title, a.cut_top(25.), 15., 600, ui.c.text);
-    ui.text(detail, a.cut_top(22.), 12., 400, ui.c.dim);
+    let mut line = a.cut_top(22.);
+    if let Some((ok, message)) = w.reply(p, language_code()) {
+        ui.p.icon(if ok { g::CHECK } else { g::INFO }, line.cut_left(20.), 13., ui.c.text);
+        ui.text(message, line, 12., 500, ui.c.text);
+    } else {
+        ui.text(detail, line, 12., 400, ui.c.dim);
+    }
     a.cut_top(10.);
     if !p.block_actions && !w.actions.is_empty() {
         let r = a.cut_bottom(35.);

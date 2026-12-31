@@ -374,6 +374,7 @@ pub struct Widget {
     pub actions: Vec<Button>,
     #[serde(default)]
     pub rows: Vec<PanelRow>,
+    reply: Option<Reply>,
     #[serde(default)]
     pub target: String,
     #[serde(default)]
@@ -408,7 +409,23 @@ struct WidgetText {
     notice: Option<String>,
 }
 
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Reply {
+    request: String,
+    ok: bool,
+    message: String,
+    #[serde(default)]
+    i18n: BTreeMap<String, String>,
+}
+
 impl Widget {
+    pub fn reply(&self, p: &Preferences, lang: &str) -> Option<(bool, &str)> {
+        let reply = self.reply.as_ref()?;
+        let action = p.action.as_ref()?;
+        (p.enabled && p.panel && !p.block_actions && action.target == self.target && action.request == reply.request).then(|| (reply.ok, reply.i18n.get(lang).unwrap_or(&reply.message).as_str()))
+    }
+
     pub fn text(&self, lang: &str) -> (&str, &str, &str) {
         let t = self.i18n.get(lang);
         (t.and_then(|s| s.summary.as_deref()).unwrap_or(&self.summary), t.and_then(|s| s.detail.as_deref()).unwrap_or(&self.detail), t.and_then(|s| s.notice.as_deref()).unwrap_or(&self.notice))
@@ -566,6 +583,9 @@ pub fn widget(text: &str) -> Option<Widget> {
     let mut keys = BTreeSet::new();
     if w.actions.len() > 2
         || (!w.target.is_empty() && !valid_id(&w.target))
+        || w.reply.as_ref().is_some_and(|r| {
+            !(1..=39).contains(&r.request.len()) || !r.request.bytes().all(|c| c.is_ascii_digit()) || !label(&r.message, 120) || r.i18n.iter().any(|(lang, text)| !language(lang) || !label(text, 120))
+        })
         || w.rows.len() > 24
         || w.rows.iter().any(|r| {
             !label(&r.title, 64)
@@ -791,6 +811,24 @@ mod tests {
         p.block_actions = true;
         assert!(!press(&mut s));
         assert!(!c.press(&mut s, "queue", "queue-42", "apply"));
+    }
+    #[test]
+    fn panel_replies_match_only_the_current_permitted_request_and_target() {
+        let json = r#"{"summary":"file","target":"file-7","reply":{"request":"123","ok":false,"message":"File moved","i18n":{"pl":"Przeniesiono plik"}}}"#;
+        let w = widget(json).unwrap();
+        let mut p = Preferences { enabled: true, panel: true, ..Default::default() };
+        assert_eq!(w.reply(&p, "pl"), None);
+        p.action = Some(ActionRequest { key: "pause".into(), target: "file-7".into(), request: "123".into(), values: BTreeMap::new() });
+        assert_eq!(w.reply(&p, "pl"), Some((false, "Przeniesiono plik")));
+        assert_eq!(w.reply(&p, "de"), Some((false, "File moved")));
+        for change in [json.replace("file-7", "file-8"), json.replace("123", "124")] {
+            assert_eq!(widget(&change).unwrap().reply(&p, "pl"), None);
+        }
+        p.block_actions = true;
+        assert_eq!(w.reply(&p, "pl"), None);
+        for bad in [json.replace("123", "x"), json.replace("File moved", ""), json.replace("Przeniesiono plik", &"x".repeat(121))] {
+            assert!(widget(&bad).is_none());
+        }
     }
     #[test]
     fn legacy_manifest_defaults_to_api_one_and_new_requirements_fail_closed() {
