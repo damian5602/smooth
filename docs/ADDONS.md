@@ -181,6 +181,23 @@ label = "Appearance"
 choices = ["Original", "Smooth"]
 ```
 
+### Stop a listener when the user quits Smooth
+
+Smooth owns the windows it draws. An external listener owns its own process. To follow the lifetime of a Smooth session, use the same hidden window that `smooth.exe --quit` targets. Its class is `SmoothShellHost` and its title is the profile directory. Use the same absolute `SMOOTH_HOME` path in both programs, or the default `%LOCALAPPDATA%\Smooth`.
+
+```text
+host = FindWindowW("SmoothShellHost", profileDirectory)
+on each listener poll:
+    current = FindWindowW("SmoothShellHost", profileDirectory)
+    if host exists and current differs from host:
+        stop accepting work, finish pending writes and exit
+    host = current
+```
+
+A listener started first can wait for the bar to appear. Once attached, it exits when that session ends. Start the listener again for the next session. Keep a separately opened preview independent. Never close programs by executable name or use this window lookup as authentication.
+
+[The VPN listener](https://github.com/damian5602/smooth-vpn/blob/v1.1.1/src/bridge.rs) implements this pattern. Its [Windscribe example](https://github.com/damian5602/smooth-vpn/blob/v1.1.1/ADAPTATION.md#windscribe-example) also shows how an external client can supply connection status and available destinations without adding provider code to Smooth.
+
 ## Show a card in the Pill or a separate window
 
 The same verified snapshot can appear in the Pill, a small independent window, the shared island or all three. The user decides which surfaces to enable. A provider cannot open arbitrary native windows, set their screen coordinates or execute a command.
@@ -368,27 +385,27 @@ Orbit uses `open` for hover or click, `shape` for floating or notch, and `activi
 
 ## CalDAV Calendar
 
-Paste `https://github.com/damian5602/smooth-caldav` and review the [CalDAV manifest](https://github.com/damian5602/smooth-caldav/blob/v1.3.0/caldav.toml). It declares `calendar = true`, `credentials = true` and `caldav = true`. This combination uses the host’s specific CalDAV account flow. Other protocols should publish a local snapshot or ICS file.
+Paste `https://github.com/damian5602/smooth-caldav` and review the [CalDAV manifest](https://github.com/damian5602/smooth-caldav/blob/v1.3.1/caldav.toml). It declares `calendar = true`, `credentials = true` and `caldav = true`. This combination uses the host’s specific CalDAV account flow. Other protocols should publish a local snapshot or ICS file.
 
 ![Light theme sample showing the DAV URL input, one account, a refresh button and local and automatic colours](images/addons/caldav.png)
 
 1. Enable **CalDAV Calendar**. Enter the final HTTPS DAV URL, for example `https://cloud.example.org/remote.php/dav/`. Avoid credentials, tokens, query strings and fragments in the URL. Press **Enter** or **+** and use the Windows prompt. Prefer a read-only test account and app password.
 2. Smooth checks the login and discovers calendars using read-only HTTPS requests. If the check fails, verify the final URL, credentials and permissions. A successful check stores the credential in Windows Credential Manager. Expand the account. Repeat for a second account if needed.
-3. Download `SmoothCalDAV.exe` and `SmoothCalDAV.exe.sha256` from [release 1.3.0](https://github.com/damian5602/smooth-caldav/releases/tag/v1.3.0). Put them in the **test profile’s** `addons/caldav/bin/`. Smooth only downloads the manifest. The program requires .NET Framework 4.8. Review its source and verify the download before choosing to run it.
+3. Download `SmoothCalDAV.exe` and `SmoothCalDAV.exe.sha256` from [release 1.3.1](https://github.com/damian5602/smooth-caldav/releases/tag/v1.3.1). Put them in the **test profile’s** `addons/caldav/bin/`. Smooth only downloads the manifest. The program requires .NET Framework 4.8. Review its source and verify the download before choosing to run it.
 
 ```powershell
 $helper = Join-Path $addons 'caldav\bin\SmoothCalDAV.exe'
 $expected = (Get-Content -LiteralPath "$helper.sha256" -Raw).Trim()
 $actual = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash
-if ($actual -ne $expected -or $actual -ne '9DC163AF3D8E4A67AF1B92764B48A2D7C87C8A3860AD1814377F783DE398CC1A') {
-    throw 'Unexpected SmoothCalDAV.exe for v1.3.0'
+if ($actual -ne $expected -or $actual -ne '7B0F3CE6F243905EA9AD14AE337E2A55AC1767FBFC41731944B4F89095A7E1CC') {
+    throw 'Unexpected SmoothCalDAV.exe for v1.3.1'
 }
 Start-Process -FilePath $helper -ArgumentList '--listen' -WindowStyle Hidden
 ```
 
 4. Check the calendars you want. New calendars start unselected. **A** follows the server colour and otherwise uses the Smooth accent. A chosen swatch overrides it locally. Neither colours nor events are written back to the server.
 5. A changed selection or **Last sync → Refresh** requests an account sync. Confirm the expected server when prompted. After the first successful sync in that session the helper follows the account’s interval of 5, 15 or 60 minutes, or manual. Look-ahead options are 30, 90 or 365 days. Failed refreshes preserve the last successful time and events.
-6. Start the helper without arguments for its separate panel. **Refresh list** discovers calendars and server colours. **Sync now** fetches events for active accounts. Run `& $helper --stop` to close the listener for this profile.
+6. Stop the listener before starting the helper without arguments for its separate panel. **Refresh list** discovers calendars and server colours. **Sync now** fetches events for active accounts. Use `& $helper --stop` to stop the background listener separately. The listener also [stops with the matching Smooth profile](#stop-a-listener-when-the-user-quits-smooth).
 
 ### Account data and privacy
 
@@ -400,7 +417,7 @@ Smooth writes account preferences to `items.caldav.accounts`. The companion read
 | `caldav.<account-key>.ics` | Selected events for that account, up to 2 MiB |
 | `caldav.sync.json` | Last attempt, success, request marker, status and count by account, up to 128 KiB |
 
-See [Profile.cs](https://github.com/damian5602/smooth-caldav/blob/v1.3.0/Profile.cs) for the companion’s data contract. The profile stores addresses and metadata in plain text. Calendar files can contain private event details. The saved secret is a Windows credential named `Smooth/Addons/<id>/<account-key>`. Generic credential providers use `Smooth/Addons/<id>`. Other programs running as the same Windows user may have access. Exclude real profiles from repositories, screenshots and release archives.
+See [Profile.cs](https://github.com/damian5602/smooth-caldav/blob/v1.3.1/Profile.cs) for the companion’s data contract. The profile stores addresses and metadata in plain text. Calendar files can contain private event details. The saved secret is a Windows credential named `Smooth/Addons/<id>/<account-key>`. Generic credential providers use `Smooth/Addons/<id>`. Other programs running as the same Windows user may have access. Exclude real profiles from repositories, screenshots and release archives.
 
 ## Publish on GitHub
 
