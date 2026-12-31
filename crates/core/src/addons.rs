@@ -1,6 +1,6 @@
 //! Local data providers. Credentials never belong in the settings file.
 use crate::color::{Color, Palette};
-use crate::config::Theme;
+use crate::config::{Island, Theme};
 use crate::release::{Release, Version};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,6 +46,8 @@ pub struct ActionRequest {
     pub key: String,
     pub target: String,
     pub request: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, u8>,
 }
 
 impl Settings {
@@ -65,6 +67,10 @@ pub struct Preferences {
     pub enabled: bool,
     pub pill: PillMode,
     pub window: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub panel: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub block_actions: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub sender: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,6 +214,8 @@ pub struct Manifest {
     pub island: Vec<Tab>,
     #[serde(default)]
     pub standalone: bool,
+    /// Optional panel attached by the user to an existing surface.
+    pub panel: Option<Island>,
     #[serde(default)]
     pub i18n: BTreeMap<String, Translation>,
     #[serde(default)]
@@ -317,6 +325,41 @@ pub struct OptionSpec {
     /// No choices means a switch. Zero is off or the first choice.
     #[serde(default)]
     pub choices: Vec<String>,
+    /// Numeric value from zero to max, instead of a switch or segmented choice.
+    pub max: Option<u8>,
+    #[serde(default)]
+    pub inline: bool,
+}
+
+impl OptionSpec {
+    pub fn value(&self, prefs: &Preferences) -> u8 {
+        let max = self.max.unwrap_or_else(|| self.choices.len().saturating_sub(1).max(1) as u8);
+        prefs.options.get(&self.key).copied().filter(|v| *v <= max).unwrap_or_default()
+    }
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PanelRow {
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    pub percent: Option<u8>,
+    pub button: Option<Button>,
+    #[serde(default)]
+    i18n: BTreeMap<String, RowText>,
+}
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct RowText {
+    title: Option<String>,
+    detail: Option<String>,
+}
+impl PanelRow {
+    pub fn text(&self, lang: &str) -> (&str, &str) {
+        let t = self.i18n.get(lang);
+        (t.and_then(|s| s.title.as_deref()).unwrap_or(&self.title), t.and_then(|s| s.detail.as_deref()).unwrap_or(&self.detail))
+    }
 }
 
 #[derive(Default, Deserialize, PartialEq)]
@@ -326,6 +369,8 @@ pub struct Widget {
     pub unread: Option<u32>,
     #[serde(default)]
     pub actions: Vec<Button>,
+    #[serde(default)]
+    pub rows: Vec<PanelRow>,
     #[serde(default)]
     pub target: String,
     #[serde(default)]
@@ -434,6 +479,13 @@ pub fn replacement(old: &Manifest, version: Version, bytes: &[u8]) -> bool {
         && m.calendar == old.calendar
         && m.island == old.island
         && m.standalone == old.standalone
+        && m.panel == old.panel
+        && old.options.iter().all(|before| {
+            m.options
+                .iter()
+                .find(|after| after.key == before.key)
+                .is_some_and(|after| before.max == after.max && before.inline == after.inline && before.choices.is_empty() == after.choices.is_empty() && after.choices.starts_with(&before.choices))
+        })
         && Version::parse(&m.version) == Some(version)
         && Version::parse(&old.version).is_some_and(|v| v < version)
 }
@@ -449,6 +501,14 @@ pub fn manifest(text: &str) -> Option<Manifest> {
         return None;
     }
     if !repository(&m.repository)
+        || m.panel.is_some_and(|i| {
+            !m.provides_card()
+                || m.inbox
+                || m.calendar
+                || m.credentials
+                || !matches!(i, Island::Pill | Island::Ai | Island::Network | Island::Disk | Island::Cpu | Island::Memory | Island::Gpu | Island::Github | Island::ScreenTime | Island::Wallpaper)
+        })
+        || m.options.iter().any(|o| o.inline && m.panel.is_none() || o.max.is_some_and(|n| n < 2 || !o.choices.is_empty() || m.caldav))
         || m.standalone && (!m.island.is_empty() || m.inbox || m.calendar || m.credentials || m.style.is_some())
         || m.inbox && (m.calendar || m.credentials || !m.island.is_empty())
         || (m.caldav && !(m.calendar && m.credentials))
@@ -484,7 +544,17 @@ pub fn widget(text: &str) -> Option<Widget> {
     let mut keys = BTreeSet::new();
     if w.actions.len() > 2
         || (!w.target.is_empty() && !valid_id(&w.target))
-        || w.actions.iter().any(|b| !valid_id(&b.key) || !keys.insert(&b.key) || !label(&b.label, 16) || b.i18n.iter().any(|(lang, text)| !language(lang) || !label(text, 16)))
+        || w.rows.len() > 24
+        || w.rows.iter().any(|r| {
+            !label(&r.title, 64)
+                || !r.detail.is_empty() && !label(&r.detail, 120)
+                || r.percent.is_some_and(|n| n > 100)
+                || r.i18n.iter().any(|(code, t)| !language(code) || t.title.as_ref().is_some_and(|s| !label(s, 64)) || t.detail.as_ref().is_some_and(|s| !label(s, 120)))
+        })
+        || w.actions
+            .iter()
+            .chain(w.rows.iter().filter_map(|r| r.button.as_ref()))
+            .any(|b| !valid_id(&b.key) || !keys.insert(&b.key) || !label(&b.label, 16) || b.i18n.iter().any(|(lang, text)| !language(lang) || !label(text, 16)))
     {
         return None;
     }
@@ -556,12 +626,32 @@ impl Catalog {
     /// A click may outlive the snapshot that supplied its button.
     pub fn press(&self, settings: &mut Settings, id: &str, target: &str, key: &str) -> bool {
         let Some((m, Some(w))) = self.items.get(id) else { return false };
-        if !m.provides_card() || m.inbox || w.target != target || !w.actions.iter().any(|a| a.key == key) {
+        if !m.provides_card() || m.inbox || w.target != target {
             return false;
         }
         let Some(p) = settings.items.get_mut(id).filter(|p| p.enabled) else { return false };
-        p.action = Some(ActionRequest { key: key.into(), target: target.into(), request: request_id() });
+        let panel = p.panel && m.panel.is_some();
+        let row = panel && w.rows.iter().filter_map(|r| r.button.as_ref()).any(|b| b.key == key);
+        if p.block_actions || !row && !w.actions.iter().any(|a| a.key == key) {
+            return false;
+        }
+        let values = m.options.iter().filter(|o| panel && o.inline).map(|o| (o.key.clone(), o.value(p))).collect();
+        p.action = Some(ActionRequest { key: key.into(), target: target.into(), request: request_id(), values });
         true
+    }
+
+    pub fn panel<'a>(&'a self, settings: &'a Settings, id: &str) -> Option<(&'a Manifest, &'a Widget, &'a Preferences)> {
+        let (m, w) = self.items.get(id)?;
+        let p = settings.items.get(id)?;
+        (m.panel.is_some() && p.enabled && p.panel).then_some((m, w.as_ref()?, p))
+    }
+
+    pub fn panel_owner<'a>(&'a self, settings: &Settings, slot: Island) -> Option<&'a str> {
+        self.items.iter().find_map(|(id, (m, _))| (m.panel == Some(slot) && settings.items.get(id).is_some_and(|p| p.enabled && p.panel)).then_some(id.as_str()))
+    }
+
+    pub fn attached<'a>(&'a self, settings: &Settings, slot: Island) -> Option<&'a str> {
+        self.panel_owner(settings, slot).filter(|id| self.panel(settings, id).is_some())
     }
 
     pub fn island<'a>(&'a self, settings: &'a Settings) -> Option<(&'a Manifest, &'a Preferences)> {
@@ -656,6 +746,46 @@ mod tests {
         assert!(!a.request.is_empty());
         s.items.get_mut("files").unwrap().enabled = false;
         assert!(!c.press(&mut s, "files", "file-7", "pause"));
+    }
+
+    #[test]
+    fn panel_actions_require_permission_and_only_forward_declared_values() {
+        let mut c = Catalog::default();
+        let m = manifest(include_str!("../../../examples/addons/queue/manifest.toml")).unwrap();
+        let w = widget(include_str!("../../../examples/addons/queue/data/queue.json")).unwrap();
+        c.items.insert("queue".into(), (m, Some(w)));
+        let mut s = Settings::default();
+        s.items.entry("queue".into()).or_default().enabled = true;
+        let press = |s: &mut Settings| c.press(s, "queue", "queue-42", "pause-video");
+        assert!(!press(&mut s));
+        let p = s.items.get_mut("queue").unwrap();
+        p.panel = true;
+        p.options = BTreeMap::from([("limit".into(), 50), ("mode".into(), 255), ("other".into(), 20)]);
+        assert_eq!(c.attached(&s, Island::Network), Some("queue"));
+        assert!(!c.press(&mut s, "queue", "old", "pause-video"));
+        assert!(press(&mut s));
+        let p = s.items.get_mut("queue").unwrap();
+        assert_eq!(p.action.as_ref().unwrap().values, BTreeMap::from([("mode".into(), 0), ("limit".into(), 50)]));
+        p.block_actions = true;
+        assert!(!press(&mut s));
+        assert!(!c.press(&mut s, "queue", "queue-42", "apply"));
+    }
+    #[test]
+    fn invalid_panel_contracts_are_rejected() {
+        for fields in ["panel='apps'", "panel='ai'\nstandalone=true", "panel='disk'\ncalendar=true", "[[options]]\nkey='x'\nlabel='X'\ninline=true", "[[options]]\nkey='x'\nlabel='X'\nmax=0"] {
+            assert!(manifest(&format!("{BASE}\n{fields}")).is_none());
+        }
+        let src = include_str!("../../../examples/addons/queue/data/queue.json");
+        for bad in [src.replace("pause-video", "apply"), src.replace("72,", "101,"), src.replace("Workshop.mp4", r"bad\nvalue")] {
+            assert!(widget(&bad).is_none());
+        }
+        let raw = include_str!("../../../examples/addons/queue/manifest.toml");
+        let m = manifest(raw).unwrap();
+        let next = raw.replace("1.0.0", "1.1.0");
+        for change in [next.replace("network", "ai"), next.replace("Normal", "Other"), next.replace("max = 100", "max = 50")] {
+            assert!(!replacement(&m, Version(1, 1, 0), change.as_bytes()));
+        }
+        assert!(replacement(&m, Version(1, 1, 0), next.as_bytes()));
     }
 
     #[test]

@@ -954,3 +954,4 @@ Add-ons = অ্যাড-অন
 Save or replace password = পাসওয়ার্ড সংরক্ষণ বা পরিবর্তন করুন
 Conflict = দ্বন্দ্ব
 Last sync = সর্বশেষ সিঙ্ক
+Allow actions = কাজের অনুমতি দিন

@@ -951,3 +951,4 @@ Add-ons = ऐड-ऑन
 Save or replace password = पासवर्ड सहेजें या बदलें
 Conflict = टकराव
 Last sync = पिछला सिंक
+Allow actions = कार्रवाइयों की अनुमति दें

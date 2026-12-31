@@ -48,6 +48,7 @@ pub enum What {
     Switcher,
     Quick(Quick),
     Widget(Island),
+    AddonPanel(String, Island),
     Weather,
     /// The windows of one app.
     Windows(String),
@@ -207,6 +208,7 @@ pub enum Field {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
+    Addon(String, String),
     Volume,
     Brightness(isize),
     App(String),
@@ -1514,6 +1516,9 @@ impl State {
         let Some((m, w)) = self.catalog.items.get(id) else { return vec![] };
         if m.inbox {
             return self.inbox(id).next().map(|n| (tr("Open").into(), Act::NoteOpen(n.id))).into_iter().collect();
+        }
+        if self.addons.items.get(id).is_some_and(|p| p.block_actions) {
+            return vec![];
         }
         if let Some(w) = w {
             return w.actions.iter().map(|a| (a.text().into(), Act::AddonButton(id.into(), w.target.clone(), a.key.clone()))).collect();

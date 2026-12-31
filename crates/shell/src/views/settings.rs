@@ -552,6 +552,9 @@ fn addons(l: &mut List) {
                 } else {
                     vec!["Notch"]
                 };
+                if let Some(i) = m.panel {
+                    features.push(island_name(i));
+                }
                 if m.calendar {
                     features.push(tr("Calendar"));
                 }
@@ -628,7 +631,10 @@ fn addons(l: &mut List) {
                     }))
                 };
                 let (label, labels) = manifest.option(spec, smooth_core::i18n::language_code());
-                if labels.is_empty() {
+                if let Some(max) = spec.max {
+                    let v = spec.value(prefs);
+                    l.amount(label, &v.to_string(), v as f32 / max as f32, Slide::Addon(id.clone(), spec.key.clone()));
+                } else if labels.is_empty() {
                     l.switch(label, manifest.name(), selected == 1, set(u8::from(selected != 1)));
                 } else {
                     let index = if (selected as usize) < spec.choices.len() { selected } else { 0 };
@@ -650,6 +656,31 @@ fn addons(l: &mut List) {
             modes.push(choice(tr("Pinned"), Pinned));
             l.choose(tr("Pill"), manifest.name(), &modes);
             l.switch(tr("New window"), manifest.name(), prefs.window, change(Rc::new(|p| p.window = !p.window)));
+        }
+        if let Some(slot) = manifest.panel {
+            let owner = st.catalog.panel_owner(settings, slot).filter(|other| *other != id && slot != Island::Pill);
+            if let Some(other) = owner {
+                l.note(&format!("{} · {} · {}", tr("Conflict"), island_name(slot), other));
+            }
+            if owner.is_none() || prefs.panel {
+                l.switch(tr("Show on the bar"), island_name(slot), prefs.panel, change(Rc::new(|p| p.panel = !p.panel)));
+            }
+            if st.catalog.panel(settings, id).is_some() {
+                l.button(manifest.name(), island_name(slot), tr("Open"), Act::Open(What::AddonPanel(id.clone(), Island::Pill)));
+            }
+        }
+        if manifest.provides_card() && !manifest.inbox && !manifest.calendar {
+            l.switch(
+                tr("Allow actions"),
+                manifest.name(),
+                !prefs.block_actions,
+                change(Rc::new(|p| {
+                    p.block_actions = !p.block_actions;
+                    if p.block_actions {
+                        p.action = None;
+                    }
+                })),
+            );
         }
         if manifest.inbox {
             let mut senders = std::collections::BTreeMap::new();

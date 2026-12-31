@@ -948,6 +948,15 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::Addon(id, key) => {
+                let Some((m, _)) = self.st.catalog.items.get(id) else { return };
+                let Some(max) = m.options.iter().find(|o| o.key == *key).and_then(|o| o.max) else { return };
+                let value = (v.clamp(0., 1.) * max as f32).round() as u8;
+                self.st.addons.items.entry(id.clone()).or_default().options.insert(key.clone(), value);
+                self.unsaved.addons = true;
+                self.after(Tick::Save, 400);
+                self.dirty |= topic::VIEW;
+            }
             Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
             // The slider itself would be another one in the middle of being dragged.
             Slide::Size => {

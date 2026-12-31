@@ -951,3 +951,4 @@ Add-ons = Doplňky
 Save or replace password = Uložit nebo nahradit heslo
 Conflict = Konflikt
 Last sync = Poslední synchronizace
+Allow actions = Povolit akce

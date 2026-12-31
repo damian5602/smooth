@@ -567,8 +567,9 @@ mod tests {
     #[test]
     fn bundled_examples_match_their_checksums() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/addons");
-        let c = scan(&dir, &BTreeSet::from(["agenda".into(), "transfer".into()]), &BTreeMap::new());
+        let c = scan(&dir, &BTreeSet::from(["agenda".into(), "transfer".into(), "queue".into()]), &BTreeMap::new());
         assert!(c.invalid.is_empty() && c.conflicts.is_empty());
+        assert_eq!(c.items["queue"].1.as_ref().unwrap().rows.len(), 2);
         assert_eq!(c.items["transfer"].1.as_ref().unwrap().percent, Some(72));
         assert!(c.calendars["agenda"].events.iter().any(|e| e.title == "Plan tygodnia"));
     }

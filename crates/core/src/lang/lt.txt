@@ -957,3 +957,4 @@ Add-ons = Priedai
 Save or replace password = Įrašyti arba pakeisti slaptažodį
 Conflict = Konfliktas
 Last sync = Paskutinis sinchronizavimas
+Allow actions = Leisti veiksmus

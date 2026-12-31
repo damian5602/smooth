@@ -953,3 +953,4 @@ Add-ons = Extensii
 Save or replace password = Salvează sau înlocuiește parola
 Conflict = Conflict
 Last sync = Ultima sincronizare
+Allow actions = Permite acțiuni

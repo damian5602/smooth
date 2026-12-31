@@ -954,3 +954,4 @@ Add-ons = 附加元件
 Save or replace password = 儲存或取代密碼
 Conflict = 衝突
 Last sync = 上次同步
+Allow actions = 允許操作

@@ -950,3 +950,4 @@ Add-ons = Componenti aggiuntivi
 Save or replace password = Salva o sostituisci la password
 Conflict = Conflitto
 Last sync = Ultima sincronizzazione
+Allow actions = Consenti azioni

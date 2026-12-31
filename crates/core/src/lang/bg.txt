@@ -958,3 +958,4 @@ Add-ons = Добавки
 Save or replace password = Запазване или замяна на парола
 Conflict = Конфликт
 Last sync = Последно синхронизиране
+Allow actions = Разрешаване на действия

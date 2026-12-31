@@ -958,3 +958,4 @@ Add-ons = Complementos
 Save or replace password = Guardar o sustituir contraseña
 Conflict = Conflicto
 Last sync = Última sincronización
+Allow actions = Permitir acciones

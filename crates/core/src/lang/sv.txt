@@ -955,3 +955,4 @@ Add-ons = Tillägg
 Save or replace password = Spara eller ersätt lösenord
 Conflict = Konflikt
 Last sync = Senaste synkronisering
+Allow actions = Tillåt åtgärder

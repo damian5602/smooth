@@ -950,3 +950,4 @@ Add-ons = Dodatki
 Save or replace password = Zapisz lub zmień hasło
 Conflict = Konflikt
 Last sync = Ostatnia synchronizacja
+Allow actions = Zezwalaj na akcje

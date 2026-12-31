@@ -959,3 +959,4 @@ Add-ons = Complements
 Save or replace password = Desa o substitueix la contrasenya
 Conflict = Conflicte
 Last sync = Última sincronització
+Allow actions = Permet accions

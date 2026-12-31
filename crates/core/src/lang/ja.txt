@@ -954,3 +954,4 @@ Add-ons = アドオン
 Save or replace password = パスワードを保存または置換
 Conflict = 競合
 Last sync = 前回の同期
+Allow actions = 操作を許可

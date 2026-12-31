@@ -79,6 +79,7 @@ pub fn run(args: &[String]) -> Result<()> {
             st.catalog.items.insert(id.into(), (m, None));
             let prefs = st.addons.items.entry(id.into()).or_default();
             prefs.enabled = true;
+            prefs.panel = has("attached") || name == "addon-panel";
             prefs.custom_style = has("custom");
             if has("sample-calendars") {
                 use smooth_core::addons::{Account, Collection};
@@ -102,7 +103,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 st.expanded_addon = Some(id.into());
             }
         }
-        if matches!(name, "pill-addon" | "addon-window") {
+        if matches!(name, "pill-addon" | "addon-window" | "addon-panel") || has("attached") {
             quiet(&mut st);
             let (id, (m, w)) = st.catalog.items.iter_mut().next().ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
             if !m.provides_card() {
@@ -208,6 +209,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "addon-panel" => {
+            let (id, (m, _)) = st.catalog.items.first_key_value()?;
+            st.catalog.panel(&st.addons, id)?;
+            What::AddonPanel(id.clone(), m.panel?)
+        }
         "bar" => return Some(vec![]),
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;

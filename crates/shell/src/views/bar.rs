@@ -245,7 +245,9 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
                 let name = format!("{} · {summary} {progress} {detail}", m.name());
                 (
                     name.trim().into(),
-                    Act::Open(if m.calendar {
+                    Act::Open(if st.catalog.panel(&st.addons, &id).is_some() {
+                        What::AddonPanel(id, Island::Pill)
+                    } else if m.calendar {
                         What::Calendar
                     } else if m.inbox {
                         What::Home
