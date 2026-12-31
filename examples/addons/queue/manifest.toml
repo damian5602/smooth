@@ -2,6 +2,8 @@ name = "Queue"
 description = "Inspect transfers and apply bandwidth settings in the Network panel. This sample only records requests."
 repository = "example/smooth-queue"
 version = "1.0.0"
+api = 1
+min_smooth = "0.7.1"
 panel = "network"
 
 [[options]]

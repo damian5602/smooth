@@ -564,7 +564,7 @@ fn addons(l: &mut List) {
                 if m.credentials {
                     features.push(tr("Credential Manager"));
                 }
-                l.note(&format!("GitHub · {} · {}.toml · SHA-256 ✓", m.repository, p.id));
+                l.note(&format!("GitHub · {} · {}.toml · API {} · SHA-256 ✓", m.repository, p.id, m.api));
                 if !m.description().is_empty() {
                     l.note(m.description());
                 }
@@ -585,7 +585,7 @@ fn addons(l: &mut List) {
     }
     l.button(tr("Add-ons"), "addons/*/manifest.toml", tr("Open folder"), Act::Url(crate::app::file("addons").to_string_lossy().into_owned()));
     for name in &st.catalog.invalid {
-        l.note(&format!("{} · {name} · SHA-256 / TOML / JSON / ICS", tr("This file cannot be read")));
+        l.note(&format!("{} · {name}", tr("This file cannot be read")));
     }
     let off = Preferences::default();
     for (id, (manifest, widget)) in &st.catalog.items {
@@ -595,7 +595,7 @@ fn addons(l: &mut List) {
             Act::Addon(Rc::new(move |s| f(s.items.entry(id.clone()).or_default())))
         };
         let open = st.expanded_addon.as_ref() == Some(id);
-        let source = format!("{} · {}", manifest.repository, manifest.version);
+        let source = format!("{} · {} · API {}", manifest.repository, manifest.version, manifest.api);
         let status = widget.as_ref().filter(|_| prefs.enabled).map_or_else(|| source.clone(), |w| format!("{} · {}", manifest.version, w.text(smooth_core::i18n::language_code()).0));
         if let Some(mut row) = l.card(manifest.name(), &status, 98.0) {
             let switch = row.cut_right(74.0);

@@ -203,6 +203,9 @@ pub enum Tab {
 #[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
+    #[serde(default = "current_api")]
+    pub api: u16,
+    pub min_smooth: Option<String>,
     pub name: String,
     pub repository: String,
     pub version: String,
@@ -494,11 +497,30 @@ fn label(s: &str, max: usize) -> bool {
     !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
 }
 
+const fn current_api() -> u16 {
+    1
+}
 pub fn manifest(text: &str) -> Option<Manifest> {
-    let m: Manifest = toml::from_str(text).ok()?;
+    parse_manifest(text).ok()
+}
+
+pub fn parse_manifest(text: &str) -> Result<Manifest, &'static str> {
+    let m: Manifest = toml::from_str(text).map_err(|_| "TOML")?;
+    if m.api != current_api() {
+        return Err("API");
+    }
+    if let Some(min) = &m.min_smooth {
+        let version = Version::parse(min).ok_or("min_smooth")?;
+        if version.to_string() != *min {
+            return Err("min_smooth");
+        }
+        if version > Version::own() {
+            return Err("Smooth < min_smooth");
+        }
+    }
     let mut keys = BTreeSet::new();
     if !m.island.is_empty() && (m.calendar || m.credentials || !m.island.contains(&Tab::Clock) || m.island.iter().collect::<BTreeSet<_>>().len() != m.island.len()) {
-        return None;
+        return Err("TOML");
     }
     if !repository(&m.repository)
         || m.panel.is_some_and(|i| {
@@ -534,9 +556,9 @@ pub fn manifest(text: &str) -> Option<Manifest> {
         || m.options.len() > 8
         || !m.options.iter().all(|o| valid_id(&o.key) && keys.insert(&o.key) && label(&o.label, 48) && matches!(o.choices.len(), 0 | 2..=4) && o.choices.iter().all(|s| label(s, 12)))
     {
-        return None;
+        return Err("TOML");
     }
-    Some(m)
+    Ok(m)
 }
 
 pub fn widget(text: &str) -> Option<Widget> {
@@ -770,6 +792,34 @@ mod tests {
         assert!(!press(&mut s));
         assert!(!c.press(&mut s, "queue", "queue-42", "apply"));
     }
+    #[test]
+    fn legacy_manifest_defaults_to_api_one_and_new_requirements_fail_closed() {
+        assert_eq!(manifest(BASE).unwrap().api, 1);
+        assert!(matches!(parse_manifest(&format!("{BASE}\napi=2")), Err("API")));
+        assert!(matches!(parse_manifest(&format!("{BASE}\nmin_smooth='999.0.0'")), Err("Smooth < min_smooth")));
+        assert!(manifest(&format!("{BASE}\nmin_smooth='v0.7.0'")).is_none());
+        assert!(manifest(&format!("{BASE}\napi=1\nmin_smooth='0.7.0'")).is_some());
+    }
+
+    #[test]
+    fn losing_an_attachment_never_hides_another_providers_card() {
+        let mut c = Catalog::default();
+        let mut s = Settings::default();
+        for id in ["first", "second"] {
+            let m = manifest(&format!("name='{id}'\nversion='1.0.0'\nrepository='demo/{id}'\npanel='network'")).unwrap();
+            c.items.insert(id.into(), (m, widget(r#"{"summary":"online"}"#)));
+            let p = s.items.entry(id.into()).or_default();
+            p.enabled = true;
+            p.panel = true;
+        }
+        assert_eq!(c.attached(&s, Island::Network), Some("first"));
+        assert!(c.panel(&s, "second").is_some());
+        c.items.get_mut("first").unwrap().1 = None;
+        assert!(c.attached(&s, Island::Network).is_none());
+        s.items.get_mut("first").unwrap().enabled = false;
+        assert_eq!(c.attached(&s, Island::Network), Some("second"));
+    }
+
     #[test]
     fn invalid_panel_contracts_are_rejected() {
         for fields in ["panel='apps'", "panel='ai'\nstandalone=true", "panel='disk'\ncalendar=true", "[[options]]\nkey='x'\nlabel='X'\ninline=true", "[[options]]\nkey='x'\nlabel='X'\nmax=0"] {

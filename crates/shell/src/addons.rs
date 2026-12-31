@@ -47,8 +47,15 @@ fn verified(path: &Path, max: u64) -> Option<(Vec<u8>, String)> {
     addons::valid_digest(expected.trim(), &digest).then_some((data, digest))
 }
 
+fn checked_text(path: &Path) -> Result<String, &'static str> {
+    if path.symlink_metadata().is_ok_and(|m| m.len() > 16384) {
+        return Err("> 16 KiB");
+    }
+    String::from_utf8(verified(path, 16384).ok_or("SHA-256")?.0).map_err(|_| "UTF-8")
+}
+
 pub(crate) fn read(path: &Path) -> Option<String> {
-    String::from_utf8(verified(path, 16384)?.0).ok()
+    checked_text(path).ok()
 }
 
 fn calendar(path: &Path, day: Date, cached: Option<&Arc<Calendar>>) -> Option<Arc<Calendar>> {
@@ -113,9 +120,13 @@ fn scan(dir: &Path, enabled: &BTreeSet<String>, cached: &BTreeMap<String, Arc<Ca
     entries.sort_by_key(|(id, _, _)| (!enabled.contains(id), id.clone()));
     for (id, manifest, path) in entries.into_iter().take(64) {
         let id = id.as_str();
-        let Some(m) = addons::valid_id(id).then(|| read(&manifest)).flatten().and_then(|s| addons::manifest(&s)) else {
-            catalog.invalid.push(id.to_owned());
-            continue;
+        let parsed = addons::valid_id(id).then_some(()).ok_or("ID").and_then(|_| checked_text(&manifest)).and_then(|t| addons::parse_manifest(&t));
+        let m = match parsed {
+            Ok(m) => m,
+            Err(reason) => {
+                catalog.invalid.push(format!("{id} · {reason}"));
+                continue;
+            }
         };
         if let Some(other) = catalog.conflict(id, &m) {
             catalog.conflicts.push((id.into(), other.into()));
@@ -154,11 +165,21 @@ fn scan(dir: &Path, enabled: &BTreeSet<String>, cached: &BTreeMap<String, Arc<Ca
                 }
             }
             let json = path.with_extension("json");
-            let widget = read(&json).and_then(|s| addons::widget(&s));
-            if widget.is_none() && json.exists() {
-                catalog.invalid.push(format!("{id}.json"));
+            if json.exists() {
+                match checked_text(&json).and_then(|s| addons::widget(&s).ok_or("JSON")) {
+                    Ok(w) if !w.rows.is_empty() && m.panel.is_none() => {
+                        catalog.invalid.push(format!("{id}.json · rows / panel"));
+                        None
+                    }
+                    Ok(w) => Some(w),
+                    Err(reason) => {
+                        catalog.invalid.push(format!("{id}.json · {reason}"));
+                        None
+                    }
+                }
+            } else {
+                None
             }
-            widget
         } else {
             None
         };
@@ -562,6 +583,23 @@ mod tests {
             assert!(dir.join(&remote.id).join("manifest.toml").is_file());
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn diagnosis_distinguishes_hash_schema_and_version() {
+        let dir = std::env::temp_dir().join(format!("smooth-check-{}", windows::core::GUID::new().unwrap().to_u128()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("work.toml");
+        let text = "repository='demo/work'\nversion='1.0.0'\nname='Calendar'\napi=42";
+        let errors = || scan(&dir, &BTreeSet::new(), &BTreeMap::new()).invalid;
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(errors(), ["work · SHA-256"]);
+        std::fs::write(sidecar(&path), util::sha256(text.as_bytes())).unwrap();
+        assert_eq!(errors(), ["work · API"]);
+        std::fs::write(&path, "bad").unwrap();
+        std::fs::write(sidecar(&path), util::sha256(b"bad")).unwrap();
+        assert_eq!(errors(), ["work · TOML"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
