@@ -223,6 +223,7 @@ Open *Settings → Add-ons* to try a local calendar, a progress card or an optio
 installs a checked manifest. You choose when to enable or update it. Smooth never runs an add-on executable for you.
 Enable **New window** for a separate desktop card or choose **Pill → Automatic** for active transfers and unread counts.
 **Pinned** keeps one card available when the Pill is free. The [author guide](docs/ADDONS.md) covers [buttons and windows](docs/ADDONS.md#a-window-with-two-buttons),
+[a panel in an existing island](docs/ADDONS.md#attach-a-panel-to-an-island), [companion management](docs/ADDONS.md#manage-a-companion),
 [a custom island](docs/ADDONS.md#minimal-layout), [messaging](docs/ADDONS.md#connect-a-messaging-app), [game scores](docs/ADDONS.md#show-live-game-data), Orbit and CalDAV.
 
 ## Privacy

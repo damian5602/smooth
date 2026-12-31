@@ -5,6 +5,8 @@ This guide targets the experimental Add-ons build on Windows. The examples work 
 | You want to… | Start with |
 | --- | --- |
 | Display a changing value or download progress | [Transfer in a fresh profile](#try-a-card-locally) |
+| Add a form or a task list to an existing island | [Queue in Network](#attach-a-panel-to-an-island) |
+| Check, update or start a separate executable | [Companion tool](#manage-a-companion) |
 | Show progress and handle button clicks | [Pill and independent windows](#show-a-card-in-the-pill-or-a-separate-window) |
 | Show counts or open a conversation | [Messaging apps](#connect-a-messaging-app) |
 | Turn a score or respawn timer into a card | [League of Legends and CS2](#show-live-game-data) |
@@ -17,7 +19,7 @@ An add-on **describes** what Smooth can show. A provider **writes** its data. A 
 
 ## Try a card locally
 
-Use a fresh PowerShell window at the root of this checkout. See [building Smooth](../CONTRIBUTING.md#building) for the prerequisites. The following commands create a unique profile and copy two small test add-ons. Keep this PowerShell window for the next steps.
+Use a fresh PowerShell window at the root of this checkout. See [building Smooth](../CONTRIBUTING.md#building) for the prerequisites. The following commands create a unique profile and copy three small test add-ons. Keep this PowerShell window for the next steps.
 
 ```powershell
 cargo build --locked --profile fast -p smooth-shell
@@ -140,8 +142,10 @@ A manifest needs its own checksum even if there is no data file. Hash every data
 | --- | --- |
 | `name`, `description` | English defaults. Up to 48 and 320 characters respectively. Description is optional. |
 | `repository`, `version` | Exact `owner/repository` and a three-part version such as `1.0.0`. |
+| `api`, `min_smooth` | Optional. The current API is `1`. Older manifests default to 1. `min_smooth` is a canonical version like `"0.7.1"`. Both checks apply to discovery, install and update. |
+| `panel` | A single destination for an ordinary data card. See [Attach a panel](#attach-a-panel-to-an-island). |
 | `tags`, `screenshots` | Up to 10 tags of 24 characters and 6 PNG basenames such as `overview.png`. Reserved for discovery. This build has no store or gallery. |
-| `[[options]]` | Up to eight unique ID-like keys. A label can have 48 characters. Omit `choices` for a switch or use 2–4 labels of up to 12 characters. |
+| `[[options]]` | Up to eight unique ID-like keys. A label can have 48 characters. Use a switch by default, `choices` for 2–4 labels of up to 12 characters, or `max` for a slider from zero through 2–255. CalDAV account options support switches and choices. Set `inline = true` to reuse an option in a panel. |
 | `calendar`, `credentials`, `caldav` | Optional flags. CalDAV requires the other two. Use only `calendar` for an ordinary ICS provider. |
 | `standalone` | Enable settings and updates for a separately started app with its own UI. Smooth creates no card, Pill entry, floating window or shared island tab. Incompatible with layouts, inbox, calendar, credentials and card styles. |
 | `inbox` | An optional host-rendered count for the notification sender selected by the user. Mutually exclusive with calendar, credentials and layout flags. |
@@ -164,6 +168,63 @@ border = "#2c5063"
 ```
 
 Users choose the palette in the expanded row. Smooth falls back to its own colours if text contrast is below 4.5:1. High contrast takes precedence. Animation speed, motion style and disabled animations follow Smooth.
+
+## Attach a panel to an island
+
+Use [Queue’s manifest](../examples/addons/queue/manifest.toml) and [snapshot](../examples/addons/queue/data/queue.json) in the trial profile above. The example records settings and actions locally. It never changes network traffic.
+
+1. Add **Network** under **Settings → Islands** if needed. Enable **Queue** in **Settings → Add-ons**, expand it and turn on **Show on the bar**. This defaults to off.
+2. Click the Network island. Select **Queue** beside the original graph. The original tab remains available. The **Open** button in add-on settings and the body of a pinned card also open the panel from the Pill.
+3. Choose **High**, set the limit to **35** and click **Apply**. Inspect the result with `(Get-Content "$env:SMOOTH_HOME\addons.json" -Raw | ConvertFrom-Json).items.queue.action`. Click **Pause** on one file and check that the key identifies that file.
+4. Switch off **Allow actions**. The bars and settings remain available. Smooth removes the saved request, hides provider buttons and rejects further button requests. A companion may have already consumed the previous request.
+
+| Original Network view with the extra tab | Provider panel |
+| --- | --- |
+| ![Network and Queue tabs in Polish](images/addons/queue-network.png) | ![Two jobs, priority, bandwidth and actions](images/addons/queue.png) |
+| ![Expanded controls in German](images/addons/queue-settings-de.png) | ![German panel in light mode](images/addons/queue-de.png) |
+
+### Panel contract
+
+```toml
+api = 1
+min_smooth = "0.7.1"
+panel = "network"
+
+[[options]]
+key = "limit"
+label = "Bandwidth limit (MB/s)"
+max = 100
+inline = true
+```
+
+Add the top-level fields before the first TOML table. Supported destinations are `pill`, `ai`, `network`, `disk`, `memory`, `cpu`, `gpu`, `github`, `screen-time` and `wallpaper`. Choose `pill` to skip the second tab on a native widget. Other destinations need the corresponding island on the bar. Layouts, standalone programs, inboxes, calendars and credential providers cannot claim a panel.
+
+Each native widget has one optional second tab. Settings name the conflicting owner. Release its attachment before selecting another. When an imported profile has competing enabled entries, the first ID in sorted order owns the tab. A missing or invalid snapshot cannot transfer ownership. Other providers still work as cards. A pinned Pill has its own existing one-provider rule.
+
+```json
+{
+  "summary": "1 download",
+  "target": "queue-42",
+  "rows": [{
+    "title": "Design assets.zip",
+    "detail": "720 MB / 1 GB",
+    "percent": 72,
+    "button": {"key":"pause-assets","label":"Pause"},
+    "i18n": {"pl":{"title":"Materiały.zip"}}
+  }],
+  "actions": [{"key":"apply","label":"Apply"}]
+}
+```
+
+A snapshot can include up to 24 scrollable rows within the existing 16 KiB limit. Each row has a required title (64 characters), optional detail (120), optional progress (0–100), translations and an optional button. Row and primary button keys must be unique across the snapshot. Include a new target for each new set of jobs. Validate the target and key again in the companion.
+
+The form uses the same translated controls and stored values as the expanded settings row. Edits persist immediately. Use a button for explicit submission. For the full Queue example, one request looks like this.
+
+```json
+{"key":"apply","target":"queue-42","request":"1798759886545053500","values":{"mode":2,"limit":35}}
+```
+
+Only declared inline controls contribute to `values` while the panel is enabled. Missing or invalid values resolve to zero. The field is omitted for ordinary buttons without inline values. Consumers should ignore unknown optional fields. The latest request replaces the previous one. Store the last handled request ID, check the current target, and publish the result as a new verified snapshot. Keep secrets and free-form private messages out of settings and request files. Use an independent companion for private input.
 
 ## Use an independent window owned by the add-on
 
@@ -275,7 +336,7 @@ on preferences changed:
     publish the new snapshot and its checksum
 ```
 
-- A snapshot accepts up to two buttons. Each needs a unique `key` in the add-on ID format and a label of 1–16 characters. Keep translated labels short. `i18n` maps language codes to labels.
+- A snapshot accepts up to two primary buttons plus one optional button per panel row. Each needs a unique `key` in the add-on ID format and a label of 1–16 characters. Keep translated labels short. `i18n` maps language codes to labels.
 - `target` is an optional ID for the current job, conversation or other object. Change it when the object changes. Smooth rechecks the target and key against the current snapshot before saving the request.
 - `action` is a single slot for the latest request. Rapid clicks can overwrite one another. Keep operations idempotent and avoid replaying an old request after a restart. Validate the target again in the companion. Local preference files can be edited. Never pass values from them to a shell.
 - To show the result, publish the next snapshot with updated labels, such as **Resume** after a pause. A provider can remove the buttons when the job ends. A calendar without a snapshot can show its next event. For CalDAV, **Refresh** requests a sync for active accounts.
@@ -438,12 +499,37 @@ See [Profile.cs](https://github.com/damian5602/smooth-caldav/blob/v1.3.1/Profile
 2. Test in a new profile. Include a README with the data format, permissions, screenshots made from sample data and any companion installation steps. Publish checksums for independently downloaded files.
 3. Create a stable release tagged `v1.0.0` or `1.0.0`. Attach exactly one TOML file, `<id>.toml`. For the tutorial, copy `manifest.toml` to `build_status.toml` before uploading. The default branch alone is insufficient. Additional assets may include images and a separately verified helper.
 4. Paste the repository URL into a fresh Smooth profile. Check the preview and install. The installer verifies the asset path, size, version and GitHub SHA-256, saves `manifest.toml` and its checksum, then creates `bin/`, `data/` and `locales/`. New installations start disabled. Supply the actual data separately.
-5. Publish a higher version, then use **Refresh** and **Update now**. The installer preserves data and preferences. Keep the ID, base name, repository, `credentials`, `calendar`, `caldav`, `inbox` and ordered layout stable. For a change to the integration type, document a fresh installation. Helper binaries have a separate update cycle.
+5. Publish a higher version, then use **Refresh** and **Update now**. The installer preserves data and preferences. Keep the ID, base name, repository, flags, panel destination and ordered layout stable. Preserve existing option IDs, types, slider maxima, inline placement and English choice order. New choices can be appended within the limit. For a change to the integration type, document a fresh installation. Helper binaries have a separate update cycle.
+
+## Manage a companion
+
+[tools/companion.ps1](../tools/companion.ps1) is optional. Run it from a trusted checkout in PowerShell on Windows. The Smooth application has no script runner. Starting a native helper gives it your ordinary Windows permissions. The add-on switches govern what Smooth displays and records. They cannot sandbox the executable.
+
+Install the provider manifest through Smooth first. The tool uses the current `SMOOTH_HOME` or `%LOCALAPPDATA%\Smooth`. Supply `-ProfilePath` to select a different profile explicitly. Use the same profile for the bar and companion. The following example uses the keyboard. Check the actual release and replace the asset name if a newer version is available.
+
+```powershell
+$tool = '.\tools\companion.ps1'
+$provider = @{ Id = 'keyboard'; Executable = 'SmoothKeyboard.exe' }
+& $tool @provider -Action Update -Repository damian5602/smooth-keyboard -Asset SmoothKeyboard-1.0.0-windows-x64.zip
+& $tool @provider -Action Status
+# Enable the provider in Smooth before starting.
+& $tool @provider -Action Start
+& $tool @provider -Action Restart
+& $tool @provider -Action Stop
+```
+
+- **Update** installs or replaces the executable only on request. For upgrades, stop the listener, update the manifest in Smooth, then run Update. It uses GitHub CLI (`gh`) for the latest stable release and checks the installed manifest against the GitHub asset digest. It requires the exact release URL, a SHA-256 digest and a size of 1 byte to 64 MiB. A direct EXE must match the requested name. For ZIP files the tool reads only `<id>/bin/<name>.exe` and its `.sha256` and verifies both the archive and the inner program. A successful update leaves the program stopped.
+- **Status** checks the manifest and EXE sidecars and lists PIDs at that profile’s exact executable path. A changed checksum or missing file raises an error. Verify the publisher separately before running an executable.
+- **Start** requires an enabled provider and runs `--listen`. **Restart** and **Stop** use the companion’s cooperative `--stop` protocol. A standalone window must be closed first. A timeout reports failure without forcing termination. For helpers that implement it, `-Demo` adds `--demo` to the listener. Quit detection is the listener’s responsibility as described above.
+- **Offline check**. Run `.\tools\test-companion.ps1`. It substitutes release metadata and inert bytes in a fresh temporary profile. It checks installation, replacement, disabled starts, mismatched hashes, a mismatched release and preservation of data.
 
 ## Diagnose and remove
 
 | Symptom | Check |
 | --- | --- |
+| `API` or `Smooth < min_smooth` | Use a compatible host and add-on. Changing the version string cannot add missing host support. |
+| `SHA-256`, `UTF-8` or `> 16 KiB` | Check the file, sidecar, encoding and byte length. Verify both files after writing. |
+| `TOML`, `JSON` or `rows / panel` | Check required fields, types and bounds. Rows need a panel declaration. |
 | Missing add-on | Check the ID, unknown TOML fields, byte limits and checksum. Look for another add-on with the same repository, name in any locale or layout ownership. |
 | Settings visible, no card | Enable the provider. Choose **New window**, **Pinned** or a layout with `widgets`. Check the JSON filename, contents and digest. |
 | No completion notice | Publish an initial snapshot, then a different notice. Check provider and Smooth notification switches and quiet mode. |
