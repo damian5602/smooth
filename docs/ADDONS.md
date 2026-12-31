@@ -169,18 +169,6 @@ Users choose the palette in the expanded row. Smooth falls back to its own colou
 
 Set `standalone = true` in the manifest for a companion that draws its own interface. Smooth still validates the manifest and stores options. It neither installs nor starts an executable. Start the companion separately and have it read `items.<id>.enabled` and `options` from `addons.json`. Hide its windows and stop processing when disabled. This mode does not consume a widget snapshot. Changing between a card and a standalone app requires reinstallation.
 
-### Optional clock button and bottom docking (local Windows build)
-
-An enabled standalone companion in `addons/<id>/bin` can place a button after the clock without creating a Pill card or notch tab. Find the `SmoothShellHost` window whose title matches the absolute profile path. Check for the `SmoothAddonStatusV1` window property before registering.
-
-1. Set `SmoothStatusHost` on your listener window to the host HWND. Set `SmoothStatusIcon` to one Segoe icon code point in the private use range U+E000 through U+F8FF. For a keyboard use U+E765.
-2. Post `WM_APP + 4` to the host with your listener HWND in `wParam`. Smooth resolves the executable location and uses the localized manifest name for the tooltip. Keep a separate button until the host acknowledges registration.
-3. Handle `WM_APP + 5` on your listener. Verify that `wParam` matches the host HWND. An `lParam` of 1 confirms attachment, 0 restores the separate button, and 2 means the user pressed the button.
-4. Remove both properties and post the registration message again to detach. If the clock is hidden or unavailable, keep the separate button accessible.
-
-For a full bottom panel, check `SmoothAddonDockV1`, set `SmoothDockHost` on the visible panel to the same host HWND and post `WM_APP + 3` with the panel HWND in `wParam`. Repeat after resizing. Clear that property and notify again on close or undock. Smooth measures the actual panel and extends its drawing area above it. The normal AppBar reservation policy still applies. Trial mode leaves the Windows work area alone.
-
-
 ```toml
 name = "Independent panel"
 repository = "example/panel"
@@ -192,6 +180,19 @@ key = "appearance"
 label = "Appearance"
 choices = ["Original", "Smooth"]
 ```
+
+### Optional clock button and bottom docking
+
+[Smooth Keyboard 1.0.0](https://github.com/damian5602/smooth-keyboard/releases/tag/v1.0.0) demonstrates both features. Its [manifest](https://github.com/damian5602/smooth-keyboard/blob/v1.0.0/keyboard.toml) offers **By clock** and **Own island**. The [companion](https://github.com/damian5602/smooth-keyboard/blob/v1.0.0/src/native.rs) registers the button, responds to clicks and withdraws its dock request when the panel floats. The [original keyboard](https://github.com/fursonek/smooth/pull/2004) is by @Battataa.
+
+An enabled standalone companion in `addons/<id>/bin` can place a button after the clock without creating a Pill card or notch tab. Find the `SmoothShellHost` window whose title matches the absolute profile path. Check for the `SmoothAddonStatusV1` window property before registering.
+
+1. Set `SmoothStatusHost` on your listener window to the host HWND. Set `SmoothStatusIcon` to one Segoe icon code point in the private use range U+E000 through U+F8FF. For a keyboard use U+E765.
+2. Post `WM_APP + 4` to the host with your listener HWND in `wParam`. Smooth resolves the executable location and uses the localized manifest name for the tooltip. Keep a separate button until the host acknowledges registration.
+3. Handle `WM_APP + 5` on your listener. Verify that `wParam` matches the host HWND. An `lParam` of 1 confirms attachment, 0 restores the separate button, and 2 means the user pressed the button.
+4. Remove both properties and post the registration message again to detach. If the clock is hidden or unavailable, keep the separate button accessible.
+
+For a full bottom panel, check `SmoothAddonDockV1`, set `SmoothDockHost` on the visible panel to the same host HWND and post `WM_APP + 3` with the panel HWND in `wParam`. Repeat after resizing. Clear that property and notify again on close or undock. Smooth measures the actual panel and extends its drawing area above it. The normal AppBar reservation policy still applies. Trial mode leaves the Windows work area alone.
 
 ### Stop a listener when the user quits Smooth
 
