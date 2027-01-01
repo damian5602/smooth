@@ -958,6 +958,7 @@ Add-ons = Добавки
 Save or replace password = Запазване или замяна на парола
 Conflict = Конфликт
 Last sync = Последно синхронизиране
+No response = Няма отговор
 Roll back = Върни версията
 Error history = История на грешките
 Pending actions = Чакащи действия

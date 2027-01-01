@@ -954,6 +954,7 @@ Add-ons = 加载项
 Save or replace password = 保存或替换密码
 Conflict = 冲突
 Last sync = 上次同步
+No response = 无响应
 Roll back = 回退版本
 Error history = 错误历史
 Pending actions = 待处理的操作

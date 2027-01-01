@@ -960,6 +960,7 @@ Add-ons = افزونه‌ها
 Save or replace password = ذخیره یا جایگزینی گذرواژه
 Conflict = تداخل
 Last sync = آخرین همگام‌سازی
+No response = بدون پاسخ
 Roll back = بازگشت به نسخه پیشین
 Error history = تاریخچهٔ خطاها
 Pending actions = عملیات در انتظار

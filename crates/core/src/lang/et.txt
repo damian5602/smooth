@@ -955,6 +955,7 @@ Add-ons = Lisad
 Save or replace password = Salvesta või asenda parool
 Conflict = Konflikt
 Last sync = Viimane sünkroonimine
+No response = Ei vasta
 Roll back = Taasta eelmine
 Error history = Vigade ajalugu
 Pending actions = Ootel toimingud

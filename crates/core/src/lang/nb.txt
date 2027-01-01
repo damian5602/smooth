@@ -956,6 +956,7 @@ Add-ons = Tillegg
 Save or replace password = Lagre eller erstatt passord
 Conflict = Konflikt
 Last sync = Siste synkronisering
+No response = Svarer ikke
 Roll back = Rull tilbake
 Error history = Feillogg
 Pending actions = Ventende handlinger

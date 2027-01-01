@@ -955,6 +955,7 @@ Add-ons = Eklentiler
 Save or replace password = Parolayı kaydet veya değiştir
 Conflict = Çakışma
 Last sync = Son eşitleme
+No response = Yanıt yok
 Roll back = Geri al
 Error history = Hata geçmişi
 Pending actions = Bekleyen işlemler

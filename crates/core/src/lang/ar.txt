@@ -960,6 +960,7 @@ Add-ons = الإضافات
 Save or replace password = حفظ كلمة المرور أو استبدالها
 Conflict = تعارض
 Last sync = آخر مزامنة
+No response = لا استجابة
 Roll back = استعادة الإصدار السابق
 Error history = سجل الأخطاء
 Pending actions = الإجراءات المعلّقة

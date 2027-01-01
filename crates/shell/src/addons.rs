@@ -91,6 +91,18 @@ fn modified(path: &Path) -> Option<i64> {
     (stamp <= util::now()).then_some(stamp)
 }
 
+// Do not attribute a stale report to an unrelated process that reused the PID.
+fn listener_running(bin: &Path, pid: u32, at: i64) -> bool {
+    if !plain_folder(bin) {
+        return false;
+    }
+    let Some(exe) = util::process_path(pid) else { return false };
+    let path = Path::new(&exe);
+    path.parent() == Some(bin)
+        && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        && util::started(pid).and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|t| t.as_secs() as i64 <= at)
+}
+
 fn scan(dir: &Path, enabled: &BTreeSet<String>, cached: &BTreeMap<String, Arc<Calendar>>) -> Catalog {
     let day = Date::of(util::local_now());
     let mut catalog = Catalog::default();
@@ -209,11 +221,14 @@ fn scan(dir: &Path, enabled: &BTreeSet<String>, cached: &BTreeMap<String, Arc<Ca
             if status.exists() {
                 info.heartbeat = verified(&status, 1024).and_then(|(bytes, _)| {
                     let report: Heartbeat = serde_json::from_slice(&bytes).ok()?;
-                    Some((modified(&status)?, report.state))
+                    let at = modified(&status)?;
+                    info.running = report.pid.map(|pid| listener_running(&dir.join(id).join("bin"), pid, at));
+                    Some((at, report.state))
                 });
                 match info.heartbeat {
                     None => catalog.invalid.push(format!("{id}.status.json")),
-                    Some((_, Connection::Error)) => info.problem = Some(Problem::Connection),
+                    Some(_) if info.running == Some(true) && info.connection(util::now()).is_none() => info.problem = Some(Problem::Unresponsive),
+                    Some((_, Connection::Error)) if info.connection(util::now()).is_some() => info.problem = Some(Problem::Connection),
                     _ => {}
                 }
             }
@@ -527,6 +542,10 @@ impl App {
         if std::mem::take(&mut self.addons.again) {
             self.after(Tick::Addons, 250);
         }
+        // The file watcher cannot notify us when a listener stops writing.
+        if catalog.activity.values().any(|a| a.running == Some(true)) {
+            self.after(Tick::Addons, 30_000);
+        }
         if catalog == self.st.catalog {
             return;
         }
@@ -681,6 +700,21 @@ mod tests {
             assert!(dir.join(&remote.id).join("manifest.toml").is_file());
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn diagnostics_require_a_live_listener_in_the_expected_directory() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.parent().unwrap();
+        let pid = std::process::id();
+        assert!(listener_running(bin, pid, util::now()));
+        assert!(!listener_running(bin, pid, 0));
+        assert!(!listener_running(bin.parent().unwrap(), pid, util::now()));
+        let mut a = addons::Activity { heartbeat: Some((10, addons::Connection::Offline)), running: Some(true), ..Default::default() };
+        assert!(a.connection(130) == Some(addons::Connection::Offline));
+        assert!(a.connection(131).is_none());
+        a.running = Some(false);
+        assert!(a.connection(20).is_none());
     }
 
     #[test]

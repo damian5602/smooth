@@ -300,7 +300,7 @@ choices = ["Original", "Smooth"]
 
 ### Optional clock button and bottom docking
 
-[Smooth Keyboard 1.0.0](https://github.com/damian5602/smooth-keyboard/releases/tag/v1.0.0) demonstrates both features. Its [manifest](https://github.com/damian5602/smooth-keyboard/blob/v1.0.0/keyboard.toml) offers **By clock** and **Own island**. The [companion](https://github.com/damian5602/smooth-keyboard/blob/v1.0.0/src/native.rs) registers the button, responds to clicks and withdraws its dock request when the panel floats. The [original keyboard](https://github.com/fursonek/smooth/pull/2004) is by @Battataa.
+[Smooth Keyboard 1.0.1](https://github.com/damian5602/smooth-keyboard/releases/tag/v1.0.1) demonstrates both features. Its [manifest](https://github.com/damian5602/smooth-keyboard/blob/v1.0.1/keyboard.toml) offers **By clock** and **Own island**. The [companion](https://github.com/damian5602/smooth-keyboard/blob/v1.0.1/src/native.rs) registers the button, responds to clicks and withdraws its dock request when the panel floats. The [original keyboard](https://github.com/fursonek/smooth/pull/2004) is by @Battataa.
 
 An enabled standalone companion in `addons/<id>/bin` can place a button after the clock without creating a Pill card or notch tab. Find the `SmoothShellHost` window whose title matches the absolute profile path. Check for the `SmoothAddonStatusV1` window property before registering.
 
@@ -326,7 +326,7 @@ on each listener poll:
 
 A listener started first can wait for the bar to appear. Once attached, it exits when that session ends. Start the listener again for the next session. Keep a separately opened preview independent. Never close programs by executable name or use this window lookup as authentication.
 
-[The VPN listener](https://github.com/damian5602/smooth-vpn/blob/v1.1.1/src/bridge.rs) implements this pattern. Its [Windscribe example](https://github.com/damian5602/smooth-vpn/blob/v1.1.1/ADAPTATION.md#windscribe-example) also shows how an external client can supply connection status and available destinations without adding provider code to Smooth.
+[The VPN listener](https://github.com/damian5602/smooth-vpn/blob/v1.1.2/src/bridge.rs) implements this pattern. Its [Windscribe example](https://github.com/damian5602/smooth-vpn/blob/v1.1.2/ADAPTATION.md#windscribe-example) also shows how an external client can supply connection status and available destinations without adding provider code to Smooth.
 
 ## Show a card in the Pill or a separate window
 
@@ -515,20 +515,20 @@ Orbit uses `open` for hover or click, `shape` for floating or notch, and `activi
 
 ## CalDAV Calendar
 
-Paste `https://github.com/damian5602/smooth-caldav` and review the [CalDAV manifest](https://github.com/damian5602/smooth-caldav/blob/v1.3.1/caldav.toml). It declares `calendar = true`, `credentials = true` and `caldav = true`. This combination uses the host’s specific CalDAV account flow. Other protocols should publish a local snapshot or ICS file.
+Paste `https://github.com/damian5602/smooth-caldav` and review the [CalDAV manifest](https://github.com/damian5602/smooth-caldav/blob/v1.3.2/caldav.toml). It declares `calendar = true`, `credentials = true` and `caldav = true`. This combination uses the host’s specific CalDAV account flow. Other protocols should publish a local snapshot or ICS file.
 
 ![Light theme sample showing the DAV URL input, one account, a refresh button and local and automatic colours](images/addons/caldav.png)
 
 1. Enable **CalDAV Calendar**. Enter the final HTTPS DAV URL, for example `https://cloud.example.org/remote.php/dav/`. Avoid credentials, tokens, query strings and fragments in the URL. Press **Enter** or **+** and use the Windows prompt. Prefer a read-only test account and app password.
 2. Smooth checks the login and discovers calendars using read-only HTTPS requests. If the check fails, verify the final URL, credentials and permissions. A successful check stores the credential in Windows Credential Manager. Expand the account. Repeat for a second account if needed.
-3. Download `SmoothCalDAV.exe` and `SmoothCalDAV.exe.sha256` from [release 1.3.1](https://github.com/damian5602/smooth-caldav/releases/tag/v1.3.1). Put them in the **test profile’s** `addons/caldav/bin/`. Smooth only downloads the manifest. The program requires .NET Framework 4.8. Review its source and verify the download before choosing to run it.
+3. Download `SmoothCalDAV.exe` and `SmoothCalDAV.exe.sha256` from [release 1.3.2](https://github.com/damian5602/smooth-caldav/releases/tag/v1.3.2). Put them in the **test profile’s** `addons/caldav/bin/`. Smooth only downloads the manifest. The program requires .NET Framework 4.8. Review its source and verify the download before choosing to run it.
 
 ```powershell
 $helper = Join-Path $addons 'caldav\bin\SmoothCalDAV.exe'
 $expected = (Get-Content -LiteralPath "$helper.sha256" -Raw).Trim()
 $actual = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash
-if ($actual -ne $expected -or $actual -ne '7B0F3CE6F243905EA9AD14AE337E2A55AC1767FBFC41731944B4F89095A7E1CC') {
-    throw 'Unexpected SmoothCalDAV.exe for v1.3.1'
+if ($actual -ne $expected -or $actual -ne 'C17A53474B64CC37BB648F9F3341F294995CEA450AE09303DCB3960D826FC4DC') {
+    throw 'Unexpected SmoothCalDAV.exe for v1.3.2'
 }
 Start-Process -FilePath $helper -ArgumentList '--listen' -WindowStyle Hidden
 ```
@@ -547,7 +547,7 @@ Smooth writes account preferences to `items.caldav.accounts`. The companion read
 | `caldav.<account-key>.ics` | Selected events for that account, up to 2 MiB |
 | `caldav.sync.json` | Last attempt, success, request marker, status and count by account, up to 128 KiB |
 
-See [Profile.cs](https://github.com/damian5602/smooth-caldav/blob/v1.3.1/Profile.cs) for the companion’s data contract. The profile stores addresses and metadata in plain text. Calendar files can contain private event details. The saved secret is a Windows credential named `Smooth/Addons/<id>/<account-key>`. Generic credential providers use `Smooth/Addons/<id>`. Other programs running as the same Windows user may have access. Exclude real profiles from repositories, screenshots and release archives.
+See [Profile.cs](https://github.com/damian5602/smooth-caldav/blob/v1.3.2/Profile.cs) for the companion’s data contract. The profile stores addresses and metadata in plain text. Calendar files can contain private event details. The saved secret is a Windows credential named `Smooth/Addons/<id>/<account-key>`. Generic credential providers use `Smooth/Addons/<id>`. Other programs running as the same Windows user may have access. Exclude real profiles from repositories, screenshots and release archives.
 
 ## Publish on GitHub
 
@@ -566,7 +566,7 @@ Install the provider manifest through Smooth first. The tool uses the current `S
 ```powershell
 $tool = '.\tools\companion.ps1'
 $provider = @{ Id = 'keyboard'; Executable = 'SmoothKeyboard.exe' }
-& $tool @provider -Action Update -Repository damian5602/smooth-keyboard -Asset SmoothKeyboard-1.0.0-windows-x64.zip
+& $tool @provider -Action Update -Repository damian5602/smooth-keyboard -Asset SmoothKeyboard-1.0.1-windows-x64.zip
 & $tool @provider -Action Status
 # Enable the provider in Smooth before starting.
 & $tool @provider -Action Start
@@ -604,7 +604,15 @@ Write-SmoothSample (Join-Path $addons 'queue\data\queue.status.json') '{"state":
 
 Use `connecting`, `connected`, `offline` or `error`. Refresh the file at least once a minute while online. The expanded settings row uses the verified file’s modification time. After 120 seconds it reports **Not available** on the next clock refresh. A missing report leaves the connection state unspecified. The separate **Activity** timestamp comes from the last verified snapshot, calendar or sync report. It does not confirm that a process is running. Existing providers work without this file.
 
-**Error history** keeps the last five detected problems for each provider in `addons.json`. Entries contain a timestamp and a category for a connection, data file, panel action, update or calendar sync failure. Smooth omits service messages, event contents and credentials. Use **Delete** beside the history to clear it. Use the existing per-account sync reports for CalDAV details.
+### Detect a stalled listener
+
+To opt in, include the listener’s own numeric process ID in the status file, for example `{"state":"offline","pid":1234}`. Refresh the status from the event loop that needs to remain responsive, even when the VPN tunnel is offline or the keyboard is hidden. On normal exit write `{"state":"offline"}` without a PID.
+
+Smooth checks that the process is still running from this add-on’s `bin` folder and started no later than the report. With a matching live process it rechecks every 30 seconds. When the report is older than 120 seconds, the next check shows **No response** and records the incident. A missing process, a reused PID or a PID outside that folder cannot trigger this diagnosis. A recent report clears the warning. Sleep, heavy load and delayed disk writes can also delay reports. Smooth never stops or restarts the process automatically.
+
+[VPN 1.1.2](https://github.com/damian5602/smooth-vpn/releases/tag/v1.1.2) reports tunnel state. [Keyboard 1.0.1](https://github.com/damian5602/smooth-keyboard/releases/tag/v1.0.1) reports whether the keyboard has found its host. [CalDAV 1.3.2](https://github.com/damian5602/smooth-caldav/releases/tag/v1.3.2) summarises account outcomes during this session. A responsive listener may report an offline service.
+
+**Error history** keeps the last five detected problems for each provider in `addons.json`. Entries contain a timestamp and a category for a missing response, connection, data file, panel action, update or calendar sync failure. Smooth omits service messages, event contents and credentials. Use **Delete** beside the history to clear it. Use the existing per-account sync reports for CalDAV details.
 
 ## Diagnose and remove
 

@@ -956,6 +956,7 @@ Add-ons = Lisäosat
 Save or replace password = Tallenna tai korvaa salasana
 Conflict = Ristiriita
 Last sync = Viimeisin synkronointi
+No response = Ei vastaa
 Roll back = Palauta versio
 Error history = Virhehistoria
 Pending actions = Odottavat toiminnot

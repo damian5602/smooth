@@ -628,6 +628,7 @@ fn addons(l: &mut List) {
                 Some(Connection::Connecting) => tr("Connecting…"),
                 Some(Connection::Offline) => tr("Not connected"),
                 Some(Connection::Error) => tr("Could not connect"),
+                None if a.running == Some(true) => tr("No response"),
                 None => tr("Not available"),
             };
             Some((at, label))
@@ -882,6 +883,7 @@ fn addons(l: &mut List) {
                     Problem::Action => tr("That did not work"),
                     Problem::Update => tr("Look for new versions"),
                     Problem::Sync => tr("Last sync"),
+                    Problem::Unresponsive => tr("No response"),
                 };
                 l.note(&format!("{} · {label}", addon_stamp(at)));
             }

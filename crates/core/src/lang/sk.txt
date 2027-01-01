@@ -957,6 +957,7 @@ Add-ons = Doplnky
 Save or replace password = Uložiť alebo nahradiť heslo
 Conflict = Konflikt
 Last sync = Posledná synchronizácia
+No response = Neodpovedá
 Roll back = Vrátiť verziu
 Error history = História chýb
 Pending actions = Čakajúce akcie

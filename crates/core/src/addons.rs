@@ -686,6 +686,7 @@ pub enum Problem {
     Action,
     Update,
     Sync,
+    Unresponsive,
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
@@ -701,18 +702,20 @@ pub enum Connection {
 #[serde(deny_unknown_fields)]
 pub struct Heartbeat {
     pub state: Connection,
+    pub pid: Option<u32>,
 }
 
 #[derive(Default, PartialEq)]
 pub struct Activity {
     pub data: Option<i64>,
     pub heartbeat: Option<(i64, Connection)>,
+    pub running: Option<bool>,
     pub problem: Option<Problem>,
 }
 
 impl Activity {
     pub fn connection(&self, now: i64) -> Option<Connection> {
-        self.heartbeat.filter(|(at, _)| (0..=120).contains(&now.saturating_sub(*at))).map(|(_, state)| state)
+        self.heartbeat.filter(|(at, _)| self.running != Some(false) && (0..=120).contains(&now.saturating_sub(*at))).map(|(_, state)| state)
     }
 }
 
